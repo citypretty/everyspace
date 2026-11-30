@@ -12,6 +12,7 @@ import { CHECKLISTS } from './categories.js';
  * @typedef {Object} JurisdictionRule
  * @property {string} id
  * @property {{state?:string, county?:string, countyFips?:string, city?:string, unincorporated?:boolean}|null} jurisdiction  null = generic (applies anywhere); county matches by FIPS when both sides have one, else by name ("County"/"Parish"/"Borough" suffix ignored); unincorporated:true matches only unincorporated county locations; city is case- and whitespace-insensitive
+ * @property {string} [place]  human-readable jurisdiction label, e.g. 'City of Los Angeles'
  * @property {string[]} [categoryKeys]
  * @property {string[]} [groups]
  * @property {'allow'|'restrict'|'prohibit'|'require'} effect
@@ -23,6 +24,7 @@ import { CHECKLISTS } from './categories.js';
  * @property {string|null} sourceUrl
  * @property {string|null} [quote]
  * @property {string} sourceRef
+ * @property {string} [source]
  */
 
 const VERIFIED_AT = '2026-11-29T00:00:00Z';
@@ -41,6 +43,7 @@ const LOS_ANGELES = [
   {
     id: 'us-ca-los-angeles/home-sharing',
     jurisdiction: LA,
+    place: 'City of Los Angeles',
     categoryKeys: ['entire_home', 'private_room', 'apartment_unit'],
     effect: 'restrict',
     summary: "LA's Home-Sharing Ordinance (LAMC § 12.22 A.32) limits short-term stays (<=30 days) to a host's primary residence (>6 months/year), 120 days/year Regular (365 Extended), $441 base fee (+10% GPMS) + $3.42/night + 14% TOT; RSO/Ellis/income-restricted units are barred.",
@@ -55,6 +58,7 @@ const LOS_ANGELES = [
       primaryResidenceOnly: true,
       minResidencyMonthsPerYear: 6,
       registrationNumberRequired: true,
+      maxDaysPerYear: 120,
       maxDaysPerYearWithoutExtendedPermit: 120,
       extendedMaxDaysPerYear: 365,
       maxStayDays: 30,
@@ -70,11 +74,13 @@ const LOS_ANGELES = [
     verifiedAt: VERIFIED_AT,
     sourceUrl: 'https://planning.lacity.gov/ordinances/docs/homesharing/adopted/Final%20Ordinance.pdf',
     quote: 'HOME-SHARING. An accessory use of a Host’s Primary Residence for a maximum of 120 days in a calendar year for the purpose of providing Short-Term Rental',
+    source: 'City of Los Angeles (LAMC § 12.22 A.32, Ord. 188,796, LAMC § 21.7.3)',
     sourceRef: 'LAMC § 12.22 A.32 (Ord. 185,931); Ord. 188,796 (§ 19.01 T); DCP PNF Memo (2026-09-28); LAMC § 21.7.3',
   },
   {
     id: 'us-ca-los-angeles/adu-home-sharing',
     jurisdiction: LA,
+    place: 'City of Los Angeles',
     categoryKeys: ['adu'],
     effect: 'restrict',
     summary: 'In City of Los Angeles, ADUs permitted on or after Jan 1, 2017 cannot be used for Home-Sharing unless the ADU holds an LADBS Certificate of Occupancy and is the host’s own Primary Residence; JADUs cannot be short-term rented under state law.',
@@ -82,16 +88,27 @@ const LOS_ANGELES = [
       'ADUs permitted on/after Jan 1, 2017 require an LADBS Certificate of Occupancy and must be the applicant’s own Primary Residence',
       'Owners living in the main house cannot short-term rent a post-2017 backyard ADU (rentals >30 days are outside HSO)',
     ],
-    params: { eligibleIfPermittedBefore: '2017-01-01', post2017RequiresOwnPrimaryResidence: true, jadusAllowed: false, longTermMinDays: 31 },
+    params: {
+      eligibleIfPermittedBefore: '2017-01-01',
+      post2017RequiresOwnPrimaryResidence: true,
+      jadusAllowed: false,
+      longTermMinDays: 31,
+      maxDaysPerYear: 120,
+      taxRate: 0.14,
+      permitCentsPerYear: 44100,
+      perNightFeeCents: 342,
+    },
     verified: true,
     verifiedAt: VERIFIED_AT,
     sourceUrl: 'https://planning.lacity.gov/odocument/9930e549-5f65-45d8-a0e1-986d7ea7c75a/Home_Sharing_Administrative_Guidelines_2026.pdf',
     quote: 'can only be registered for Home-Sharing if it has a Certificate of Occupancy for the ADU issued by the Los Angeles Department of Building and Safety (LADBS) and is the Person’s Primary Residence.',
+    source: 'City of Los Angeles (LAMC § 12.22 A.32(c)(4), 2026 Home-Sharing Guidelines)',
     sourceRef: 'LAMC § 12.22 A.32(c)(4); LA City Home-Sharing Administrative Guidelines (2026-09-28), p. 10',
   },
   {
     id: 'us-ca-los-angeles/nonresidential-str-spaces',
     jurisdiction: LA,
+    place: 'City of Los Angeles',
     categoryKeys: ['yard_campsite'],
     effect: 'prohibit',
     summary: 'City of Los Angeles prohibits Home-Sharing (stays <=30 days) in tents, temporary structures, trailers, parked vehicles, garages, sheds, or other non-residential structures.',
@@ -101,6 +118,7 @@ const LOS_ANGELES = [
     verifiedAt: VERIFIED_AT,
     sourceUrl: 'https://planning.lacity.gov/odocument/9930e549-5f65-45d8-a0e1-986d7ea7c75a/Home_Sharing_Administrative_Guidelines_2026.pdf',
     quote: 'not a non-residential building such as an attic, garage, recreation room, storage room, storage shed, temporary structure, or a trailer or vehicle',
+    source: 'City of Los Angeles (LAMC § 12.22 A.32(c)(5))',
     sourceRef: 'LAMC § 12.22 A.32(c)(5); LA City Home-Sharing Administrative Guidelines (2026-09-28), pp. 12, 23',
   },
   {
@@ -174,6 +192,7 @@ const LA_COUNTY = [
   {
     id: 'us-ca-los-county-uninc/str-registration',
     jurisdiction: LA_COUNTY_UNINC,
+    place: 'Unincorporated LA County',
     categoryKeys: ['entire_home', 'private_room', 'apartment_unit'],
     effect: 'restrict',
     summary: 'Unincorporated LA County STR Ordinance (LACC Ch. 7.96, eff. Oct 7, 2024) limits stays <=30 days to Primary Residences (>=275 days/year): 90 nights/year cap for Un-Hosted Stays (2-night min), $914/year TTC registration, 12% TOT, max 12 guests; Coastal Zones excluded pending LCP.',
@@ -187,6 +206,7 @@ const LA_COUNTY = [
       primaryResidenceOnly: true,
       minResidencyDaysPerYear: 275,
       maxUnhostedNightsPerYear: 90,
+      unhostedCategoryKeys: ['entire_home', 'apartment_unit'],
       minUnhostedNights: 2,
       minHostedNights: 1,
       maxStayDays: 30,
@@ -200,11 +220,13 @@ const LA_COUNTY = [
     verifiedAt: VERIFIED_AT,
     sourceUrl: 'https://ttc.lacounty.gov/wp-content/uploads/2024/05/Short-Term-Rental-Ordinance.pdf',
     quote: 'Un-Hosted Stays may not exceed ninety (90) nights per calendar year;',
+    source: 'LA County Treasurer and Tax Collector (LACC Ch. 7.96 / Ch. 4.72)',
     sourceRef: 'LACC Title 7 Ch. 7.96 §§ 7.96.030–.060; LACC Ch. 4.72 (TTC TOT); ttc.lacounty.gov/str/',
   },
   {
     id: 'us-ca-los-county-uninc/adu-str-prohibited',
     jurisdiction: LA_COUNTY_UNINC,
+    place: 'Unincorporated LA County',
     categoryKeys: ['adu'],
     effect: 'prohibit',
     summary: 'Unincorporated LA County strictly prohibits Short-Term Rentals (<=30 days) in ADUs, JADUs, guesthouses, pool houses, and recreation rooms; rentals must exceed 30 consecutive days.',
@@ -214,11 +236,13 @@ const LA_COUNTY = [
     verifiedAt: VERIFIED_AT,
     sourceUrl: 'https://ttc.lacounty.gov/wp-content/uploads/2024/05/Short-Term-Rental-Ordinance.pdf',
     quote: 'Short-Term Rentals are not permitted in Accessory Dwelling Units nor any other form or type of habitable accessory structure, such as guesthouses, pool houses, or recreation rooms.',
+    source: 'LA County STR Ordinance (LACC § 7.96.050.D; Title 22 § 22.140.640.F.2)',
     sourceRef: 'LACC § 7.96.050.D; LACC Title 22 §§ 22.140.640.F.2, 22.140.770.E.1',
   },
   {
     id: 'us-ca-los-county-uninc/nonresidential-str-spaces',
     jurisdiction: LA_COUNTY_UNINC,
+    place: 'Unincorporated LA County',
     categoryKeys: ['yard_campsite'],
     effect: 'prohibit',
     summary: 'Unincorporated LA County prohibits Short-Term Rentals in non-habitable or temporary structures including tents, yurts, treehouses, garages, storage sheds, and parked vehicles.',
@@ -228,6 +252,7 @@ const LA_COUNTY = [
     verifiedAt: VERIFIED_AT,
     sourceUrl: 'https://ttc.lacounty.gov/wp-content/uploads/2024/05/Short-Term-Rental-Ordinance.pdf',
     quote: 'Short-Term Rentals are not permitted in any part of the property not approved for residential use, including, but not limited to, any vehicles parked on the property',
+    source: 'LA County STR Ordinance (LACC § 7.96.050.E)',
     sourceRef: 'LACC § 7.96.050.E; LACC Title 22 § 22.140.770.E.2–3',
   },
   {

@@ -14,7 +14,9 @@ One estimate per opportunity (a category on a specific property), then one optim
 | bookings per month | units / typical booking length (assumption) | estimated / 0.15 | yes |
 | platform fee | `PLATFORMS` table in `everyspace-demo index.html:5978` (`verified:false`) | estimated / 0.2 | yes |
 | cleaning, utilities, insurance | none | unavailable | yes |
-| occupancy tax rate, permit cost | `core/data/jurisdictions.js` (unverified until official pages are fetched) | estimated / 0.2, or unavailable | yes |
+| occupancy tax rate, permit cost | `core/data/jurisdictions.js` verified rule params when present (`measured` / 0.9), else `unavailable` | measured / 0.9, or unavailable | yes |
+| per-night regulatory fee | `core/data/jurisdictions.js` verified rule `perNightFeeCents` (e.g. LA City `$3.42`/night eff. Oct 29, 2026) | measured / 0.9 when verified | — (rule) |
+| annual unit / night cap | `core/data/jurisdictions.js` verified rule (`120`/yr LA City Home-Sharing; `90`/yr un-hosted unincorporated LA County) | measured statutory ceiling when verified | owner-set volume is still capped at the legal limit |
 | upfront cost | none | unavailable (0 only for `existing` basis with a note) | yes |
 | seasonality | flat 1.0 x 12 (no data) | estimated / 0.1 | yes |
 
@@ -23,16 +25,23 @@ No comparable market data source is licensed or verified yet (`docs/data-availab
 ## 3. Formulas (monthly m = 1..12, s = seasonality multiplier)
 | quantity | formula |
 |---|---|
-| units_m | `min(capacity, unitsPerMonth x volumeFactor x s_m)` |
+| uncapped units_m | `min(capacity, unitsPerMonth x volumeFactor x s_m)` |
+| units_m (annual cap C from verified rule, if `sum(uncapped units_m) > C`) | `uncapped_units_m x (C / sum(uncapped units_m))` so total annual units sold never exceed C (preserving seasonality); otherwise `uncapped units_m` |
 | gross_m | `round(priceCents x priceFactor x units_m)` |
 | platform fee_m | `round(gross_m x platformFeeRate)` |
 | cleaning_m | `round(cleaningCentsPerBooking x bookingsPerMonth x units_m / unitsPerMonth)` |
-| tax + permit_m | `round(gross_m x taxRate) + round(permitCentsPerYear / 12)` |
+| tax + permit_m | `round(gross_m x taxRate) + round(permitCentsPerYear / 12) + round(perNightFeeCents x units_m)` |
 | NOI_m | `gross_m - fee_m - cleaning_m - utilities - insurance - tax_permit_m` |
 | per-year figures | sum of the 12 months; "per month" = year / 12 rounded |
 | occupancy | `sum(units_m) / (12 x capacity)` |
 | ROI | `NOI_year / upfront` (null if upfront = 0) |
 | payback months | `upfront / (NOI_year / 12)`, 1 decimal (null if NOI <= 0 or upfront = 0) |
+
+### Applying verified local rules (`core/revenue.js`, `core/regulatory.js`)
+- **Verified rules only:** When an opportunity carries verified rules (`verified: true`), `defaultInputs` and `estimateOpportunity` replace unavailable or planning-default `taxRate` and `permitCentsPerYear` with the verified official figures (`tag: 'measured'`, official `source` and `sourceUrl`), charge verified flat `perNightFeeCents` per night sold inside `taxAndPermitCentsPerMonth`, and enforce any verified annual cap (`120` nights/yr City of LA Home-Sharing; `90` nights/yr unincorporated LA County un-hosted stays on `entire_home` / `apartment_unit`, while hosted `private_room` stays remain uncapped). Even if an owner enters a higher `unitsPerMonth`, nights sold per year never exceed a verified cap.
+- **Unverified rules change no number:** Any rule with `verified: false` (such as unsettled R1/R-1 zoning for residential driveways, home storage, courts, or pools) leaves all rates, fees, caps, and volumes completely untouched.
+- **Transparency on every estimate:** Each estimate returns `appliedLimits` with human-readable rule lines (e.g. `"Capped at 120 nights a year (City of Los Angeles)"`), `enforced` flag, affected scenarios, and source citations.
+- **Numbers not turned into a dollar/cap adjustment:** Eligibility occupancy floors (`>6` mo/yr in LA City, `>=275` days/yr in LA County), per-booking min/max stay lengths (`1`–`30` nights), guest occupancy caps (`2/bed + 2`, max `12`), Extended Home-Sharing optional permits (`$883`), nuisance/party fines (`$100–$8,000`), residential filming lead times/hours (`3` business days, `7am–10pm`), DPH 3-unit pool exemption threshold, and conditional `10%` Auto Park POT / `$4.25/$1,000` business tax (`exempt` for local residents and `>=30`-day stays) depend on trip mix, compliance, or commercial status rather than a fixed annual rate or cap, so they remain surfaced in requirements without altering NOI.
 
 ## 4. Scenarios (`core/data/scenarios.js`; modelling assumptions, not market data)
 | spread set | when used | conservative (price, volume) | baseline | optimistic |
@@ -46,6 +55,7 @@ No comparable market data source is licensed or verified yet (`docs/data-availab
 | price or volume unavailable | estimate is `available: false`, no number shown, the input is listed under `missing` |
 | a cost input unavailable | excluded from the math, listed as "not included", confidence capped at 0.3 |
 | cleaning cost entered but bookings per month unavailable | the cleaning cost cannot be applied and no booking count is ever guessed. `bookingsPerMonth` stays in `missing` with the note "cleaning cost entered but number of bookings unknown, so cleaning is not included"; the estimate carries `notIncluded: [{key: 'cleaningCentsPerBooking', reason}]` for the page to show; confidence stays capped at 0.3 |
+| verified rule prohibits the use (e.g. non-qualifying or County ADU short-term stay, tent/vehicle stay, HOA ban) | estimate is `available: false` (`scenarios: null`, `perUnit: null`); no earnings number is offered, and the estimate reports `prohibited: {ruleId, reason, source, sourceUrl}` and an entry in `appliedLimits`; `optimizer.js` rejects it with that reason and source |
 | regulatory status unknown or rule unverified | shown as "check local rules"; not selected by the optimizer unless the owner allows it; confidence capped at 0.3 (a cap, not zero: the owner's own price and volume still count) |
 
 ## 6. Confidence

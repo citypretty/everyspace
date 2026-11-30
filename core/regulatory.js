@@ -116,6 +116,32 @@ function applyHoa(f, cat, profile) {
 }
 
 /**
+ * When a verified City ADU rule requires the unit to be the host's own primary residence (for post-2017 permits)
+ * and the profile indicates it does not qualify (`adu_is_primary_residence = false` without `adu_permitted_before_2017 = true`),
+ * mark the short-term stay prohibited with that verified rule's reason and source.
+ * @param {Feasibility} f @param {string} categoryKey @param {PropertyProfile} profile @returns {Feasibility}
+ */
+function applyAduEligibility(f, categoryKey, profile) {
+  if (categoryKey !== 'adu' || f.status === 'prohibited') return f;
+  const aduRule = (f.rules ?? []).find((r) => r.verified && r.params?.post2017RequiresOwnPrimaryResidence);
+  if (!aduRule) return f;
+  const a = profile?.attributes ?? {};
+  const isPrimary = a.adu_is_primary_residence?.value;
+  const pre2017 = a.adu_permitted_before_2017?.value;
+  if (isPrimary !== false || pre2017 === true) return f;
+  const summary = 'An ADU permitted on or after Jan 1, 2017 cannot be used for Home-Sharing unless it is the host’s own Primary Residence.';
+  return {
+    ...f,
+    status: 'prohibited',
+    confidence: BASE_CONFIDENCE,
+    rules: [
+      { ...aduRule, effect: 'prohibit', summary },
+      ...f.rules.filter((r) => r.ruleId !== aduRule.ruleId),
+    ],
+  };
+}
+
+/**
  * @param {string} categoryKey
  * @param {PropertyProfile} profile
  * @param {{now:string, jurisdictions?:JurisdictionRule[], categories?:Array<{key:string, group:string}>}} opts
@@ -123,7 +149,7 @@ function applyHoa(f, cat, profile) {
  */
 export function checkFeasibility(categoryKey, profile, { now, jurisdictions = JURISDICTIONS, categories = CATEGORIES }) {
   const f = checkFeasibilityRules(categoryKey, profile, { now, jurisdictions, categories });
-  return applyHoa(f, categories.find((c) => c.key === categoryKey), profile);
+  return applyAduEligibility(applyHoa(f, categories.find((c) => c.key === categoryKey), profile), categoryKey, profile);
 }
 
 /**
@@ -148,9 +174,16 @@ function checkFeasibilityRules(categoryKey, profile, { now, jurisdictions, categ
 
   const requirements = [...new Set(matched.flatMap((m) => m.rule.requirements))];
   const rules = matched.map(({ rule }) => {
+    const verified = isVerified(rule, now);
     /** @type {Feasibility['rules'][number]} */
-    const o = { ruleId: rule.id, summary: rule.summary, effect: rule.effect, verified: isVerified(rule, now) };
+    const o = { ruleId: rule.id, summary: rule.summary, effect: rule.effect, verified };
     if (rule.sourceUrl) o.sourceUrl = rule.sourceUrl;
+    if (verified) {
+      if (rule.place) o.place = rule.place;
+      if (rule.source ?? rule.sourceRef) o.source = rule.source ?? rule.sourceRef;
+      if (rule.verifiedAt) o.verifiedAt = rule.verifiedAt;
+      if (rule.params && Object.keys(rule.params).length > 0) o.params = { ...rule.params };
+    }
     return o;
   });
 

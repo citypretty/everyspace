@@ -88,12 +88,14 @@ export function optimize(opportunities, estimatesById, options) {
     if (o.quantityNeeded) return `Needs your answer first: ${o.quantityNeeded.question} (${o.quantityNeeded.key}); no quantity is assumed`;
     if (!e) return 'No estimate was provided';
     if ((e.quantity ?? 1) !== qty(o)) return `The estimate was made for ${e.quantity ?? 1} unit(s) but the opportunity says ${qty(o)}; estimate it again`;
-    if (!e.available || !e.scenarios) return `Estimate unavailable: missing ${e.missing.join(', ') || 'required inputs'}`;
     const st = o.feasibility?.status ?? 'unknown';
     if (st === 'prohibited') {
       const own = (o.feasibility?.rules ?? []).find((r) => r.source === 'owner' && r.effect === 'prohibit');
-      return own ? `Prohibited: ${own.summary}` : 'Prohibited by local rules';
+      if (own) return `Prohibited: ${own.summary}`;
+      const v = (o.feasibility?.rules ?? []).find((r) => r.verified && r.effect === 'prohibit');
+      return v ? `Prohibited (${v.source ?? v.ruleId}): ${v.summary}` : 'Prohibited by local rules';
     }
+    if (!e.available || !e.scenarios) return `Estimate unavailable: missing ${e.missing.join(', ') || 'required inputs'}`;
     if (st === 'unknown' && !c.allowUnknownRegulatory) return 'Regulatory status unknown: check local rules (not selected unless you allow it)';
     if ((o.feasibility?.rules ?? []).some((r) => !r.verified) && !c.allowUnknownRegulatory) {
       return 'Local rules not verified yet: check local rules (not selected unless you allow it)';

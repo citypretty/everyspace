@@ -70,7 +70,7 @@
 /**
  * @typedef {Object} Feasibility
  * @property {'feasible'|'restricted'|'prohibited'|'unknown'} status
- * @property {Array<{ruleId:string, summary:string, effect:'allow'|'restrict'|'prohibit'|'require', verified:boolean, sourceUrl?:string, sourceRef?:string, source?:'owner'}>} rules
+ * @property {Array<{ruleId:string, summary:string, effect:'allow'|'restrict'|'prohibit'|'require', verified:boolean, sourceUrl?:string, sourceRef?:string, source?:string, place?:string, verifiedAt?:string|null, params?:Record<string, any>}>} rules
  * @property {number} confidence  0..1; unverified rules cap this at 0.3
  * @property {string[]} requirements  e.g. 'Home-sharing registration number'
  * @property {string} [note]
@@ -135,9 +135,22 @@
  */
 
 /**
+ * @typedef {Object} AppliedLimit
+ * @property {string} ruleId
+ * @property {'annual_cap'|'tax_rate'|'permit_fee'|'per_night_fee'|'prohibition'} kind
+ * @property {string} label
+ * @property {number} [value]
+ * @property {string} [unit]
+ * @property {boolean} [enforced]
+ * @property {ScenarioName[]} [clampedScenarios]
+ * @property {string} source
+ * @property {string} [sourceUrl]
+ */
+
+/**
  * @typedef {Object} OpportunityEstimate
  * @property {string} opportunityId
- * @property {boolean} available            false when a required input is 'unavailable'; scenarios is then null
+ * @property {boolean} available            false when a required input is 'unavailable' or prohibited by a verified rule; scenarios is then null
  * @property {number} [quantity]            the opportunity's quantity (default 1)
  * @property {Record<ScenarioName, ScenarioResult>|null} perUnit  one unit's figures; `scenarios` are the totals for `quantity` units (equal to perUnit when quantity is 1)
  * @property {Record<ScenarioName, ScenarioResult>|null} scenarios
@@ -147,6 +160,8 @@
  * @property {Array<{key:string, text:string, source:string}>} assumptions
  * @property {string[]} missing             input names that were unavailable
  * @property {Array<{key:string, reason:string}>} [notIncluded]  inputs the owner gave that could not be used (e.g. cleaning without a booking count)
+ * @property {AppliedLimit[]} [appliedLimits] verified regulatory limits or prohibitions applied to this estimate
+ * @property {{ruleId:string, reason:string, source:string, sourceUrl?:string}} [prohibited]
  */
 
 /**

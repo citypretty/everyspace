@@ -64,6 +64,9 @@ export function roundCents(x) {
 /** @param {number} x */
 const round1 = (x) => roundCents(x * 10) / 10;
 
+/** @param {number} cents */
+const fmtMoney = (cents) => (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
+
 /**
  * @template T
  * @param {T} value @param {string|undefined} unit @param {Partial<Sourced<T>>} meta
@@ -73,6 +76,7 @@ function mk(value, unit, meta) {
   /** @type {Sourced<T>} */
   const s = { value, tag: meta.tag ?? 'estimated', source: meta.source ?? DEFAULT_SOURCE, retrievedAt: meta.retrievedAt ?? null, confidence: meta.confidence ?? 0 };
   if (unit) s.unit = unit;
+  if (meta.sourceUrl) s.sourceUrl = meta.sourceUrl;
   if (meta.method) s.method = meta.method;
   if (meta.note) s.note = meta.note;
   return s;
@@ -95,6 +99,62 @@ export function labelFor(n) { return n >= 0.75 ? 'high' : n >= 0.4 ? 'medium' : 
 
 /** @param {object} o @param {string} k */
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+/**
+ * Extract verified numeric limits, flat regulatory fees, and verified prohibitions from an opportunity's feasibility.
+ * Unverified rules never change any number. Rules arrive sorted highest-specificity first.
+ * @param {Opportunity} opportunity
+ */
+function verifiedRuleEffects(opportunity) {
+  const rules = (opportunity?.feasibility?.rules ?? []).filter((r) => r && r.verified === true);
+  const placeOf = (/** @type {any} */ r) => r.place ?? 'Local rules';
+  const sourceOf = (/** @type {any} */ r) => r.source ?? r.sourceRef ?? r.ruleId;
+
+  const prohibitedRule = opportunity?.feasibility?.status === 'prohibited'
+    ? rules.find((r) => r.effect === 'prohibit') ?? null
+    : null;
+  const prohibited = prohibitedRule
+    ? { ruleId: prohibitedRule.ruleId, summary: prohibitedRule.summary, source: sourceOf(prohibitedRule), sourceUrl: prohibitedRule.sourceUrl, place: placeOf(prohibitedRule) }
+    : null;
+
+  let taxRate = null;
+  let permitCentsPerYear = null;
+  let perNightFeeCents = null;
+  let annualCap = null;
+
+  for (const r of rules) {
+    const p = r.params;
+    if (!p || typeof p !== 'object') continue;
+    const base = { ruleId: r.ruleId, source: sourceOf(r), sourceUrl: r.sourceUrl, place: placeOf(r), verifiedAt: r.verifiedAt ?? null };
+    if (!taxRate && typeof p.taxRate === 'number') taxRate = { ...base, value: p.taxRate };
+    if (!permitCentsPerYear && typeof p.permitCentsPerYear === 'number') permitCentsPerYear = { ...base, value: p.permitCentsPerYear };
+    if (opportunity.unit === 'night') {
+      if (!perNightFeeCents && typeof p.perNightFeeCents === 'number' && p.perNightFeeCents > 0) {
+        perNightFeeCents = { ...base, value: p.perNightFeeCents };
+      }
+      if (!annualCap) {
+        if (typeof p.maxDaysPerYear === 'number') {
+          annualCap = { ...base, value: p.maxDaysPerYear, unhostedOnly: false };
+        } else if (typeof p.maxUnhostedNightsPerYear === 'number' && (!Array.isArray(p.unhostedCategoryKeys) || p.unhostedCategoryKeys.includes(opportunity.categoryKey))) {
+          annualCap = { ...base, value: p.maxUnhostedNightsPerYear, unhostedOnly: true };
+        }
+      }
+    }
+  }
+  return { prohibited, taxRate, permitCentsPerYear, perNightFeeCents, annualCap };
+}
+
+/** @param {{value:number, source:string, sourceUrl?:string, place:string, verifiedAt:string|null}} r */
+const sourcedTax = (r) => mk(r.value, 'fraction', {
+  tag: 'measured', source: r.source, sourceUrl: r.sourceUrl, retrievedAt: r.verifiedAt, confidence: 0.9,
+  method: `${round1(r.value * 100)}% statutory occupancy tax (${r.place})`,
+});
+
+/** @param {{value:number, source:string, sourceUrl?:string, place:string, verifiedAt:string|null}} r */
+const sourcedPermit = (r) => mk(r.value, 'cents', {
+  tag: 'measured', source: r.source, sourceUrl: r.sourceUrl, retrievedAt: r.verifiedAt, confidence: 0.9,
+  method: `$${fmtMoney(r.value)}/year verified registration fee (${r.place})`,
+});
 
 // ---------- defaults ----------
 
@@ -155,8 +215,17 @@ export function defaultInputs(opportunity, _profile, opts = {}) {
     : unavailableInput(`No default listing site recorded for ${cat} per ${unit}`, 'fraction');
 
   const jd = opts.jurisdictionDefaults ?? {};
-  const taxRate = jd.taxRate ? cloneSourced(jd.taxRate) : unavailableInput('No occupancy/sales tax default for this jurisdiction', 'fraction');
-  const permitCentsPerYear = jd.permitCentsPerYear ? cloneSourced(jd.permitCentsPerYear) : unavailableInput('No permit cost default for this jurisdiction', 'cents');
+  const effects = verifiedRuleEffects(opportunity);
+  const taxRate = jd.taxRate
+    ? cloneSourced(jd.taxRate)
+    : effects.taxRate
+      ? sourcedTax(effects.taxRate)
+      : unavailableInput('No occupancy/sales tax default for this jurisdiction', 'fraction');
+  const permitCentsPerYear = jd.permitCentsPerYear
+    ? cloneSourced(jd.permitCentsPerYear)
+    : effects.permitCentsPerYear
+      ? sourcedPermit(effects.permitCentsPerYear)
+      : unavailableInput('No permit cost default for this jurisdiction', 'cents');
 
   const upfrontCents = opportunity.basis === 'existing'
     ? mk(0, 'cents', { confidence: UPFRONT_EXISTING_CONFIDENCE, method: "basis 'existing': the asset is usable now", note: 'Assumes no purchase is needed; enter any real start-up cost' })
@@ -280,9 +349,10 @@ function scaleScenario(r, quantity) {
 /**
  * @param {EstimateInputs} inputs
  * @param {{price:number, volume:number}} f
- * @returns {ScenarioResult}
+ * @param {{annualCap?: number|null, perUnitFeeCents?: number}} [limits]
+ * @returns {{result: ScenarioResult, clamped: boolean}}
  */
-function computeScenario(inputs, f) {
+function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0 } = {}) {
   const has = (/** @type {keyof EstimateInputs} */ k) => inputs[k].tag !== 'unavailable';
   const num = (/** @type {keyof EstimateInputs} */ k) => /** @type {number} */ (inputs[k].value);
   const price = num('priceCents');
@@ -298,35 +368,44 @@ function computeScenario(inputs, f) {
   const upfrontKnown = has('upfrontCents');
   const upfront = upfrontKnown ? roundCents(num('upfrontCents')) : 0;
 
+  const rawUnits = season.map((s) => Math.min(cap, upm * f.volume * s));
+  const rawTotal = rawUnits.reduce((a, b) => a + b, 0);
+  const clamped = annualCap !== null && annualCap >= 0 && rawTotal > annualCap && rawTotal > 0;
+  const scale = clamped ? annualCap / rawTotal : 1;
+
   let units = 0; let gross = 0; let fee = 0; let clean = 0; let taxPermit = 0; let noi = 0;
   /** @type {number[]} */
   const noiByMonth = [];
   for (let m = 0; m < 12; m++) {
-    const unitsM = Math.min(cap, upm * f.volume * season[m]);
+    const unitsM = rawUnits[m] * scale;
     const grossM = roundCents(price * f.price * unitsM);
     const feeM = feeRate === null ? 0 : roundCents(grossM * feeRate);
     const cleanM = cleaning === null || upm === 0 ? 0 : roundCents((cleaning * unitsM) / upm);
-    const taxM = (taxRate === null ? 0 : roundCents(grossM * taxRate)) + permitMonthly;
+    const perNightM = perUnitFeeCents > 0 ? roundCents(perUnitFeeCents * unitsM) : 0;
+    const taxM = (taxRate === null ? 0 : roundCents(grossM * taxRate)) + permitMonthly + perNightM;
     const noiM = grossM - feeM - cleanM - utilities - insurance - taxM;
     units += unitsM; gross += grossM; fee += feeM; clean += cleanM; taxPermit += taxM; noi += noiM;
     noiByMonth.push(noiM);
   }
   const perMonth = (/** @type {number} */ y) => roundCents(y / 12);
   return {
-    grossCentsPerMonth: perMonth(gross),
-    platformFeeCentsPerMonth: perMonth(fee),
-    cleaningCentsPerMonth: perMonth(clean),
-    utilitiesCentsPerMonth: utilities,
-    insuranceCentsPerMonth: insurance,
-    taxAndPermitCentsPerMonth: perMonth(taxPermit),
-    noiCentsPerMonth: perMonth(noi),
-    grossCentsPerYear: gross,
-    noiCentsPerYear: noi,
-    noiCentsByMonth: noiByMonth,
-    occupancy: cap > 0 ? Math.min(1, units / (12 * cap)) : 0,
-    upfrontCents: upfront,
-    roi: upfrontKnown && upfront > 0 ? noi / upfront : null,
-    paybackMonths: upfrontKnown && upfront > 0 && noi > 0 ? round1(upfront / (noi / 12)) : null,
+    clamped,
+    result: {
+      grossCentsPerMonth: perMonth(gross),
+      platformFeeCentsPerMonth: perMonth(fee),
+      cleaningCentsPerMonth: perMonth(clean),
+      utilitiesCentsPerMonth: utilities,
+      insuranceCentsPerMonth: insurance,
+      taxAndPermitCentsPerMonth: perMonth(taxPermit),
+      noiCentsPerMonth: perMonth(noi),
+      grossCentsPerYear: gross,
+      noiCentsPerYear: noi,
+      noiCentsByMonth: noiByMonth,
+      occupancy: cap > 0 ? Math.min(1, units / (12 * cap)) : 0,
+      upfrontCents: upfront,
+      roi: upfrontKnown && upfront > 0 ? noi / upfront : null,
+      paybackMonths: upfrontKnown && upfront > 0 && noi > 0 ? round1(upfront / (noi / 12)) : null,
+    },
   };
 }
 
@@ -364,12 +443,17 @@ export function estimateOpportunity(opportunity, inputs) {
   if (!opportunity || typeof opportunity.id !== 'string') throw new Error('estimateOpportunity: opportunity with id is required');
   const quantity = quantityOf(opportunity.quantity, 'estimateOpportunity: opportunity.quantity');
   validateInputs(inputs);
+  const effects = verifiedRuleEffects(opportunity);
   /** @type {EstimateInputs} */
   const used = /** @type {any} */ ({});
   for (const key of INPUT_KEYS) /** @type {any} */ (used)[key] = cloneSourced(inputs[key]);
+  // Apply verified tax/permit defaults when the caller passed unreplaced planning defaults or unavailable entries.
+  const canReplace = (/** @type {Sourced<any>} */ s) => s.tag === 'unavailable' || (s.tag === 'estimated' && s.source === DEFAULT_SOURCE);
+  if (effects.taxRate && canReplace(used.taxRate)) used.taxRate = sourcedTax(effects.taxRate);
+  if (effects.permitCentsPerYear && canReplace(used.permitCentsPerYear)) used.permitCentsPerYear = sourcedPermit(effects.permitCentsPerYear);
 
   const missing = INPUT_KEYS.filter((k) => used[k].tag === 'unavailable');
-  const available = !REQUIRED_KEYS.some((k) => missing.includes(/** @type {any} */ (k)));
+  const available = !effects.prohibited && !REQUIRED_KEYS.some((k) => missing.includes(/** @type {any} */ (k)));
 
   const ownerData = used.priceCents.tag === 'owner-confirmed' && used.unitsPerMonth.tag === 'owner-confirmed';
   const setName = ownerData ? 'owner-history' : 'uncalibrated';
@@ -395,6 +479,19 @@ export function estimateOpportunity(opportunity, inputs) {
   for (const k of missing) {
     if (COST_KEYS.includes(k)) assumptions.push({ key: k, text: `Not included: ${used[k].note ?? 'unavailable'}`, source: 'none' });
   }
+  /** @type {import('./types.js').AppliedLimit[]} */
+  const appliedLimits = [];
+  if (effects.prohibited) {
+    const pr = effects.prohibited;
+    const prohibited = { ruleId: pr.ruleId, reason: pr.summary, source: pr.source, ...(pr.sourceUrl ? { sourceUrl: pr.sourceUrl } : {}) };
+    appliedLimits.push({ ruleId: pr.ruleId, kind: 'prohibition', label: `Prohibited (${pr.place}): ${pr.summary}`, source: pr.source, ...(pr.sourceUrl ? { sourceUrl: pr.sourceUrl } : {}) });
+    assumptions.push({ key: 'prohibition', text: `Not estimated (prohibited): ${pr.summary}`, source: pr.source });
+    return {
+      opportunityId: opportunity.id, available: false, quantity, scenarios: null, perUnit: null,
+      confidence: 0, confidenceLabel: 'low', inputs: used, assumptions, missing: [...missing], notIncluded,
+      appliedLimits, prohibited,
+    };
+  }
   if (available) {
     for (const name of SCENARIO_NAMES) {
       const f = set[name];
@@ -410,13 +507,52 @@ export function estimateOpportunity(opportunity, inputs) {
   let scenarios = null;
   /** @type {Record<ScenarioName, ScenarioResult>|null} */
   let perUnit = null;
+  /** @type {ScenarioName[]} */
+  const clampedScenarios = [];
   if (available) {
     scenarios = /** @type {any} */ ({});
     perUnit = /** @type {any} */ ({});
+    const limits = { annualCap: effects.annualCap?.value ?? null, perUnitFeeCents: effects.perNightFeeCents?.value ?? 0 };
     for (const name of SCENARIO_NAMES) {
-      const one = computeScenario(used, set[name]);
+      const { result: one, clamped } = computeScenario(used, set[name], limits);
+      if (clamped) clampedScenarios.push(name);
       /** @type {any} */ (perUnit)[name] = { ...one, noiCentsByMonth: [...one.noiCentsByMonth] };
       /** @type {any} */ (scenarios)[name] = quantity === 1 ? one : scaleScenario(one, quantity);
+    }
+    if (effects.annualCap) {
+      const c = effects.annualCap;
+      const capLabel = c.unhostedOnly
+        ? `Capped at ${c.value} nights a year (${c.place}, un-hosted stays)`
+        : `Capped at ${c.value} nights a year (${c.place})`;
+      appliedLimits.push({
+        ruleId: c.ruleId, kind: 'annual_cap', label: capLabel, value: c.value, unit: 'night',
+        enforced: clampedScenarios.length > 0, clampedScenarios: [...clampedScenarios],
+        source: c.source, ...(c.sourceUrl ? { sourceUrl: c.sourceUrl } : {}),
+      });
+      assumptions.push({ key: 'annualCap', text: capLabel, source: c.source });
+    }
+    if (effects.taxRate && used.taxRate.tag !== 'owner-confirmed') {
+      const t = effects.taxRate;
+      appliedLimits.push({
+        ruleId: t.ruleId, kind: 'tax_rate', label: `${round1(t.value * 100)}% Transient Occupancy Tax (${t.place})`,
+        value: t.value, unit: 'fraction', source: t.source, ...(t.sourceUrl ? { sourceUrl: t.sourceUrl } : {}),
+      });
+    }
+    if (effects.permitCentsPerYear && used.permitCentsPerYear.tag !== 'owner-confirmed') {
+      const p = effects.permitCentsPerYear;
+      appliedLimits.push({
+        ruleId: p.ruleId, kind: 'permit_fee', label: `$${fmtMoney(p.value)}/year registration fee (${p.place})`,
+        value: p.value, unit: 'cents', source: p.source, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}),
+      });
+    }
+    if (effects.perNightFeeCents) {
+      const pn = effects.perNightFeeCents;
+      const pnLabel = `$${(pn.value / 100).toFixed(2)} per night sold (${pn.place})`;
+      appliedLimits.push({
+        ruleId: pn.ruleId, kind: 'per_night_fee', label: pnLabel, value: pn.value, unit: 'cents',
+        source: pn.source, ...(pn.sourceUrl ? { sourceUrl: pn.sourceUrl } : {}),
+      });
+      assumptions.push({ key: 'perNightFeeCents', text: pnLabel, source: pn.source });
     }
     const ev = typeof opportunity.evidenceConfidence === 'number' ? opportunity.evidenceConfidence : 0;
     confidence = Math.min(used.priceCents.confidence, used.unitsPerMonth.confidence, ev);
@@ -441,6 +577,7 @@ export function estimateOpportunity(opportunity, inputs) {
     assumptions,
     missing: [...missing],
     notIncluded,
+    appliedLimits,
   };
 }
 

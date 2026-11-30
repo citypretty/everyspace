@@ -223,10 +223,16 @@ test('feasibility wording: rules on file that do not cover the use', () => {
 
 test('verified LA City vs unincorporated LA County rules (STR, ADU, film, yard_campsite)', () => {
   const UNINC = { country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County', unincorporated: true };
-  // City of LA ADU: restricted (primary residence + C-of-O required), whereas unincorporated County ADU is prohibited.
+  // City of LA ADU: restricted in general (requires C-of-O + host's own primary residence if post-2017),
+  // and prohibited when homeowner indicates the ADU is not their primary residence; County ADU always prohibited.
   const cityAdu = st(CENSUS_LA, 'adu');
   assert.equal(cityAdu.status, 'restricted');
   assert.ok(cityAdu.confidence > UNVERIFIED_CAP);
+  const nonQualifyingCityAdu = checkFeasibility('adu', {
+    attributes: { jurisdiction: S(CENSUS_LA), property_type: S('single_family'), adu_is_primary_residence: { value: false, tag: 'owner-confirmed', source: 'Owner', retrievedAt: null, confidence: 0.9 } },
+    history: {},
+  }, { now: NOW });
+  assert.equal(nonQualifyingCityAdu.status, 'prohibited');
   const countyAdu = st(UNINC, 'adu');
   assert.equal(countyAdu.status, 'prohibited');
   assert.ok(countyAdu.confidence > UNVERIFIED_CAP);

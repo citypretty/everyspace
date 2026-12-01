@@ -369,21 +369,24 @@ test('single dates: each space lists its taken nights, hours, closed dates and l
   assert.match(d, /\n  Today here is Sunday Nov 29\. Taken dates are listed from Nov 29 to Jan 27\.\n/);
   const house = section(d, 'Whole house'), adu = section(d, 'Garden ADU'), pool = section(d, 'Pool');
   // the stay stored as Dec 4 to Dec 6 is the nights of Dec 4 and 5
-  assert.match(house, /\n    Taken: Dec 4-5 \(Airbnb\); Dec 24-26 closed\n/);
-  assert.match(house, /\n    Also taken \(a linked space is booked, closed or held\): Dec 11-12\n/);
+  // one line, in date order: the house's own stay and closed dates, and the nights the live hold on its ADU takes away
+  assert.match(house, /\n    Taken: Dec 4-5 \(Airbnb\); Dec 11-12 \(linked space\); Dec 24-26 closed\n/);
   assert.match(house, /Days booked by month: Dec 2026 2\/31 booked, 3 closed; Feb 2027 2\/28 booked\n/);
-  assert.match(adu, /\n    Taken: Dec 11-12 hold\n/);
-  assert.match(adu, /\n    Also taken \(a linked space is booked, closed or held\): Dec 4-5; Dec 24-26\n/);
+  assert.match(adu, /\n    Taken: Dec 4-5 \(linked space\); Dec 11-12 hold; Dec 24-26 \(linked space\)\n/);
+  assert.doesNotMatch(d, /Also taken/);
+  assert.match(d, /"\(linked space\)" means the space cannot be let then because a space it is part of, or a part of it, is booked, closed or held\./);
   assert.doesNotMatch(adu, /Dec 14/, 'an expired hold takes nothing');
-  // 21:00 to 23:00 UTC is 13:00 to 15:00 in Los Angeles in December
-  assert.match(pool, /\n    Taken: Dec 12 13:00-15:00 \(Swimply\)\n/);
+  // 21:00 to 23:00 UTC is 1pm to 3pm in Los Angeles in December
+  assert.match(pool, /\n    Taken: Dec 12 1pm-3pm \(Swimply\)\n/);
+  assert.deepEqual(['2026-12-12T08:00:00Z', '2026-12-12T20:00:00Z', '2026-12-12T17:30:00Z', '2026-12-13T07:59:00Z'].map((t) => A.localTime(t, 'America/Los_Angeles')), ['12am', '12pm', '9:30am', '11:59pm']);
   assert.match(d, /How "Taken" dates are written: "Dec 4-6 \(Airbnb\)" is a stay booked on Airbnb for the nights of Dec 4, 5 and 6; the guest leaves on the morning of Dec 7/);
   // The live hold takes the Dec 11 weekend from the ADU and from the house it is part of.
   assert.match(adu, /Weekends with a booking, closed date or hold: Dec 4-6, Dec 11-13, Dec 25-27/);
-  // Every "Taken" and "Also taken" line is made only of dates, times, a site name, "closed" and "hold".
-  const entry = /^[A-Z][a-z]{2} \d{1,2}(-(?:[A-Z][a-z]{2} )?\d{1,2})?( \d{2}:\d{2}-(?:[A-Z][a-z]{2} \d{1,2} )?\d{2}:\d{2})?( \((Airbnb|Vrbo|Swimply)\)| closed| hold)?$/;
-  const taken = d.split('\n').filter((l) => /^    (Taken|Also taken)/.test(l));
-  assert.equal(taken.length, 5);
+  // Every "Taken" line is made only of dates, times, a site name, "(linked space)", "closed" and "hold".
+  const time = '\\d{1,2}(:\\d{2})?(am|pm)';
+  const entry = new RegExp(`^[A-Z][a-z]{2} \\d{1,2}(-(?:[A-Z][a-z]{2} )?\\d{1,2})?( ${time}-(?:[A-Z][a-z]{2} \\d{1,2} )?${time})?( \\((Airbnb|Vrbo|Swimply|linked space)\\)| closed| hold)$`);
+  const taken = d.split('\n').filter((l) => /^    Taken/.test(l));
+  assert.equal(taken.length, 3);
   for (const l of taken) for (const e of l.slice(l.indexOf(': ') + 2).split('; ')) assert.match(e, entry, l);
   for (const secret of [GUEST, 'Zelda', SUMMARY, 'SummaryTextXYZ', CAL_SECRET, FEED_TOKEN, STREET]) assert.ok(!d.includes(secret), `digest leaked ${secret}`);
 });
@@ -444,7 +447,14 @@ test('new lines stay safe: a site name or title cannot close the data block, and
   const takenLine = pool.split('\n').find((l) => l.startsWith('    Taken: '))!;
   assert.equal(takenLine.split('; ').length, A.MAX_TAKEN_ENTRIES + 1);
   assert.match(takenLine, /; and 6 more after these that are not listed$/); // 45 added + the Dec 12 one = 46
-  assert.match(takenLine, /^    Taken: Nov 30 12:00-13:00 \(Swimply\); Dec 1 12:00-13:00 \(Swimply\)/);
+  assert.match(takenLine, /^    Taken: Nov 30 12pm-1pm \(Swimply\); Dec 1 12pm-1pm \(Swimply\)/);
+  // Entries are in the order of the place's own clock, also when two bookings on one local day fall on different UTC days.
+  const evening = fakeData({ reservations: [
+    { space_id: 's3', channel: 'swimply', kind: 'booking', status: 'confirmed', starts_at: '2026-12-06T02:00:00Z', ends_at: '2026-12-06T04:00:00Z', all_day: false }, // Dec 5, 6pm-8pm in Los Angeles
+    { space_id: 's3', channel: 'swimply', kind: 'booking', status: 'confirmed', starts_at: '2026-12-05T18:00:00Z', ends_at: '2026-12-05T20:00:00Z', all_day: false }, // Dec 5, 10am-12pm
+    { space_id: 's3', channel: 'swimply', kind: 'owner_block', status: 'confirmed', starts_at: day('2026-12-05'), ends_at: day('2026-12-06'), all_day: true },
+  ] });
+  assert.match(A.buildDigest(evening, NOW), /\n    Taken: Dec 5 closed; Dec 5 10am-12pm \(Swimply\); Dec 5 6pm-8pm \(Swimply\)\n/);
   // a channel that is not a known site and is not shaped like a key is never shown: it is "another site"
   assert.match(digest, /\n    Taken: Dec 4-5 \(Airbnb\); Dec 8 \(another site\); Dec 24-26 closed\n/);
   assert.match(digest, /Confirmed bookings by site[^\n]*: Swimply 46; Airbnb 1; another site 1\n/);
@@ -472,6 +482,6 @@ test('the digest stays small: about 1,600 characters for one space and under 900
 });
 
 test('the fixed instructions tell the model to use the worked-out lines and how to read a single date', () => {
-  for (const rule of [/were worked out by Everyspace\. Give them as written/, /Do not work them out again/, /read that space's "Taken" line and its "Also taken" line/,
+  for (const rule of [/were worked out by Everyspace\. Give them as written/, /Do not work them out again/, /read everything on that space's "Taken" line before you answer/,
     /the morning after the last night is free for a new arrival/, /never the guest/, /only when it is missing or NOT working/]) assert.match(A.SYSTEM_PROMPT, rule);
 });

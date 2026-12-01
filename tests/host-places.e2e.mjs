@@ -683,6 +683,7 @@ try {
     check(!advice.some(([k, t]) => k === 'idea-not-added' && /Private room/.test(t)), 'an idea that is already a space is not suggested');
     check(advice.some(([k, t]) => k === 'mostly-open' && /^“Guest room” has 0 booked nights in the next 30\.$/.test(t)), 'it reads the calendar: how booked a connected space is');
     check(advice.every(([k]) => !['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space'].includes(k)), 'what “Finish setting up” already lists is not repeated');
+    check(/Everyspace does not provide insurance .* comes from that site.s own programme, under that site.s terms, and from your own insurance\. Everyspace does not cover damage, injury or loss\./.test(await page.locator('#insurance-note').innerText()), 'every tab ends with the insurance notice');
     check(await page.locator('#ask').count() === 1 && await page.locator('#suggest [data-act=suggest]').count() === 1, 'the question box and “Suggest next steps” are there');
     await shot(page, 'assistant');
     // act on the idea: the space is added and its listing opens

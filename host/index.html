@@ -95,6 +95,7 @@ button, input, select { font: inherit; color: inherit; }
 }
 
 main { padding: 22px 0 60px; }
+.legal { margin: 34px 0 0; padding-top: 14px; border-top: 1px solid var(--line); max-width: 52rem; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--card-radius); padding: clamp(14px, 2.2vw, 18px); }
 .section-title { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 26px 0 12px; flex-wrap: wrap; }
 .section-title:first-child { margin-top: 0; }
@@ -596,6 +597,9 @@ function loadMods() {
     .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, receipts, receiptsCore]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, receipts, receiptsCore }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
+// Shown at the foot of every tab and on the sign-up form. Everyspace is a planning and record-keeping tool: it insures nothing.
+// The same words are in the footers of index.html and estimate/index.html; a test checks the three match.
+const INSURANCE_NOTE = "Everyspace does not provide insurance and is not a party to your bookings. Guests book and pay on the site where your space is listed, such as Airbnb, Vrbo or Swimply. Any host protection or insurance comes from that site's own programme, under that site's terms, and from your own insurance. Everyspace does not cover damage, injury or loss. Check each site's terms and talk to your insurer before you host.";
 // Questions in the host's own words and "Suggest next steps" use the `assistant` and `optimizer` server functions (docs/assistant.md,
 // docs/optimizer.md). They are on; window.EVERYSPACE_FLAGS.assistantChat = false hides both (tests that are about other things do).
 // If a function is not there or has no key, its part hides itself and says so once.
@@ -797,7 +801,8 @@ function render() {
     app.querySelector('header.top').innerHTML = header;
   } else {
     app.innerHTML = `<header class="top">${header}</header>
-      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}
+        <p class="legal tiny muted" id="insurance-note">${INSURANCE_NOTE}</p></div></main>`;
   }
   enhanceAddress();
   inlinePanel();
@@ -840,6 +845,7 @@ function authView() {
         <label class="f">Password<input type="password" name="password" autocomplete="${up ? 'new-password' : 'current-password'}" ${up ? 'minlength="8"' : ''} required></label>
         <button class="btn primary" style="width:100%" type="submit">${up ? 'Create account' : 'Sign in'}</button>
         <p class="small muted" id="authMsg" role="alert" style="margin:0"></p>
+        ${up ? `<p class="tiny muted" id="signup-insurance" style="margin:0">${INSURANCE_NOTE}</p>` : ''}
       </form>
       ${up ? '' : '<p class="small" style="margin:12px 0 0;text-align:center"><a href="#" data-act="authmode" data-mode="reset">Forgot your password?</a></p>'}
       <p class="small" style="margin:${up ? 16 : 6}px 0 0;text-align:center">${up ? 'Already have an account?' : 'New to Everyspace?'} <a href="#" data-act="authmode">${up ? 'Sign in' : 'Create an account'}</a></p>

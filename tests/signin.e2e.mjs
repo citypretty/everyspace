@@ -223,6 +223,7 @@ try {
     await page.click('a[data-act=authmode]:not([data-mode])'); // "Create an account"
     check((await text(page, 'h1')) === 'Create your host account', 'Create an account switches to the sign-up form');
     check(await page.locator('#authForm input[name=name]').count() === 1, 'sign-up asks for a name');
+    check(/^Everyspace does not provide insurance and is not a party to your bookings\./.test(await text(page, '#signup-insurance')) && /talk to your insurer before you host\.$/.test(await text(page, '#signup-insurance')), 'the sign-up form says plainly that Everyspace does not provide insurance');
     await page.fill('#authForm input[name=email]', 'new@example.test'); await page.fill('#authForm input[name=password]', 'longenough1');
     await page.click('#authForm button[type=submit]');
     check(/enter your name/i.test(await text(page, '#authMsg')), 'sign-up without a name is rejected');

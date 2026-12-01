@@ -3,8 +3,9 @@
 // that runs tested code over a data table (_shared/optimizer.ts explains the guard). It acts on nothing: no message is sent, no
 // listing published, nothing bought. The host approves each proposal in the page.
 //
-// POST /functions/v1/optimizer   JSON { focus?: string, facts?: { <place id>: { kind, bedrooms | band, lat, lng, has } } }   (Authorization: Bearer <host's login token>)
+// POST /functions/v1/optimizer   JSON { focus?: string, facts?: { <place id>: { kind, bedrooms | band, lat, lng, has } }, photos?: { <place id>: count } }   (Authorization: Bearer <host's login token>)
 //   facts: what the page knows about the host's own places from the address lookup (checked in readFacts; see _shared/optimizer.ts)
+//   photos: how many photos the page holds for each place (checked in readPhotos). Without a count, adding photos is never proposed.
 // Answers 200 { proposals: [...], summary, model, usage, steps }
 //   400 bad body · 401 not signed in · 405 not POST · 429 hourly limit · 502 upstream failed · 503 { error: 'optimizer_not_configured' }
 //
@@ -23,10 +24,10 @@ import { FEATURE_VALUES_LA } from '../../../../core/data/feature-values-la.js';
 import { CORS, preflight } from '../_shared/cors.ts';
 import type { HostData } from '../_shared/assistant.ts';
 import {
-  ANTHROPIC_URL, ANTHROPIC_VERSION, DEFAULT_HOURLY_LIMIT, DEFAULT_MODEL, MAX_BODY_BYTES, MAX_STEPS, UPSTREAM_TIMEOUT_MS,
-  buildContext, buildRequest, hasFigure, makeLimiter, parseStep, runTool, validateBody,
+  ANTHROPIC_URL, ANTHROPIC_VERSION, DEFAULT_HOURLY_LIMIT, DEFAULT_MODEL, MAX_BODY_BYTES, MAX_STEPS, NO_PLACES_NOTE, UPSTREAM_TIMEOUT_MS,
+  buildContext, buildRequest, closingNote, makeLimiter, parseStep, runTool, toolsFor, validateBody,
 } from '../_shared/optimizer.ts';
-import type { Facts, Limiter, Message, Proposal, RunCtx, ValueResult } from '../_shared/optimizer.ts';
+import type { Facts, Known, Limiter, Message, Proposal, RunCtx, ValueResult } from '../_shared/optimizer.ts';
 
 export type OptimizerDeps = {
   now(): Date;
@@ -85,11 +86,32 @@ export async function handle(req: Request, deps: OptimizerDeps): Promise<Respons
 
   let data: HostData;
   try { data = await deps.load(auth); } catch { return done(502, { error: UNAVAILABLE }, { stage: 'load' }); }
-  const { text: contextText, refs } = buildContext(data);
-  // What the page sent about a place is used first; the database is asked only for a place the page said nothing about.
-  const ctx: RunCtx = { refs, facts: async (propertyId) => parsed.facts[propertyId] ?? deps.facts(auth, propertyId), valueCards: (s) => deps.valueCards(s), values: new Map(), proposals: [] };
-
   const model = deps.model || DEFAULT_MODEL;
+  // An account with no places has nothing to look at: the answer is written here and the model is not called.
+  if (!data.properties.length) {
+    return done(200, { proposals: [], summary: NO_PLACES_NOTE, model, usage: { input_tokens: 0, output_tokens: 0 }, steps: 0 }, { steps: 0, proposals: 0, input_tokens: 0, output_tokens: 0 });
+  }
+
+  // What is known about each place is worked out before the model is asked anything, and told to it: its kind and size, what it
+  // already has, which amenities the comparison shows a clear difference for (names only, largest first; the figures stay with the
+  // tool), and how many photos it has if the page said. What the page sent about a place is used first; the database is asked only
+  // for a place the page said nothing about.
+  const known: Required<Known> = { facts: {}, clear: {}, photos: {} };
+  await Promise.all(data.properties.map(async (p) => {
+    let f: Facts | null = null;
+    try { f = parsed.facts[p.id] ?? await deps.facts(auth, p.id); } catch { f = null; }
+    known.facts[p.id] = f;
+    if (p.id in parsed.photos) known.photos[p.id] = parsed.photos[p.id];
+    if (!f) return;
+    try {
+      const r = await deps.valueCards(f);
+      known.clear[p.id] = r.ok ? [...r.cards].sort((x, y) => y.percent.estimate - x.percent.estimate).map((c) => c.key) : null;
+    } catch { known.clear[p.id] = null; }
+  }));
+  const { text: contextText, refs } = buildContext(data, known);
+  const ctx: RunCtx = { refs, photos: known.photos, facts: async (propertyId) => known.facts[propertyId] ?? null, valueCards: (s) => deps.valueCards(s), values: new Map(), proposals: [] };
+  const tools = toolsFor(Object.keys(known.photos).length > 0);
+
   const rest: Message[] = [];
   let steps = 0, inTok = 0, outTok = 0, summary = '', usedModel = model;
   const ctrl = new AbortController();
@@ -98,11 +120,13 @@ export async function handle(req: Request, deps: OptimizerDeps): Promise<Respons
   try {
     while (steps < MAX_STEPS) {
       steps++;
+      // The last step is a wrap-up: no tool may be called, so the run ends with a closing note instead of a pending tool call.
+      const wrapUp = steps === MAX_STEPS;
       const call = (async () => {
         const res = await deps.fetch(ANTHROPIC_URL, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-api-key': deps.apiKey!, 'anthropic-version': ANTHROPIC_VERSION },
-          body: JSON.stringify(buildRequest(model, contextText, parsed.focus, rest)),
+          body: JSON.stringify(buildRequest(model, contextText, parsed.focus, rest, { tools, wrapUp })),
           signal: ctrl.signal,
         });
         return { status: res.status, body: res.ok ? await res.json().catch(() => null) : (await res.body?.cancel().catch(() => {}), null) };
@@ -113,8 +137,8 @@ export async function handle(req: Request, deps: OptimizerDeps): Promise<Respons
       const step = parseStep(out.body, model);
       if (!step) return done(502, { error: UNAVAILABLE }, { stage: 'parse', steps });
       inTok += step.usage.input_tokens; outTok += step.usage.output_tokens; usedModel = step.model;
-      if (step.text) summary = step.text;
-      if (!step.toolUses.length) break;
+      // Only the text of the turn that ends the run is the closing note; words written between tool calls are not.
+      if (!step.toolUses.length || wrapUp) { summary = step.text; break; }
       rest.push({ role: 'assistant', content: step.content });
       const results = [];
       for (const t of step.toolUses) {
@@ -130,8 +154,9 @@ export async function handle(req: Request, deps: OptimizerDeps): Promise<Respons
     clearTimeout(timer);
   }
   const proposals: Proposal[] = ctx.proposals;
-  // The closing note is the model's own free text: it is dropped if it carries a figure, like a title or a reason would be.
-  return done(200, { proposals, summary: hasFigure(summary) ? '' : summary.replace(/[<>]/g, '').slice(0, 400), model: usedModel, usage: { input_tokens: inTok, output_tokens: outTok }, steps },
+  // The closing note is the model's own free text: it is dropped if it carries a figure, like a title or a reason would be, and a
+  // plain note written by this code takes its place, so the host never gets an empty one.
+  return done(200, { proposals, summary: closingNote(summary, proposals.length), model: usedModel, usage: { input_tokens: inTok, output_tokens: outTok }, steps },
     { upstream: 200, steps, proposals: proposals.length, input_tokens: inTok, output_tokens: outTok });
 }
 

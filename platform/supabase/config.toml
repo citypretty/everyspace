@@ -30,6 +30,13 @@ verify_jwt = true
 [functions.photo-tag]
 verify_jwt = true
 
+# Host Console receipt reader: a signed-in host sends one shrunk photo of a receipt; the function asks Claude what is printed on it
+# and returns vendor, date, total, tax and a category from a fixed list for the host to check. It reads and writes no rows and
+# stores no file (the page saves the photo and the record in the private `receipts` bucket). Bookkeeping only, no tax advice.
+# Uses the ANTHROPIC_API_KEY function secret. Not deployed. See docs/receipts.md.
+[functions.receipt-read]
+verify_jwt = true
+
 # Host Console optimizer: proposes next actions (connect a site, add an amenity worth $X, add photos) for the host to approve.
 # Script-first: figures come from tools over core/value-cards.js, never from the model's text. Acts on nothing. Uses the
 # ANTHROPIC_API_KEY function secret. Not deployed. See docs/optimizer.md.

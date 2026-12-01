@@ -429,6 +429,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 <link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">
 <link rel="stylesheet" href="./setup-guide.css">
+<link rel="stylesheet" href="./receipts.css">
 </head>
 <body>
 <div id="app">
@@ -591,8 +592,8 @@ const RESERVATION_LIMIT = 1000;
 const MODS = { advisor: null, caps: null, kit: null, siteHelp: null, plan: null, guide: null, photos: null, tags: null };
 let modsLoading = null;
 function loadMods() {
-  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', '../core/data/feature-values-la.js'].map((u) => import(u).catch(() => null)))
-    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv }); if (S.user && S.ready && !dlg().open) render(); });
+  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', '../core/data/feature-values-la.js', './receipts.js', '../core/receipts.js'].map((u) => import(u).catch(() => null)))
+    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, receipts, receiptsCore]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, receipts, receiptsCore }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
 // Questions in the host's own words and "Suggest next steps" use the `assistant` and `optimizer` server functions (docs/assistant.md,
@@ -801,6 +802,7 @@ function render() {
   enhanceAddress();
   inlinePanel();
   mountGuidePhotos();
+  mountReceipts();
   refocus();
 }
 
@@ -1286,7 +1288,35 @@ function earningsView() {
         <div class="card flat"><div class="small muted">Extra, brought in by Everyspace</div><div class="kpi">${money(m.attributed)}</div></div>
         <div class="card flat"><div class="small muted">You keep</div><div class="kpi">${money(m.gross - m.fee)}</div></div></div>
       <div class="list" style="margin-top:12px">${m.rows.map((r) => `<div class="item"><span class="site" style="${siteVar(r.reservation?.channel)}">${siteName(r.reservation?.channel)}</span><div class="grow small">${esc(spaceTitle(r.reservation?.space_id))} · ${esc(r.reservation ? when(r.reservation.starts_at, r.reservation.ends_at, true, tzOf(r.reservation.space_id)) : '')}</div><span class="small">${money(r.gross_cents)}</span>${r.attributed ? `<span class="chip accent">fee ${money(r.fee_cents)}</span>` : '<span class="chip">no fee</span>'}</div>`).join('')}</div>`).join('')
-      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
+      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}
+    <div class="section-title"><div><h2>Receipts</h2><p class="muted small" style="margin:4px 0 0" data-receipts-note>For your own records and your accountant. Everyspace does not give tax advice or file returns.</p></div></div>
+    <div class="card" data-receipts-mount></div>`;
+}
+// ---- Receipts on the Earnings tab (host/receipts.js): a photo of a receipt is read into an expense record and kept as two files in
+// the host's own folder of the private `receipts` storage bucket. The panel is kept across redraws, so a half-filled receipt stays.
+let RECEIPTS = null;
+async function readReceipt(image) {
+  const r = await callFn('receipt-read', { image });
+  if (r.expired) { await endSession(); return { error: SESSION_ENDED }; }
+  if (r.status === 404 || r.status === 503 || r.error === 'receipt_read_not_configured') return { unavailable: true };
+  if (r.error || !r.receipt) return { error: String(r.error ?? '').slice(0, 200) };
+  return { receipt: r.receipt };
+}
+function mountReceipts() {
+  const slot = $('#app [data-receipts-mount]'); if (!slot || !S.user) return;
+  if (!MODS.receipts) { if (MODS.receipts === null) slot.textContent = 'Receipts could not be loaded. Reload the page to try again.'; return; }
+  if (RECEIPTS && RECEIPTS.user !== S.user.id) { RECEIPTS.store.destroy(); RECEIPTS = null; } // another host signed in on this browser
+  if (!RECEIPTS) {
+    const files = () => sb.storage.from('receipts'), ok = ({ data, error }) => { if (error) throw error; return data; };
+    const store = MODS.receipts.createReceiptStore({ userId: () => S.user?.id ?? null, places: () => S.properties.map((p) => ({ id: p.id, title: p.title })), read: readReceipt,
+      list: async (folder, o) => ok(await files().list(folder, { limit: o.limit, offset: o.offset, sortBy: { column: 'name', order: 'asc' } })),
+      download: async (path) => ok(await files().download(path)),
+      upload: async (path, body, o) => ok(await files().upload(path, body, { contentType: o.contentType, upsert: o.upsert })),
+      remove: async (paths) => ok(await files().remove(paths)) });
+    const root = document.createElement('div');
+    RECEIPTS = { user: S.user.id, store, root, mount: MODS.receipts.mountReceipts(root, store) };
+  }
+  if (RECEIPTS.root.parentElement !== slot) slot.replaceChildren(RECEIPTS.root);
 }
 
 // ------------------------------------------------------------------ forms & dialogs

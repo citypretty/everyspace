@@ -1,0 +1,66 @@
+/* Host Console: the receipts panel (host/receipts.js). Uses the page's own colour variables. Every control is at least 44 px tall. */
+.rc { display: grid; gap: 10px; min-width: 0; }
+.rc > * { min-width: 0; }
+.rc [hidden] { display: none !important; }
+.rc-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.rc-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); opacity: 0; }
+.rc-file:focus-visible + .rc-pick { outline: 2px solid var(--accent, #0f766e); outline-offset: 2px; }
+.rc-pick { cursor: pointer; }
+.rc .btn, .rc .btn.sm, .rc select, .rc input[type=text], .rc input[type=date] { min-height: 44px; }
+.rc .btn.sm { padding-left: 14px; padding-right: 14px; }
+.rc-note { margin: 0; }
+.rc-status { margin: 0; min-height: 1.2em; font-size: 13px; }
+.rc-status:empty { display: none; }
+
+.rc-form { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 10px; background: var(--surface); }
+.rc-form[data-state="check"] { border-color: var(--warn, #b45309); }
+.rc-form-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rc-title { margin: 0; font-size: 1rem; }
+.rc-title:focus { outline: none; }
+.rc-why { margin: 0; }
+.rc-form-body { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 14px; align-items: start; }
+.rc-photo { width: 100%; max-height: 420px; object-fit: contain; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2, #f1f5f6); }
+.rc-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; min-width: 0; }
+.rc-field { display: grid; gap: 5px; align-content: start; min-width: 0; }
+.rc-field label { font-size: 13px; font-weight: 600; color: var(--ink-2, inherit); }
+.rc-field input, .rc-field select { width: 100%; min-width: 0; font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; }
+.rc-hint { color: var(--muted); }
+.rc-hint[data-rc="hint-total"], .rc-hint[data-rc="hint-date"] { color: var(--warn, #b45309); font-weight: 600; }
+.rc-tick { display: flex; gap: 10px; align-items: center; min-height: 44px; font-size: 14px; cursor: pointer; }
+.rc-tick input { width: 22px; height: 22px; flex: none; margin: 0; }
+.rc-error { margin: 0; color: var(--bad, #c62828); font-weight: 600; }
+.rc-error:empty { display: none; }
+.rc-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.rc-year { display: grid; gap: 10px; margin-top: 4px; }
+.rc-head { display: flex; gap: 10px 14px; align-items: end; justify-content: space-between; flex-wrap: wrap; }
+.rc-yearpick { display: grid; gap: 5px; }
+.rc-yearpick label { font-size: 13px; font-weight: 600; color: var(--ink-2, inherit); }
+.rc-yearpick select { width: auto; min-width: 7rem; }
+.rc-head .btn { white-space: normal; text-align: left; }
+.rc-summary { margin: 0; font-weight: 700; }
+.rc-tocheck { margin: 0; }
+.rc .warn { color: var(--warn, #b45309); }
+.rc .chip.warn { color: var(--warn, #b45309); }
+.rc-loaderr { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; color: var(--bad, #c62828); }
+.rc-totals { width: 100%; border-collapse: collapse; font-size: 14px; }
+.rc-totals caption { text-align: left; font-weight: 700; padding-bottom: 4px; }
+.rc-totals th, .rc-totals td { padding: 6px 8px; border-top: 1px solid var(--line); text-align: left; font-weight: 400; vertical-align: top; overflow-wrap: anywhere; }
+.rc-totals thead th { font-size: 12px; color: var(--muted); font-weight: 600; border-top: 0; }
+.rc-totals tfoot th, .rc-totals tfoot td { font-weight: 700; }
+.rc-totals .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rc-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.rc-item { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 10px 12px; }
+.rc-item + .rc-item { border-top: 1px solid var(--line); }
+.rc-item[data-state="check"] { box-shadow: inset 3px 0 0 var(--warn, #b45309); }
+.rc-main { flex: 1 1 180px; min-width: 0; display: grid; gap: 2px; }
+.rc-vendor { font-weight: 600; overflow-wrap: anywhere; }
+.rc-meta { overflow-wrap: anywhere; }
+.rc-amount { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rc-confirm { flex: 1 1 100%; font-weight: 600; }
+
+@media (max-width: 560px) {
+  .rc-form-body { grid-template-columns: minmax(0, 1fr); }
+  .rc-photo { max-height: 260px; }
+  .rc-head .btn { width: 100%; justify-content: flex-start; }
+}

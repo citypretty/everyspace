@@ -8,7 +8,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const FUNCTIONS = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'supabase', 'functions');
-export const ORDER = { 'photo-tag': ['_shared/anthropic.ts', '_shared/cors.ts', '_shared/photo-tag.ts'] };
+export const ORDER = {
+  'photo-tag': ['_shared/anthropic.ts', '_shared/cors.ts', '_shared/photo-tag.ts'],
+  'receipt-read': ['_shared/anthropic.ts', '_shared/cors.ts', '_shared/receipt.ts'],
+};
 
 const withoutLocalImports = (src) => src.replace(/^import\s+(?:type\s+)?[\s\S]*?from\s+'\.\.?\/[^']+';[ \t]*\n/gm, '');
 const withoutExports = (src) => src.replace(/^export\s*\{[^}]*\};[ \t]*\n/gm, '').replace(/^export\s+(?=(?:async\s+)?(?:const|let|function|type|interface|class)\b)/gm, '');

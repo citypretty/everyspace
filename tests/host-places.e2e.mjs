@@ -46,7 +46,18 @@ window.supabase = { createClient(url, key) {
         return { data: single ? rows[0] : maybe ? (rows[0] ?? null) : j, error: null }; })().then(res, rej); } };
     return b; };
   window.__mockAuth = { emit, expire() { write(null); emit('SIGNED_OUT', null); } };
-  return { from: q,
+  // File storage, with the real service's paths: POST object/<bucket>/<path> (a file), POST object/list/<bucket>, GET object/<bucket>/<path>, DELETE object/<bucket>.
+  const storage = { from(bucket) {
+    const send = async (method, p, body, headers = {}) => { try { return await fetch(url + '/storage/v1/object/' + p, { method, headers: { apikey: key, authorization: 'Bearer ' + (read()?.access_token ?? key), ...headers }, body }); } catch { return null; } };
+    const done = async (r, data) => { if (!r) return { data: null, error: { message: 'Failed to fetch' } }; if (!r.ok) { const j = await r.json().catch(() => ({})); return { data: null, error: { message: j.message ?? 'request failed', status: r.status } }; } return { data: await data(r), error: null }; };
+    const J = { 'content-type': 'application/json' };
+    return {
+      upload: async (path, body, o = {}) => done(await send('POST', bucket + '/' + path, body, { 'content-type': o.contentType ?? body.type, 'x-upsert': String(!!o.upsert) }), async () => ({ path })),
+      list: async (prefix, o = {}) => done(await send('POST', 'list/' + bucket, JSON.stringify({ prefix, limit: o.limit ?? 100, offset: o.offset ?? 0, sortBy: o.sortBy }), J), (r) => r.json()),
+      download: async (path) => done(await send('GET', bucket + '/' + path), (r) => r.blob()),
+      remove: async (paths) => done(await send('DELETE', bucket, JSON.stringify({ prefixes: paths }), J), (r) => r.json()),
+    }; } };
+  return { from: q, storage,
     rpc: async (name, args) => { const tok = read()?.access_token; try { const r = await fetch(url + '/rest/v1/rpc/' + name, { method: 'POST', headers: H({ authorization: 'Bearer ' + (tok ?? key) }), body: JSON.stringify(args) }); const j = await r.json().catch(() => null);
       return r.ok ? { data: j, error: null } : { data: null, error: { message: j?.message ?? 'request failed', code: j?.code, status: r.status } }; } catch { return { data: null, error: { message: 'Failed to fetch' } }; } },
     auth: {
@@ -72,6 +83,7 @@ class Backend {
     Backend.all.push(this);
     this.db = structuredClone(data); this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
     this.users = { [EMAIL]: PASSWORD }; this.unconfirmed = new Set(); this.restDown = null; this.jwtExpired = false;
+    this.files = new Map(); this.storageDown = null; // the private `receipts` bucket: path -> { type, body }; storageDown = 'upload' | 'list' | 'remove' makes that call fail
   }
   session(email = EMAIL) { return { access_token: 'mock-token', refresh_token: 'r', expires_in: 3600, user: { id: U, email } }; }
   async handle(route) {
@@ -96,6 +108,25 @@ class Backend {
     // ---- edge functions
     const fm = p.match(/^\/functions\/v1\/([\w-]+)$/);
     if (fm && this.fn[fm[1]]) { const r = await this.fn[fm[1]](req.postDataJSON?.() ?? {}, this); return json(r.status ?? 200, r.body ?? {}); }
+    // ---- file storage: the private `receipts` bucket, with the rules of its migration (own folder only, JPEG or JSON, 3 MB a file)
+    const sm = p.match(/^\/storage\/v1\/object\/(list\/)?receipts(?:\/(.+))?$/);
+    if (sm) {
+      const own = (k) => k.startsWith(`${U}/`) && k.split('/').length === 2;
+      if (sm[1]) { const body = req.postDataJSON(); if (this.storageDown === 'list') return json(500, { message: 'storage unavailable' });
+        const names = [...this.files.keys()].filter((k) => own(k) && k.startsWith(`${body.prefix}/`)).map((k) => ({ name: k.slice(body.prefix.length + 1) })).sort((a, b) => a.name.localeCompare(b.name));
+        return json(200, body.prefix === U ? names.slice(body.offset, body.offset + body.limit) : []); }
+      if (method === 'DELETE') { const { prefixes } = req.postDataJSON(); if (this.storageDown === 'remove') return json(500, { message: 'storage unavailable' });
+        const gone = prefixes.filter((k) => own(k) && this.files.delete(k)); return json(200, gone.map((name) => ({ name }))); }
+      const key = decodeURIComponent(sm[2] ?? '');
+      if (!own(key)) return json(403, { message: 'new row violates row-level security policy' });
+      if (method === 'POST') { const type = req.headers()['content-type'] ?? ''; const body = req.postDataBuffer() ?? Buffer.alloc(0);
+        if (this.storageDown === 'upload') return json(500, { message: 'storage unavailable' });
+        if (!['image/jpeg', 'application/json'].includes(type)) return json(415, { message: 'mime type not supported' });
+        if (body.length > 3145728) return json(413, { message: 'The object exceeded the maximum allowed size' });
+        if (this.files.has(key) && req.headers()['x-upsert'] !== 'true') return json(409, { message: 'The resource already exists' });
+        this.files.set(key, { type, body }); return json(200, { Key: `receipts/${key}` }); }
+      if (method === 'GET') { const f = this.files.get(key); if (!f) return json(404, { message: 'Object not found' }); return route.fulfill({ status: 200, headers: { ...CORS_H, 'content-type': f.type }, body: f.body }); }
+    }
     // ---- tables
     const rm = p.match(/^\/rest\/v1\/(?:rpc\/)?(\w+)$/);
     if (rm) {
@@ -952,6 +983,90 @@ try {
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     await page.locator('#guide [data-act=guidedismiss]').click();
     check(await page.locator('#guide').count() === 0, '"Not now" closes the guide');
+    await context.close();
+  }
+
+  // ---------------------------------------------------------------- 12. Receipts on the Earnings tab: read, corrected, saved as two files in the host's own folder, listed, removed
+  {
+    const b = new Backend(onePlace()); const reads = [];
+    const GOOD = { vendor: 'Harbor Hardware & Supply', date: '2026-11-14', total: 70, tax: 6.07, category: 'repairs', confidence: 0.93 };
+    b.fn['receipt-read'] = async (body) => { reads.push(body); return { body: { receipt: GOOD, model: 'm', usage: { input_tokens: 1, output_tokens: 1 } } }; };
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const photo = (name) => [{ name, mimeType: 'image/png', buffer: PNG }];
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    const { context, page } = await open(b);
+    const asked = []; page.on('request', (r) => asked.push(new URL(r.url()).pathname));
+    const stored = (method, re) => b.log.filter((l) => l.method === method && re.test(l.path));
+    const goEarnings = async () => { await page.click('button[data-tab="earnings"]'); await page.waitForSelector('button[data-tab="earnings"][aria-current="page"]'); };
+    const rc = (name) => `[data-receipts-mount] [data-rc=${name}]`;
+    const drafted = () => page.waitForFunction(() => { const f = document.querySelector('[data-receipts-mount] [data-rc=form]'); return f && f.dataset.state !== 'reading'; });
+    await page.goto(PAGE); await page.waitForSelector('.tabs');
+    check(await page.locator('link[rel=stylesheet][href$="receipts.css"]').count() === 1, "the panel's styles are linked");
+    check(stored('POST', /^\/storage\//).length === 0, 'nothing is asked of the receipts folder before the Earnings tab is opened');
+    await goEarnings(); await page.waitForSelector(rc('year'));
+    check(asked.filter((p) => /\/(host|core)\/receipts\.js$/.test(p)).length === 2, 'the two receipt modules are loaded with the other helpers, each once');
+    const heads = await page.locator('main h1, main h2').allInnerTexts();
+    check(heads[0] === 'Earnings' && heads.at(-1) === 'Receipts', `Receipts has its own heading on the Earnings tab, under the earnings (${heads.join(' | ')})`);
+    check(await page.locator('[data-receipts-note]').innerText() === 'For your own records and your accountant. Everyspace does not give tax advice or file returns.', 'under the heading: for your records and your accountant; no tax advice, no returns filed');
+    check(/How Everyspace gets paid/.test(await view(page)) && /No finished stays with a known payout yet\./.test(await view(page)), 'the rest of the Earnings tab is as it was');
+    const lists = stored('POST', /^\/storage\/v1\/object\/list\/receipts$/).map((l) => JSON.parse(l.body));
+    check(lists.length === 1 && lists[0].prefix === U && lists[0].limit === 100 && lists[0].offset === 0, `the saved receipts are listed from the signed-in host's own folder (${JSON.stringify(lists)})`);
+    check(/^No receipts for \d{4} yet\.$/.test(await page.locator(rc('empty')).innerText()), 'with nothing saved it says so');
+    // add one: the reader's suggestion fills the form
+    await page.setInputFiles(rc('file'), photo('IMG_0042.png')); await drafted();
+    check(reads.length === 1 && Object.keys(reads[0]).join() === 'image' && Object.keys(reads[0].image).sort().join() === 'data,media_type' && reads[0].image.media_type === 'image/jpeg' && !JSON.stringify(reads).includes('IMG_0042'), 'the reader is sent one shrunk JPEG and nothing else, not even the file name');
+    const vals = () => page.evaluate(() => Object.fromEntries(['vendor', 'date', 'total', 'tax', 'category', 'place'].map((k) => [k, document.querySelector(`[data-receipts-mount] [data-rc=${k}]`).value])));
+    check(same(await vals(), { vendor: 'Harbor Hardware & Supply', date: '2026-11-14', total: '70.00', tax: '6.07', category: 'repairs', place: 'p1' }), `the suggestion fills vendor, date, total, tax and category, and the host's one place is chosen (${JSON.stringify(await vals())})`);
+    check(stored('POST', /^\/storage\/v1\/object\/receipts\//).length === 0, 'nothing is stored before Save');
+    // a half-filled receipt survives the page redrawing itself and a visit to another tab
+    await page.locator(rc('vendor')).fill('Harbor Hardware');
+    check(!await minute(page, b), 'a minute later the page does not redraw under a receipt that is being filled in');
+    await page.click('button[data-tab="today"]'); await page.waitForSelector('button[data-tab="today"][aria-current="page"]'); await goEarnings();
+    check((await vals()).vendor === 'Harbor Hardware' && await page.locator(rc('photo')).isVisible(), 'after a visit to Today the receipt is still there, with what was typed');
+    check(stored('POST', /^\/storage\/v1\/object\/list\/receipts$/).length === 1, 'and the folder was not listed again');
+    // a save the storage refuses: the form stays filled and says so
+    b.storageDown = 'upload';
+    await page.click(rc('save')); await page.waitForFunction(() => document.querySelector('[data-receipts-mount] [data-rc=form-error]').textContent !== '');
+    expected(/status of 500/);
+    check(/could not be saved\. What you entered is still here\./.test(await page.locator(rc('form-error')).innerText()) && (await vals()).vendor === 'Harbor Hardware' && b.files.size === 0, 'a failed save leaves the form filled, says so, and stores nothing');
+    b.storageDown = null;
+    await page.click(rc('save')); await page.waitForFunction(() => !document.querySelector('[data-receipts-mount] [data-rc=form]'));
+    const keys = [...b.files.keys()].sort(); const id = keys[0]?.slice(U.length + 1, -4);
+    check(keys.length === 2 && /^[a-z0-9]{20}$/.test(id ?? '') && same(keys, [`${U}/${id}.jpg`, `${U}/${id}.json`]), `Save stores two files under the host's own folder: <user id>/<receipt id>.jpg and .json (${keys})`);
+    const jpg = b.files.get(keys[0]), record = JSON.parse(b.files.get(keys[1]).body.toString('utf8'));
+    check(jpg.type === 'image/jpeg' && jpg.body[0] === 0xff && jpg.body[1] === 0xd8 && b.files.get(keys[1]).type === 'application/json', 'the photo is a JPEG and the record is JSON, the two types the folder accepts');
+    check(record.vendor === 'Harbor Hardware' && record.total === 70 && record.date === '2026-11-14' && record.category === 'repairs' && record.place_id === 'p1' && record.place === 'Maple House' && record.read.vendor === 'Harbor Hardware & Supply', `the record holds the host's own words, the place, and what the reader said beside them (${JSON.stringify(record).slice(0, 160)})`);
+    check(stored('POST', /^\/rest\/v1\//).length === 0, 'no table row is written for a receipt');
+    check(await page.locator(rc('summary')).innerText() === '2026: 1 receipt, $70.00 in total.' && same(await page.locator(`${rc('totals')} tbody tr`).allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' '))), ['Repairs 1 $70.00']), 'the year shows the receipt and its total by category');
+    check(await page.locator('[data-receipts-mount] .rc-item').count() === 1 && /Harbor Hardware/.test(await page.locator('[data-receipts-mount] .rc-item').innerText()), 'the receipt is listed');
+    // a reload reads it back from the folder
+    await page.reload(); await page.waitForSelector('.tabs'); await goEarnings(); await page.waitForSelector('[data-receipts-mount] .rc-item');
+    check(stored('GET', new RegExp(`^/storage/v1/object/receipts/${U}/${id}\\.json$`)).length === 1 && stored('GET', /\.jpg$/).length === 0, 'after a reload the record is read from the folder; the photo is not fetched until it is asked for');
+    check(await page.locator(rc('summary')).innerText() === '2026: 1 receipt, $70.00 in total.', 'and the list and its total are the same');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click(rc('csv'))]);
+    const csv = fs.readFileSync(await dl.path(), 'utf8').replace(/^\ufeff/, '').split('\r\n');
+    check(dl.suggestedFilename() === 'everyspace-receipts-2026.csv' && csv[0] === 'Date,Vendor,Category,Total,Tax,Place,Needs a check,Photo file' && csv[1] === `2026-11-14,Harbor Hardware,Repairs,70.00,6.07,Maple House,,${id}.jpg`, `the year downloads as a spreadsheet (${csv[1]})`);
+    // the reader is not switched on (503 from the function, 404 when it is not there): typed by hand, said plainly
+    for (const [status, body] of [[503, { error: 'receipt_read_not_configured' }], [404, {}]]) {
+      b.fn['receipt-read'] = async () => ({ status, body });
+      await page.setInputFiles(rc('file'), photo('second.png')); await drafted();
+      expected(new RegExp(`status of ${status}`));
+      check(/^The receipt reader isn't switched on yet\. Type the details from the receipt yourself\.$/.test(await page.locator(rc('why')).innerText()) && (await vals()).vendor === '' && await page.locator('.toast').count() === 0, `reader answers ${status}: the host is told it is not switched on and types the fields`);
+      await page.click(rc('cancel'));
+    }
+    check(b.files.size === 2, 'a cancelled receipt stores nothing');
+    // remove, with a confirm
+    await page.locator(rc('remove')).click();
+    check(await page.locator(rc('confirm')).innerText() === 'Remove this receipt and its photo?' && b.files.size === 2, 'Remove asks first');
+    await page.locator(rc('remove-yes')).click(); await page.waitForFunction(() => !document.querySelector('[data-receipts-mount] .rc-item'));
+    const del = stored('DELETE', /^\/storage\/v1\/object\/receipts$/).map((l) => JSON.parse(l.body).prefixes);
+    check(del.length === 1 && same(del[0], [`${U}/${id}.jpg`, `${U}/${id}.json`]) && b.files.size === 0, 'saying yes removes both files, and only those');
+    check([...b.log].filter((l) => l.path.startsWith('/storage/')).every((l) => !/object\/receipts\/(?!u-1\/)/.test(l.path)), "every file asked for is under the signed-in host's own folder");
+    // a phone
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.setInputFiles(rc('file'), photo('third.png')); await drafted(); expected(/status of 404/);
+    check(await hscroll(page) <= 0, 'at 390 px the Earnings tab with a receipt open does not scroll sideways');
+    await shot(page, 'receipts');
     await context.close();
   }
 

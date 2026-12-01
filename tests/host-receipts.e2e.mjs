@@ -245,7 +245,7 @@ await scenario('reader not switched on: said plainly; the host types every field
   await open(page, 'reader=off');
   await read(page);
   assert.equal(await text(page, 'why'), "The receipt reader isn't switched on yet. Type the details from the receipt yourself.");
-  assert.equal(await text(page, 'reader'), "The receipt reader isn't switched on yet. Type the details from the receipt yourself.");
+  assert.equal(await page.locator(R('reader')).isVisible(), false, 'said once: in the form while a receipt is open');
   assert.equal(await text(page, 'badge'), 'Typed by you');
   assert.deepEqual(await values(page), { vendor: '', date: '', total: '', tax: '', category: '', place: 'p1' });
   assert.equal(await page.locator(R('checked')).isVisible(), false, 'nothing of a reader to check');
@@ -260,7 +260,7 @@ await scenario('reader not switched on: said plainly; the host types every field
   assert.deepEqual([rec.vendor, rec.date, rec.total, rec.tax, rec.category, rec.read, rec.checked], ["Mike's Plumbing", '2026-11-03', 85, null, 'repairs', null, false]);
   assert.deepEqual(await listed(page), [["Mike's Plumbing", 'Nov 3, 2026 · Repairs · Maple House', '$85.00', 'ok']]);
   assert.equal(await text(page, 'tocheck'), 'Nothing left to check.', 'a receipt the host typed needs no check');
-  assert.equal(await page.locator(R('reader')).isVisible(), true, 'the line stays above the list');
+  assert.equal(await text(page, 'reader'), "The receipt reader isn't switched on yet. Type the details from the receipt yourself.", 'once the form is closed the line stays above the list');
 });
 
 await scenario('a failed or crashing reader leaves the photo and the form, says so, and never an error page', async (page) => {

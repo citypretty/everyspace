@@ -48,7 +48,7 @@ A read is marked **Check this** when any of these is true (`checkReasons` in `co
 - it gave **no total**;
 - it gave **no date**.
 
-Why 0.7: in an earlier trial two wrong totals came back with confidence 0.3 to 0.5. In the trial below every wrong total or date came with 0.4 to 0.6, and the reader is told in its instructions to answer under 0.7 whenever part of the total or date is blurred, cut off, covered or could be read two ways. **The margin is thin**: the highest confidence on a wrong read was 0.6 and the lowest on an unmarked right one was 0.72. Do not raise or lower the line without a new measurement.
+Why 0.7: in an earlier trial two wrong totals came back with confidence 0.3 to 0.5. In the trial below every wrong total or date came with 0.4 to 0.6, and the reader is told in its instructions to answer under 0.7 whenever part of the total or date is blurred, cut off, covered or could be read two ways. **The margin is thin**: across all 198 reads the highest confidence on a wrong total or date was 0.6 and the lowest on an unmarked read was 0.72. Do not raise or lower the line without a new measurement.
 
 A saved receipt keeps counting as "to check" until the host ticks the box (or while it has no total or no date). A receipt typed by hand with a total and a date never needs a check. A wrong **category** is not caught by this rule.
 
@@ -69,7 +69,7 @@ Final instructions, 2 runs an image, 66 reads (right / left empty / wrong):
 
 - **30 of 66 reads fell under 0.7**, and the same 30 were the ones marked Check this (no read had a missing total or date with confidence of 0.7 or more).
 - **Wrong totals or dates that were not marked: 0.** The 3 wrong dates (all on 200 px images: 2025 for 2026 twice, the 9th for the 5th once) came with confidence 0.5 to 0.6.
-- **8 reads were marked although every field was right** (the blurred invoice and the crumpled one at 0.6, and covered or tiny images the reader got right anyway). That is the cost of the line: the host is asked to look at some receipts that were fine.
+- **8 reads were marked although every field was right** (the blurred invoice twice, and six reads of covered or 200 px images the reader got right anyway, all at 0.5 to 0.6). That is the cost of the line: the host is asked to look at some receipts that were fine.
 - The four "covered" reads that still gave the right total did so because the same figure is printed twice on those drawings.
 - Cost: about 1,270 tokens in and 200 out a read, **$0.00023 a read** at list price ($0.10 and $0.50 per million), about 1.4 seconds.
 
@@ -102,7 +102,7 @@ Before that, 132 reads (4 an image) with one sentence different in the instructi
 ## Not verified
 - A real receipt, and a real phone camera.
 - The live bucket with a real login: the storage calls are tested against a stand-in that copies the bucket's rules (own folder only, JPEG or JSON, 3 MB), not against Supabase itself.
-- Safari and Firefox: see "Tests" for what was run.
+- Safari and Firefox. Neither Playwright WebKit nor Firefox is installed on the machine this was built on, so every browser test ran in Chromium only. `E2E_BROWSER=webkit node tests/host-receipts.e2e.mjs` (and `firefox`) is the first thing to run where they are installed.
 - A real HEIC file (the test simulates the decoder).
 
 ## Tests

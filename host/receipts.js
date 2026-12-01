@@ -429,7 +429,7 @@ export function mountReceipts(root, store, deps = {}) {
     else if (!form || form.key !== d.key) { form = buildForm(d.key); formSlot.replaceChildren(form.el); form.patch(); form.focus(); }
     else form.patch();
     bar.hidden = !!d;
-    readerLine.hidden = store.info.reader !== 'off'; readerLine.textContent = store.info.reader === 'off' ? READER_OFF : '';
+    readerLine.hidden = store.info.reader !== 'off' || !!d; readerLine.textContent = store.info.reader === 'off' ? READER_OFF : ''; // with a receipt open, the form says it itself
     if (store.info.note !== lastNote) { lastNote = store.info.note; if (lastNote) said = ''; }
     const msg = said || store.info.note;
     if (live.textContent !== msg) live.textContent = msg;

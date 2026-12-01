@@ -1,5 +1,5 @@
 // Host Console optimizer: a signed-in host asks "what should I do next?" and gets a short list of PROPOSED actions to approve.
-// It is script-first: the model (Claude Sonnet) picks which tools to run and writes the reasons; every figure comes from a tool
+// It is script-first: the model picks which tools to run and writes the reasons; every figure comes from a tool
 // that runs tested code over a data table (_shared/optimizer.ts explains the guard). It acts on nothing: no message is sent, no
 // listing published, nothing bought. The host approves each proposal in the page.
 //
@@ -9,7 +9,7 @@
 //   400 bad body · 401 not signed in · 405 not POST · 429 hourly limit · 502 upstream failed · 503 { error: 'optimizer_not_configured' }
 //
 // Secrets and settings (function env, never in a file): ANTHROPIC_API_KEY (required; without it the function answers 503),
-// OPTIMIZER_MODEL (default claude-sonnet-5-5), OPTIMIZER_HOURLY_LIMIT (default 6 runs per user per rolling hour, in memory per
+// OPTIMIZER_MODEL (default claude-haiku-5-5), OPTIMIZER_HOURLY_LIMIT (default 6 runs per user per rolling hour, in memory per
 // instance). Supabase provides SUPABASE_URL and SUPABASE_ANON_KEY. Rows are read with the caller's own JWT (row-level security);
 // the service role is never used.
 //
@@ -24,7 +24,7 @@ import { CORS, preflight } from '../_shared/cors.ts';
 import type { HostData } from '../_shared/assistant.ts';
 import {
   ANTHROPIC_URL, ANTHROPIC_VERSION, DEFAULT_HOURLY_LIMIT, DEFAULT_MODEL, MAX_BODY_BYTES, MAX_STEPS, UPSTREAM_TIMEOUT_MS,
-  buildContext, buildRequest, makeLimiter, parseStep, runTool, validateBody,
+  buildContext, buildRequest, hasFigure, makeLimiter, parseStep, runTool, validateBody,
 } from '../_shared/optimizer.ts';
 import type { Facts, Limiter, Message, Proposal, RunCtx, ValueResult } from '../_shared/optimizer.ts';
 
@@ -130,7 +130,8 @@ export async function handle(req: Request, deps: OptimizerDeps): Promise<Respons
     clearTimeout(timer);
   }
   const proposals: Proposal[] = ctx.proposals;
-  return done(200, { proposals, summary: summary.replace(/[<>]/g, '').slice(0, 400), model: usedModel, usage: { input_tokens: inTok, output_tokens: outTok }, steps },
+  // The closing note is the model's own free text: it is dropped if it carries a figure, like a title or a reason would be.
+  return done(200, { proposals, summary: hasFigure(summary) ? '' : summary.replace(/[<>]/g, '').slice(0, 400), model: usedModel, usage: { input_tokens: inTok, output_tokens: outTok }, steps },
     { upstream: 200, steps, proposals: proposals.length, input_tokens: inTok, output_tokens: outTok });
 }
 

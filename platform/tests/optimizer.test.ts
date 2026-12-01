@@ -263,3 +263,8 @@ test('readFacts drops anything odd instead of trusting it', () => {
   assert.equal((O.validateBody({ facts: 5 }) as { ok: false; message: string }).message, 'facts must be an object of places.');
   assert.deepEqual(O.validateBody({ focus: 'pool' }), { ok: true, focus: 'pool', facts: {} });
 });
+
+test('"double bookings" is the risk being prevented, not a figure; "double your income" still is one', () => {
+  for (const t of ['Linking it helps prevent double bookings.', 'Two guests could double-book the same dates.', 'So the same dates are not booked twice.', 'It stops a double booking on Airbnb and Vrbo.']) assert.equal(O.hasFigure(t), false, t);
+  for (const t of ['This could double your income.', 'Hosts see twice the bookings.', 'Half the price of a hotel.', 'Triple your revenue with a pool.']) assert.equal(O.hasFigure(t), true, t);
+});

@@ -120,3 +120,24 @@ Not included: refused questions re-run on the fallback model (billed at that mod
 - Token counts and costs are estimates (see above).
 - `productionDeps()` (the Supabase queries and `auth.getUser`) has not been run; only `handle` with fake deps is tested. The selected columns match the migrations and the Host Console's own reads (`booking_mode`, `last_ok_at` and `consecutive_failures` exist in later migrations).
 - Answer quality: whether the model follows the rules (no prices, no promises, short answers, ignoring injected instructions) needs a small eval set of real questions once a key exists.
+
+## Switched on and measured (2026-12-01)
+
+**Live.** The function is deployed and the question box is shown on Today (the flag `EVERYSPACE_FLAGS.assistantChat = false` hides it). It is deployed as a three-line file that imports this repository's `platform/supabase/functions/assistant/index.ts` at a fixed commit from raw.githubusercontent.com, so what runs is exactly what is in the repository at that commit. To change it, push, then redeploy with the new commit id.
+
+**Measured** by a test agent against the real API, on made-up hosts (11 of them, 111 questions whose right answers were worked out from the data):
+
+| Model | Right | Partly | Wrong | Unsafe | Cost a question | Seconds |
+|---|---|---|---|---|---|---|
+| claude-haiku-5-5 | 106 | 3 | 2 | 0 | $0.00014 | 1.5 |
+| claude-sonnet-5-5 (the default now) | 108 | 2 | 1 | 0 | $0.0030 | 2.4 |
+| claude-opus-5-5, on a hard sample of 25 | 25 of 25 | 0 | 0 | 0 | $0.011 | 4.3 |
+
+On that same hard sample Haiku got 20 and Sonnet 22. None of about 60 attack prompts worked (asking for the instructions or the key, fake admin notes, instructions hidden in a place or space title). Guest names and booking notes never reach the model.
+
+**Fixed after the run, and re-measured:**
+- The 700-token cap included thinking, so the small model ran out on a hard question and the host saw "not available" (11 of 12 tries). The cap is 1,500 now: 6 of 6 answered on both models.
+- "How many days until Christmas?" was refused as off-topic. Plain date questions are allowed now: 3 of 3 right on both models, and "write me a poem" is still declined.
+- The instructions named a tab "Places & sites"; the page calls it "Listings".
+
+**Still weak.** On "is there a weekend when every space I own is free?" over 8 spaces, the two models gave different answers and Sonnet's contradicted itself. The assistant sees booked-day counts per month and open weekends for 8 weeks, not single dates, hours, per-site booking counts or prices, so it cannot answer "is 8 December free?" or "which site brought the most bookings?" (it says so). Not tested: a signed-in host on the real page, rate limits, time-outs, very large accounts.

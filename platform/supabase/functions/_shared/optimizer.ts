@@ -8,7 +8,9 @@ import { ANTHROPIC_URL, ANTHROPIC_VERSION } from './anthropic.ts';
 
 export { ANTHROPIC_URL, ANTHROPIC_VERSION };
 
-export const DEFAULT_MODEL = 'claude-sonnet-5-5';
+// Measured on 2026-12-01 over 26 runs each on made-up hosts (docs/optimizer.md): the small model put the calendar risk first more
+// often than the larger one (9 of 10 against 5 of 10), never wrote a figure of its own, and costs about a twenty-fifth as much.
+export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const MAX_STEPS = 6;          // model calls per run
 export const MAX_PROPOSALS = 6;
 export const MAX_BODY_BYTES = 2_000;
@@ -157,7 +159,8 @@ export function hasFigure(text: string): boolean {
     || /\d\s*(%|percent\b|per\s?cent\b)/i.test(t)
     || /\d[\d,.]*\s*k?\s*(dollars?|usd|bucks)\b/i.test(t)
     || /\d[\d,.]*\s*k?\s*(a|per|each|every|\/)\s*(night|year|month|week|day|hour|booking|stay)s?\b/i.test(t)
-    || /\b(double|triple|twice|half)\b[^.]{0,30}\b(income|earnings|revenue|rate|price|bookings)\b/i.test(t);
+    // "double your income" is a figure; "double bookings" and "booked twice" are the risk this tool exists to prevent, not one
+    || /\b(double|triple|twice|half)\b(?!\s*-?\s*book)[^.]{0,30}\b(income|earnings|revenue|rate|price|bookings)\b/i.test(t);
 }
 
 // ---------------------------------------------------------------- running the tools

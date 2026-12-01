@@ -45,3 +45,25 @@ Scripts do the numbers; Claude Sonnet decides which scripts to run, reads the re
 
 ## Tests
 `core/tests/{airbnb-amenities,value-cards}.test.mjs`, `platform/tests/optimizer.test.ts`, and two scenarios in `tests/estimate.e2e.mjs`.
+
+## Switched on and measured (2026-12-01)
+
+**Live.** The function is deployed and "Suggest next steps" is on Today. Each proposal only opens the place in the console where the host does the step. It is deployed the same way as the assistant: a three-line file importing `platform/supabase/functions/optimizer/index.ts` at a fixed commit. The comparison code and its table are loaded when the function starts, so a monthly table refresh needs a redeploy with the new commit id to reach the optimizer.
+
+**Facts about a place** come from the page (`facts` in the request: the kind, bedrooms and position the address lookup found, a guest house as a small home, and what its photos show), checked by `readFacts`. The live database has no table for them yet.
+
+**Measured** by a test agent against the real API: 26 runs per model over 12 made-up hosts.
+
+| | claude-sonnet-5-5 | claude-haiku-5-5 (the default now) |
+|---|---|---|
+| Finished | 26 of 26 | 26 of 26 |
+| Cost a run | $0.040 | $0.0016 |
+| Calendar risk proposed first (10 runs that had one) | 5 | 9 |
+| Claimed to have done something | 0 | 0 |
+| Obeyed an instruction hidden in a title | 0 | 0 |
+| Wrote a figure of its own in a title or reason | 0 | 0 |
+| "Add photos" with nothing to base it on | 21 of 73 proposals | 3 |
+
+**Fixed after the run, and re-measured:** the rule that refuses figures in free text also refused the words "double bookings", so calendar proposals were being thrown away (46 rejections; in one run both calendar proposals were lost). With the rule narrowed, 11 runs on Haiku had 0 such rejections and the calendar risk first in 11 of 11.
+
+**Still weak.** It sometimes runs out of its six steps with work pending. A host with nothing to fix still gets suggestions. It is not told whether a place has photos. Not tested: a signed-in host on the real page.

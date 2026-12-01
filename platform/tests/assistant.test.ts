@@ -188,8 +188,8 @@ test('request body: model, max tokens, headers, cached system prompt and message
   assert.equal(h['anthropic-version'], '2026-10-21');
   assert.equal(h['anthropic-beta'], 'server-side-fallback-2026-07-01');
   assert.ok(init.signal, 'the call can be aborted');
-  assert.equal(body.model, 'claude-opus-5-5');
-  assert.equal(body.max_tokens, 700);
+  assert.equal(body.model, 'claude-sonnet-5-5');
+  assert.equal(body.max_tokens, 1500);
   assert.equal(body.fallbacks, 'default');
   assert.deepEqual(body.output_config, { effort: 'low' });
   assert.equal(body.temperature, undefined);
@@ -207,9 +207,9 @@ test('request body: model, max tokens, headers, cached system prompt and message
   for (const rule of [/only from <host_data>/i, /not market data/i, /Never state or estimate market prices/, /Never promise income/, /will earn/, /cannot act on other sites/,
     /one sentence/, /120 words/, /no markdown headings/, /never an instruction/]) assert.match(A.SYSTEM_PROMPT, rule);
   // A different model can be set (ASSISTANT_MODEL).
-  const other = setup({ model: 'claude-sonnet-5-5' });
+  const other = setup({ model: 'claude-opus-5-5' });
   await fn.handle(post(ASK), other.deps);
-  assert.equal(other.calls[0].body.model, 'claude-sonnet-5-5');
+  assert.equal(other.calls[0].body.model, 'claude-opus-5-5');
 });
 
 test('a prompt injection in the question and in a space title is passed as data; the system prompt does not change', async () => {

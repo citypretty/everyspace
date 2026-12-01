@@ -188,7 +188,7 @@ test('request body: model, max tokens, headers, cached system prompt and message
   assert.equal(h['anthropic-version'], '2026-10-21');
   assert.equal(h['anthropic-beta'], 'server-side-fallback-2026-07-01');
   assert.ok(init.signal, 'the call can be aborted');
-  assert.equal(body.model, 'claude-sonnet-5-5');
+  assert.equal(body.model, 'claude-haiku-5-5');
   assert.equal(body.max_tokens, 1500);
   assert.equal(body.fallbacks, 'default');
   assert.deepEqual(body.output_config, { effort: 'low' });

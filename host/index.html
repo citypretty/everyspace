@@ -993,7 +993,10 @@ async function runSuggest() {
   const g = S.suggest; if (g.busy) return;
   g.busy = true; g.note = ''; render();
   await loadMods();
-  const r = await callFn('optimizer', { facts: suggestFacts() });
+  // Photo counts are sent only for places that have photos in this page right now. Photos are not saved to the account yet, so
+  // none here means not known, and then adding photos is not proposed.
+  const photos = Object.fromEntries(S.properties.map((p) => [p.id, PHOTO_STORES.get(p.id)?.items.length ?? 0]).filter(([, n]) => n > 0));
+  const r = await callFn('optimizer', { facts: suggestFacts(), ...(Object.keys(photos).length ? { photos } : {}) });
   g.busy = false;
   if (r.expired) { await endSession(); return; }
   if (r.status === 404 || r.status === 503 || r.error === 'optimizer_not_configured') { g.on = false; render(); toast("Suggestions from the assistant aren't switched on yet. The list above still works.", true); return; }
@@ -1001,7 +1004,9 @@ async function runSuggest() {
   // only proposals about this host's own places and spaces are shown
   g.list = r.proposals.filter((x) => x && typeof x.title === 'string' && typeof x.why === 'string' && Object.hasOwn(PROPOSAL_DO, x.kind)
     && (!x.target?.spaceId || S.spaces.some((sp) => sp.id === x.target.spaceId)) && (!x.target?.propertyId || S.properties.some((pl) => pl.id === x.target.propertyId))).slice(0, 6);
-  g.note = g.list.length ? '' : 'Nothing to suggest right now.';
+  // With nothing to propose, the function's own plain note is shown (it is checked there for figures); marks from the model's formatting are dropped.
+  const said = typeof r.summary === 'string' ? r.summary.replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim().slice(0, 300) : '';
+  g.note = g.list.length ? '' : (said || 'Nothing needs doing right now.');
   render(); $('#suggest [data-act=proposaldo], #suggest [data-act=suggest]')?.focus();
 }
 function doProposal(i) {

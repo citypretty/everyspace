@@ -20,7 +20,11 @@ export const MAX_BODY_BYTES = 16_000;
 export const MAX_OUTPUT_TOKENS = 1500;
 // Measured on 2026-12-01 on 111 questions over made-up hosts (docs/assistant.md): Sonnet 108 right, Haiku 106, and on a hard
 // 25-question sample Opus 25, Sonnet 22, Haiku 20, at about $0.011, $0.003 and $0.00014 a question. ASSISTANT_MODEL changes it.
-export const DEFAULT_MODEL = 'claude-sonnet-5-5';
+// Measured again the same day with the digest doing the arithmetic (docs/assistant.md, "Second round"): Sonnet and Haiku each got
+// 110 of the 111 right, and on 22 new single-date questions Haiku got 21 and Sonnet 20, at about $0.0023 and $0.00018 a question.
+// So the measurements no longer favour the larger model, and the owner asked for the lowest cost that holds quality: the small
+// model is the default. ASSISTANT_MODEL changes it (claude-sonnet-5-5 or claude-opus-5-5).
+export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const DEFAULT_HOURLY_LIMIT = 20;
 export const UPSTREAM_TIMEOUT_MS = 25_000;
 export { ANTHROPIC_URL, ANTHROPIC_VERSION };
@@ -402,7 +406,7 @@ export function buildRequest(args: { model: string; digest: string; now: Date; q
     model: args.model,
     max_tokens: MAX_OUTPUT_TOKENS,
     fallbacks: 'default',
-    // Opus 5.5 always thinks; low effort keeps thinking short so the answer fits inside the 700-token cap.
+    // Opus 5.5 always thinks; low effort keeps thinking short so the answer fits inside the cap (MAX_OUTPUT_TOKENS).
     output_config: { effort: 'low' },
     system: [
       { type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } },

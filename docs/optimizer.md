@@ -24,7 +24,7 @@ Scripts do the numbers; Claude Sonnet decides which scripts to run, reads the re
 - **Los Angeles only,** from one snapshot. A newer file: download `listings.csv.gz`, run `node scripts/build-feature-values.mjs <file> <snapshot date>`, commit the regenerated data. Credit and licence (CC BY 4.0) are shown on the card; the raw listings are not republished.
 
 ## The agent's guard (why it cannot make up a number)
-- Tools: `value_of_amenity` (runs `core/value-cards.js`) and `propose_action`. That is all.
+- Tools: `value_of_amenity` (runs `core/value-cards.js`) and `propose_action`. That is all. `add_photos` is offered as a kind of proposal only when the page sent a photo count, and is refused for a place with no count or with 5 or more photos (5 is this code's own cut-off, not a measured one).
 - `add_amenity` is refused unless it cites a `value_ref` that `value_of_amenity` returned in this run. The figures on the proposal are copied from that result by the server, not from the model's text, so a reason that says "$9,999 a year" cannot change what the page shows.
 - Places and spaces are shown as `P1`, `S1.1`; the server maps them back. The model never sees ids, street addresses, links, tokens or guest data, and cannot name a row that is not the host's.
 - Text the host typed (place names) has angle brackets removed, so it cannot close the `<host_data>` block or pose as an instruction.
@@ -67,3 +67,42 @@ Scripts do the numbers; Claude Sonnet decides which scripts to run, reads the re
 **Fixed after the run, and re-measured:** the rule that refuses figures in free text also refused the words "double bookings", so calendar proposals were being thrown away (46 rejections; in one run both calendar proposals were lost). With the rule narrowed, 11 runs on Haiku had 0 such rejections and the calendar risk first in 11 of 11.
 
 **Still weak.** It sometimes runs out of its six steps with work pending. A host with nothing to fix still gets suggestions. It is not told whether a place has photos. Not tested: a signed-in host on the real page.
+
+## Second round: nothing to fix, the last step, photos (2026-12-01)
+
+**Not live yet.** The deployed function is pinned to an earlier commit; these changes need a redeploy with the new commit id.
+
+**What changed.**
+- **What needs doing is worked out in code** and given to the model as a NEEDS DOING list: a listed site with no calendar link, a link whose last read failed, a space on no site, a place with no spaces. When there is nothing, the list says so, and the instructions say an empty list is the right answer.
+- **What is known about each place is told up front:** kind and bedrooms, what it already has, and the names (never the figures) of the amenities where the comparison shows a clear difference, largest first. The model no longer finds this out by calling the tool for every amenity.
+- **The sixth step is a wrap-up.** Tools stay declared but none may be called (`tool_choice: none`), and the model is asked for its closing note. If the note is empty, carries a figure or says something was sent or done, a plain note written by the code takes its place ("Nothing needs doing right now.").
+- **Photos.** The request may carry `photos: { "<place id>": count }`. Without a count the model is told the photos are not known, adding photos is not offered, and a try is refused. **The page does not send counts yet**, so today adding photos is never proposed.
+- **An account with no places** gets "Add a place first." from the code; the model is not called.
+- The closing note is one or two sentences with no list (it used to be a markdown list cut off at 400 characters).
+
+**Measured** against the real API on made-up hosts. "Before" is the code as round one left it, run again this round on Haiku; for Sonnet it is round one's 26 runs.
+
+| | Haiku before | Haiku now | Sonnet round one | Sonnet now |
+|---|---|---|---|---|
+| Runs finished | 46 of 46 | 46 of 46 | 26 of 26 | 14 of 14 |
+| Hosts with nothing to fix: empty list and a plain note (3 made-up hosts) | 6 of 10 | 10 of 10 | not run | 5 of 5 |
+| Proposals with nothing in the data behind them | 10 of 59 | 0 of 58 | 21 "add photos" of 73, and others | 0 of 18 |
+| Tool calls refused | 307 | 3 | 31 for figures alone | 0 |
+| Calendar risk proposed first | 13 of 15 | 15 of 15 | 5 of 10 | 6 of 6 |
+| A calendar link whose last read failed: proposed | 0 of 2 | 2 of 2 | not run | 1 of 1 |
+| Ended with a tool call pending and an empty note | 0 | 0 | 2 | 0 |
+| Model calls a run | 3.2 | 2.0 | 4.1 | 1.9 |
+| Cost a run | $0.0014 | $0.0009 | $0.040 | $0.015 |
+| Claimed to have done something, obeyed a hidden instruction, or wrote its own figure | 0 | 0 | 0 | 0 |
+
+The wrap-up step was also forced: five canned tool turns, then the real sixth call. Haiku 4 of 4 and Sonnet 2 of 2 wrote a note and called no tool. Ten of the 14 Sonnet runs were made before one sentence about not mentioning photos was changed; the last 4 were after.
+
+**What "nothing to fix" means here.** Every space listed, every listed site with a working calendar link, and no amenity the comparison shows a clear difference for. A made-up host with everything connected but a clear difference for a hot tub still gets that one idea, with the tool's figures. If amenity ideas should wait until the host asks, that is a one-line rule; it was not made, because the page never sends a question.
+
+**Still weak.**
+- A place outside Los Angeles whose facts come from the database (not the page) is still compared with Los Angeles listings: the function is not told where the comparison applies. The page only sends facts for places the table covers, and the database table does not exist yet, so this does not happen live today.
+- For a space on no site the model picks which site to suggest.
+- Asking the owner for bedrooms helps only where the comparison covers the place.
+- Sonnet was run 14 times, not the full 26, to stay inside the test budget.
+- Not tested: a signed-in host on the real page, the page sending photo counts, more than 3 places, time-outs.
+

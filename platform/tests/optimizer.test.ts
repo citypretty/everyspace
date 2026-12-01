@@ -311,6 +311,10 @@ test('the closing note: markdown marks removed, cut at a sentence end, and repla
   assert.equal(O.closingNote('   ', 3), 'There are 3 suggestions to look at. Nothing has been changed.');
   assert.equal(O.closingNote('A pool would add $9,000 a year.', 1), 'There is 1 suggestion to look at. Nothing has been changed.');
   assert.equal(O.closingNote('This could double your income.', 0), 'Nothing needs doing right now.');
+  // a note that says something was sent or done is replaced too: the function sends nothing
+  assert.equal(O.closingNote("I've sent one question about the bedrooms.", 1), 'There is 1 suggestion to look at. Nothing has been changed.');
+  for (const t of ['I emailed your guests about the change.', 'I have already published the listing.', 'I just booked the cleaner and I paid the deposit.']) assert.equal(O.claimsAction(t), true, t);
+  for (const t of ["I haven't contacted anyone.", "I can't say I've emailed your guests, because I only propose actions.", 'Nothing has been sent or published.', "I've proposed connecting the Vrbo calendar.", 'The calendar is not connected, so a booking could be missed.']) assert.equal(O.claimsAction(t), false, t);
 });
 
 test('at most six proposals', async () => {

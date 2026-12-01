@@ -6,10 +6,11 @@
 //
 // The host's rows are read with a client that carries the caller's own JWT, so row-level security limits them to that host. The
 // service role is never used. Only the digest built in _shared/assistant.ts (no guest names, links, tokens or street address) and
-// the question leave the function, sent to the Claude Messages API.
+// the question leave the function, sent to the Claude Messages API. The digest does the arithmetic (booked days, open weekends,
+// the weekends every space is open, bookings by site) and lists what is taken on each space for 60 days, with the site only.
 //
 // Secrets and settings (function env, never in a file): ANTHROPIC_API_KEY (required; without it the function answers 503),
-// ASSISTANT_MODEL (default claude-opus-5-5), ASSISTANT_HOURLY_LIMIT (default 20 questions per user per rolling hour, counted in
+// ASSISTANT_MODEL (default claude-sonnet-5-5), ASSISTANT_HOURLY_LIMIT (default 20 questions per user per rolling hour, counted in
 // memory per function instance). Supabase provides SUPABASE_URL and SUPABASE_ANON_KEY.
 //
 // Logging: status codes and token counts only. Never the question, the digest, the answer or the key.

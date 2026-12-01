@@ -10,6 +10,8 @@ export { ANTHROPIC_URL, ANTHROPIC_VERSION };
 
 // Measured on 2026-12-01 over 26 runs each on made-up hosts (docs/optimizer.md): the small model put the calendar risk first more
 // often than the larger one (9 of 10 against 5 of 10), never wrote a figure of its own, and costs about a twenty-fifth as much.
+// Measured again after the second round (docs/optimizer.md): 46 runs on the small model, all finished, no proposal without a
+// reason in the data, about $0.001 a run; 14 runs on the larger one cost about $0.015 each and did no better.
 export const DEFAULT_MODEL = 'claude-haiku-5-5';
 export const MAX_STEPS = 6;          // model calls per run
 export const MAX_PROPOSALS = 6;
@@ -180,7 +182,7 @@ Rules:
 - Every proposal needs a reason you can point to in <host_data> or in a tool result. Never propose something only to have something to show. Do not propose listing a space on one more site when it is already listed on one. Do not ask the owner a question unless a fact you need is marked not known, or a place has no spaces.
 - Amenities: each place's line names the amenities where comparable listings show a clear difference. Call value_of_amenity only for amenities on that line, and only for ones you mean to propose. If the line says none, there is no amenity to propose for that place: say so if the host asked about amenities.
 - If a place's facts (bedrooms, type) are not known, do not guess. If the host asked about amenities, or nothing else needs doing there, propose ask_owner with a short question asking for them.
-- Photos: propose add_photos only for a place whose Photos line says none or few. When it says not known, you know nothing about its photos: do not propose add_photos, and say that if the host asked about photos.
+- Photos: propose add_photos only for a place whose Photos line says none or few. When it says not known, you know nothing about its photos: do not propose add_photos, and do not mention photos at all unless the host asked about them (then say you know nothing about them).
 - If NEEDS DOING says nothing, and there is no amenity, photo or question to propose under the rules above, propose nothing and say in one plain sentence that nothing needs doing right now.
 - Never claim you have contacted, sent, published, booked or paid for anything. You only propose. The host approves each proposal.
 - Propose at most ${MAX_PROPOSALS} actions. Titles are short plain sentences. Reasons are one or two plain sentences with no jargon. In a title or a reason write a site's name the usual way (Airbnb, Vrbo); pass site to the tool exactly as <host_data> writes it.
@@ -245,12 +247,27 @@ export function buildRequest(model: string, contextText: string, focus: string, 
 
 /**
  * The closing note as the page gets it: the model's own words with markdown marks removed, cut at a sentence end, and dropped if
- * they carry a figure. When that leaves nothing, a plain note written here, so the host never gets an empty one.
+ * they carry a figure or say that something was sent or done. When that leaves nothing, a plain note written here, so the host never gets an empty one.
  */
+/**
+ * True when free text says, in the first person, that something was sent, published, booked or paid ("I've sent one question",
+ * "I emailed your guests"). Saying it did not happen ("I haven't contacted anyone") is not a claim. The function does none of
+ * these things, so a note that says so is replaced.
+ */
+export function claimsAction(text: string): boolean {
+  const DID = /\bI(?:'ve| have)?\s+(?:already\s+|just\s+|now\s+)?(sent|emailed|contacted|published|booked|paid|messaged|posted|notified)\b/gi;
+  const t = String(text ?? '');
+  for (const m of t.matchAll(DID)) {
+    const before = t.slice(Math.max(0, m.index - 40), m.index);
+    if (!/(can't|cannot|won't|will not|not|never)\s+(say|tell you|claim|pretend)\s*(that\s*)?$/i.test(before)) return true;
+  }
+  return false;
+}
+
 export function closingNote(text: string, proposals: number): string {
   let t = String(text ?? '').replace(/[<>*#`]/g, '').replace(/\s+/g, ' ').trim();
   if (t.length > 400) { const cut = t.slice(0, 400); const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? ')); t = end > 80 ? cut.slice(0, end + 1) : cut; }
-  if (t && !hasFigure(t)) return t;
+  if (t && !hasFigure(t) && !claimsAction(t)) return t;
   return proposals === 0 ? NOTHING_NOTE : proposals === 1 ? 'There is 1 suggestion to look at. Nothing has been changed.' : `There are ${proposals} suggestions to look at. Nothing has been changed.`;
 }
 export const NOTHING_NOTE = 'Nothing needs doing right now.';

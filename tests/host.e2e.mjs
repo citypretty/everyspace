@@ -160,6 +160,29 @@ try {
   await candidate.getByRole('button', { name: 'Review calendar' }).click();
   check(await page.locator('#calSpace').inputValue() === 's1', 'review selects the listing on the Calendar');
 
+  // Use a four-night gap. One night of turnover at each end leaves two nights to sell.
+  Object.assign(data.reservations.at(-1), { starts_at: iso(localInstant(10, 0)), ends_at: iso(localInstant(11, 0)) });
+  await page.reload();
+  await page.click('button[data-tab="places"]');
+  await page.click('#space-s1 [data-act="editspace"]');
+  const details = page.locator('dialog form[data-form="details"]');
+  await details.getByText('Calendar gap settings', { exact: true }).click();
+  await details.getByLabel('Minimum booking (nights)').fill('2');
+  await details.getByLabel('Buffer at each end (nights)').fill('1');
+  await details.getByLabel('Site fee (%)').fill('101');
+  await details.getByLabel('Cost per booking ($)').fill('40');
+  await details.getByRole('button', { name: 'Save details' }).click();
+  check(await details.locator('[data-saved="details"].bad').count() === 1, 'the editor refuses a fee above 100 percent');
+  await details.getByLabel('Site fee (%)').fill('10');
+  await details.getByRole('button', { name: 'Save details' }).click();
+  check(await details.locator('[data-saved="details"]').innerText() === 'Saved on this device.', 'the gap settings save with the listing draft');
+  await page.locator('dialog').getByRole('button', { name: 'Prepare it for more sites' }).click();
+  await page.locator('dialog').getByRole('button', { name: 'Done' }).click();
+  await page.reload();
+  await candidate.waitFor();
+  const narrowed = await candidate.innerText();
+  check(/2 nights to review/.test(narrowed) && /Leaves 1 night clear at each end/.test(narrowed) && /\$140 if fully booked, after a 10% site fee and \$40 in costs/.test(narrowed), 'Today uses the saved buffer and net amount after the listing kit is opened and the page is reloaded');
+
   check(consoleErrors.length === 0, `(a) zero console errors${consoleErrors.length ? ': ' + consoleErrors.join(' | ') : ''}`);
   check(unmocked.length === 0, `(a) zero unmocked requests${unmocked.length ? ': ' + unmocked.join(' | ') : ''}`);
   check(supabaseHits.length > 0, `backend requests were intercepted (${supabaseHits.length})`);

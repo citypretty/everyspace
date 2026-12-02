@@ -938,10 +938,12 @@ function todayView() {
 const SETUP_KINDS = new Set(['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space']);
 function adviceDetail(item) {
   if (item.kind !== 'calendar-gap') return item.detail;
-  const { start, end, unit, grossCents } = item.facts;
+  const { start, end, unit, grossCents, netCents, fee, costCents, buffer } = item.facts;
   const dates = when(start, end, unit === 'night', tzOf(item.spaceId));
-  const gross = grossCents == null ? '' : ` ${money(grossCents)} at your draft rate if fully booked, before fees and costs.`;
-  return `${dates}.${gross} ${item.detail}`;
+  const amount = netCents != null ? ` ${money(netCents)} if fully booked, after a ${fee}% site fee and ${money(costCents)} in costs.`
+    : grossCents != null ? ` ${money(grossCents)} at your draft rate if fully booked, before fees and costs.` : '';
+  const time = buffer ? ` Leaves ${buffer} ${unit}${buffer === 1 ? '' : 's'} clear at each end.` : '';
+  return `${dates}.${time}${amount} ${item.detail}`;
 }
 function assistantHtml() {
   if (!MODS.advisor) return '';
@@ -1528,7 +1530,7 @@ function editSpaceDialog(spaceId) {
           <label class="f">Kind<select name="category">${Object.entries(SPACE_TYPES).map(([k, v]) => `<option value="${k}" ${k === s.category ? 'selected' : ''}>${v}</option>`).join('')}${SPACE_TYPES[s.category] ? '' : `<option value="${esc(s.category)}" selected>${esc(s.category)}</option>`}</select></label>
           <label class="f">How many are there?<input type="number" name="quantity" min="1" max="500" value="${Number(s.quantity) || 1}"></label></div>
           <div class="savebar"><button class="btn primary" type="submit">Save basics</button><p class="saved" data-saved="basics" role="status"></p></div></div></form>
-      <form class="epart" data-form="details" data-space="${s.id}" novalidate><h3>Details</h3><p class="small muted">What a guest reads. Kept on this device for now.</p>
+      <form class="epart" data-form="details" data-space="${s.id}" novalidate><h3>Details</h3><p class="small muted">Listing details and private calendar settings. Kept on this device for now.</p>
         <div class="stack">
           <div class="pastebox"><label class="f">Paste the text of a listing you already have<textarea data-paste maxlength="6000" style="min-height:4rem" placeholder="Paste the words here, not a link"></textarea></label>
             <p class="tiny muted" style="margin:6px 0 0">The first line becomes the headline and the rest the description. A price written like “$120 per night” is picked up. Only empty boxes are filled, and Everyspace does not open other sites.</p>
@@ -1539,11 +1541,20 @@ function editSpaceDialog(spaceId) {
             <label class="f">Charged<select name="unit">${PRICE_UNITS.map(([k, v]) => `<option value="${k}" ${k === (d.unit ?? defaultUnit(s.category)) ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
           <label class="f">Good to know <span class="muted" style="font-weight:400">(one per line)</span><textarea name="rules" maxlength="1200" style="min-height:4rem">${esc(d.rules ?? '')}</textarea></label>
           <label class="f">When it's available<input type="text" name="availability" maxlength="160" value="${esc(d.availability ?? '')}" placeholder="Any day, 8 am to 8 pm"></label>
+          <details class="more" data-gap-settings hidden><summary>Calendar gap settings</summary>
+            <p class="tiny muted" style="margin:8px 0">Optional. Enter both the site fee and your costs to see what you could keep if the gap books.</p>
+            <div class="fields">
+              <label class="f">Minimum booking (<span data-gap-unit></span>)<input type="number" name="gapMinimum" inputmode="decimal"></label>
+              <label class="f">Buffer at each end (<span data-gap-unit></span>)<input type="number" name="gapBuffer" min="0" inputmode="decimal"></label>
+              <label class="f">Site fee (%)<input type="number" name="gapFee" min="0" max="100" step="0.01" inputmode="decimal"></label>
+              <label class="f">Cost per booking ($)<input type="number" name="gapCost" min="0" step="0.01" inputmode="decimal"></label>
+            </div></details>
           <div class="savebar"><button class="btn primary" type="submit">Save details</button><p class="saved" data-saved="details" role="status"></p></div></div></form>
       <section class="epart" aria-labelledby="editor-sites-h"><h3 id="editor-sites-h">Where it is listed</h3><p class="small muted">Each site this listing is on, and its web address there.</p>
         <div data-editor-sites>${editorSites(s)}</div></section>
     </div>
     <div class="df"><button class="btn" type="button" data-act="close">Close</button></div>`);
+  updateGapSettings(dlg().querySelector('form[data-form="details"]'));
 }
 // The "Where it is listed" part of the editor. Redrawn by itself after a save or a removal, so what is typed in the other parts stays.
 const FIND_ON = {
@@ -1572,17 +1583,45 @@ function refreshEditorSites() {
   if (s) ed.querySelector('[data-editor-sites]').innerHTML = editorSites(s);
 }
 const savedNote = (name, text, tone = '') => { const m = dlg().querySelector(`[data-saved="${name}"]`); if (m) { m.className = `saved ${tone}`.trim(); m.textContent = text; } };
+const GAP_FIELDS = { minimum: 'gapMinimum', buffer: 'gapBuffer', fee: 'gapFee', cost: 'gapCost' };
+function updateGapSettings(f) {
+  const unit = f.elements.unit.value;
+  const box = f.querySelector('[data-gap-settings]');
+  if (box.dataset.unit === unit) return;
+  box.dataset.unit = unit;
+  box.hidden = unit !== 'night' && unit !== 'hour';
+  const saved = readDraft(f.dataset.space).gapRules;
+  const night = unit === 'night';
+  for (const label of box.querySelectorAll('[data-gap-unit]')) label.textContent = night ? 'nights' : 'hours';
+  f.elements.gapMinimum.min = night ? '1' : '0.25';
+  f.elements.gapMinimum.step = f.elements.gapBuffer.step = night ? '1' : '0.25';
+  for (const [key, name] of Object.entries(GAP_FIELDS)) {
+    f.elements[name].disabled = box.hidden;
+    f.elements[name].value = saved?.unit === unit ? saved[key] ?? '' : '';
+  }
+}
 // What the Details part holds right now, in the shape the draft is kept in.
 function detailsOf(f) {
   const fd = new FormData(f); const v = (n) => String(fd.get(n) ?? '');
-  return { headline: v('headline').trim(), description: v('description'), price: v('price').trim(), unit: v('unit'), rules: v('rules'), availability: v('availability').trim() };
+  const unit = v('unit');
+  const settings = Object.fromEntries(Object.entries(GAP_FIELDS).map(([key, name]) => [key, v(name)]));
+  const gapRules = unit === 'hour' || unit === 'night' ? { gapRules: { unit, ...settings } } : {};
+  return { headline: v('headline').trim(), description: v('description'), price: v('price').trim(), unit, rules: v('rules'), availability: v('availability').trim(), ...gapRules };
 }
-// Details are kept in this browser. Returns false when the browser would not keep them (a private window, storage switched off).
+// Returns null for invalid gap settings and false when the browser could not keep the draft.
 function keepDetails(f) {
+  const box = f.querySelector('[data-gap-settings]');
+  const invalid = [...box.querySelectorAll('input')].find((input) => !input.validity.valid);
+  if (invalid) {
+    box.open = true;
+    const label = invalid.labels[0]?.textContent.trim();
+    savedNote('details', `${label}. ${invalid.validationMessage}`, 'bad');
+    invalid.focus();
+    return null;
+  }
   const id = f.dataset.space; const d = { ...readDraft(id), ...detailsOf(f) };
   saveDraft(id, d);
-  const back = readDraft(id);
-  return ['headline', 'description', 'price', 'unit', 'rules', 'availability'].every((k) => (back[k] ?? '') === d[k]);
+  return JSON.stringify(readDraft(id)) === JSON.stringify(d);
 }
 // ---- "Paste the text of a listing you already have". Three plain rules and nothing else; no link is ever opened.
 //   1. the first line that is not empty is the headline (cut to 120 characters at a word)
@@ -1608,7 +1647,7 @@ function pasteFill() {
   const got = readPastedListing(text); const el = f.elements; let filled = 0;
   if (!el.headline.value.trim() && got.headline) { el.headline.value = got.headline; filled++; }
   if (!el.description.value.trim() && got.description) { el.description.value = got.description; filled++; }
-  if (!el.price.value.trim() && got.price) { el.price.value = got.price; el.unit.value = got.unit; filled++; }
+  if (!el.price.value.trim() && got.price) { el.price.value = got.price; el.unit.value = got.unit; updateGapSettings(f); filled++; }
   if (filled) { say('Filled in from your text. Check it.'); savedNote('details', 'Not saved yet.', 'wait'); }
   else say('Nothing was filled in: those boxes already have something in them.', 'wait');
 }
@@ -1680,7 +1719,7 @@ function kitChanged() {
   const s = S.spaces.find((x) => x.id === f.dataset.space); if (!s) return;
   const p = S.properties.find((x) => x.id === s.property_id) ?? {};
   const fd = new FormData(f); const channels = fd.getAll('channel').map(String);
-  const draft = { headline: String(fd.get('headline') ?? ''), description: String(fd.get('description') ?? ''), price: String(fd.get('price') ?? ''), unit: String(fd.get('unit') ?? ''), rules: String(fd.get('rules') ?? ''), availability: String(fd.get('availability') ?? ''), channels };
+  const draft = { ...readDraft(s.id), headline: String(fd.get('headline') ?? ''), description: String(fd.get('description') ?? ''), price: String(fd.get('price') ?? ''), unit: String(fd.get('unit') ?? ''), rules: String(fd.get('rules') ?? ''), availability: String(fd.get('availability') ?? ''), channels };
   saveDraft(s.id, draft);
   const dollars = Number(draft.price);
   const kit = MODS.kit.buildListingKit({ space: { title: s.title, category: s.category, quantity: s.quantity }, place: { city: p.city ?? null, state: p.state ?? null },
@@ -1748,7 +1787,11 @@ $('#dlg').addEventListener('close', () => {
 $('#dlg').addEventListener('paste', (e) => { if (e.target.matches?.('[data-paste]')) setTimeout(pasteFill, 0); }); // after the pasted text has landed in the box
 $('#dlg').addEventListener('input', (e) => {
   if (e.target.closest('form[data-form="listing"]')) kitChanged.soon();
-  if (e.target.closest('form[data-form="details"]') && !e.target.matches('[data-paste]')) savedNote('details', 'Not saved yet.', 'wait');
+  const details = e.target.closest('form[data-form="details"]');
+  if (details && !e.target.matches('[data-paste]')) {
+    if (e.target.name === 'unit') updateGapSettings(details);
+    savedNote('details', 'Not saved yet.', 'wait');
+  }
   if (e.target.closest('form[data-form="editspace"]')) savedNote('basics', '');
   const row = e.target.closest('form[data-form="siteurl"]'); if (row) savedNote(`site-${row.dataset.id}`, '');
   if (e.target.matches('form[data-form="space"] input[name="title"]')) delete e.target.dataset.auto; // the host named it: a change of kind leaves the name alone
@@ -1990,7 +2033,11 @@ document.addEventListener('click', async (e) => {
   else if (a === 'addplace') { addDialog(); }
   else if (a === 'listspace') {
     const f = editorOpen()?.querySelector('form[data-form="details"]'); // from the editor: what is typed there goes along, as the kit reads the same draft
-    if (f && keepDetails(f)) render();
+    if (f) {
+      const kept = keepDetails(f);
+      if (kept === null) return;
+      if (kept) render();
+    }
     listingDialog(t.dataset.id);
   }
   else if (a === 'advice') {
@@ -2175,7 +2222,9 @@ document.addEventListener('submit', async (e) => {
     } else if (kind === 'details') {
       const dollars = f.elements.price.value.trim();
       if (dollars !== '' && !(Number(dollars) >= 0)) { savedNote('details', 'The price should be a number, like 120.', 'bad'); f.elements.price.focus(); return; }
-      const kept = keepDetails(f); render();
+      const kept = keepDetails(f);
+      if (kept === null) return;
+      render();
       savedNote('details', kept ? 'Saved on this device.' : 'This browser would not keep it, so it is not saved. A private window does that.', kept ? '' : 'bad');
     } else if (kind === 'siteurl') {
       const id = f.dataset.id; const raw = String(fd.get('url') ?? '').trim(); let url = null;

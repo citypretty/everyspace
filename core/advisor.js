@@ -111,20 +111,33 @@ const dollars = (cents) => `$${Math.round(cents / 100).toLocaleString('en-US')}`
 /** @param {number} n @param {string} one @param {string} many */
 const plural = (n, one, many) => (n === 1 ? one : many);
 
-/** Rank calendar gaps with a known draft rate first, then by start time. */
+/** Rank known net amounts first, then gross-only amounts, then start time. */
 function compareGaps(/** @type {any} */ a, /** @type {any} */ b) {
-  return (b.grossCents ?? -1) - (a.grossCents ?? -1) || Date.parse(a.start) - Date.parse(b.start);
+  return (b.netCents ?? -1) - (a.netCents ?? -1) || (b.grossCents ?? -1) - (a.grossCents ?? -1) || Date.parse(a.start) - Date.parse(b.start);
+}
+
+/** @param {unknown} value */
+function draftNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 /** @param {{space: any, tz: string, now: number, horizon: number, rows: any[], draft: any}} input */
 function bestGap({ space, tz, now, horizon, rows, draft }) {
-  const stay = STAY_CATEGORIES.has(space.category);
-  const unit = stay ? 'night' : 'hour';
-  // An explicit day, week or month rate signals a different booking unit.
-  if (draft?.unit && draft.unit !== unit) return null;
+  const unit = draft?.unit || (STAY_CATEGORIES.has(space.category) ? 'night' : 'hour');
+  if (unit !== 'night' && unit !== 'hour') return null;
+  const stay = unit === 'night';
+  const rules = draft?.gapRules?.unit === unit ? draft.gapRules : undefined;
+  const minimum = draftNumber(rules?.minimum) ?? 1;
+  const buffer = draftNumber(rules?.buffer) ?? 0;
+  if (minimum === 0 || (stay && (!Number.isInteger(minimum) || !Number.isInteger(buffer)))) return null;
+  const fee = draftNumber(rules?.fee);
+  const cost = draftNumber(rules?.cost);
   const today = dayOf(now, tz);
   const limit = today + Math.min(horizon, 30);
-  const rate = draft?.unit === unit ? Math.round(Number(draft.price) * 100) : null;
+  const rate = draft?.unit === unit ? Math.round((draftNumber(draft.price) ?? 0) * 100) : 0;
+  const unitSize = stay ? 1 : HOUR_MS;
   const starts = new Set();
   const ends = new Set();
   const intervals = rows.map((r) => {
@@ -143,17 +156,24 @@ function bestGap({ space, tz, now, horizon, rows, draft }) {
   for (const { start, end } of intervals) {
     // Both edges must be backed by this space's bookings at the expected precision.
     if (start > through && ends.has(through) && starts.has(start)) {
-      const firstDay = stay ? through : dayOf(through, tz);
-      const lastDay = stay ? start : dayOf(start, tz);
-      const duration = stay ? start - through : (start - through) / HOUR_MS;
-      const eligible = stay ? firstDay > today && duration <= 3
-        : through > now && firstDay === lastDay && duration >= 1 && duration <= 6 && offsetAt(through, tz) === offsetAt(start, tz);
-      if (eligible && firstDay < limit && lastDay <= limit) {
-        const from = new Date(stay ? dayStart(through, tz) : through).toISOString();
-        const to = new Date(stay ? dayStart(start, tz) : start).toISOString();
-        const gross = rate !== null && rate > 0 ? Math.round(rate * duration) : null;
-        gaps.push({ start: from, end: to, firstDay: dayToIso(firstDay), unit, duration,
-          grossCents: Number.isSafeInteger(gross) && gross > 0 ? gross : null });
+      const from = through + buffer * unitSize;
+      const to = start - buffer * unitSize;
+      const duration = (to - from) / unitSize;
+      if (duration >= minimum && duration <= Math.max(minimum, stay ? 3 : 6)) {
+        const firstDay = stay ? from : dayOf(from, tz);
+        const lastDay = stay ? to : dayOf(to, tz);
+        const eligible = stay ? firstDay > today : from > now && firstDay === lastDay && offsetAt(from, tz) === offsetAt(to, tz);
+        if (eligible && firstDay < limit && lastDay <= limit) {
+          const gross = Math.round(rate * duration);
+          const grossCents = Number.isSafeInteger(gross) && gross > 0 ? gross : null;
+          const costCents = cost == null ? null : Math.round(cost * 100);
+          const net = grossCents != null && fee != null && fee <= 100 && costCents != null && Number.isSafeInteger(costCents)
+            ? grossCents - Math.round(grossCents * fee / 100) - costCents : null;
+          if (net == null || net > 0) {
+            gaps.push({ start: new Date(stay ? dayStart(from, tz) : from).toISOString(), end: new Date(stay ? dayStart(to, tz) : to).toISOString(),
+              firstDay: dayToIso(firstDay), unit, duration, grossCents, netCents: net, fee, costCents, buffer });
+          }
+        }
       }
     }
     through = Math.max(through, end);

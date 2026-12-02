@@ -57,6 +57,39 @@ test('a short nightly gap uses exclusive checkout dates and ranks by the host’
   assert.equal(gaps({})[0].facts.grossCents, null);
 });
 
+test('the planner reserves buffer at each end before applying the host’s minimum and costs', () => {
+  const reservations = [res('s1', day(1), day(3)), res('s1', day(7), day(8))];
+  const draft = { unit: 'night', price: '125.50', gapRules: { unit: 'night', minimum: '2', buffer: '1', fee: '10', cost: '40' } };
+  const forRules = (updates) => gaps({ reservations, drafts: { s1: { ...draft, gapRules: { ...draft.gapRules, ...updates } } } });
+  const [gap] = forRules({});
+  assert.equal(gap.facts.start, new Date(mid(day(4))).toISOString());
+  assert.equal(gap.facts.end, new Date(mid(day(6))).toISOString());
+  assert.equal(gap.facts.duration, 2);
+  assert.equal(gap.facts.grossCents, 25100);
+  assert.equal(gap.facts.netCents, 18590);
+  assert.equal(forRules({ minimum: '3' }).length, 0);
+  assert.equal(forRules({ cost: '225.90' }).length, 0);
+  assert.equal(forRules({ cost: '' })[0].facts.netCents, null);
+  assert.equal(forRules({ cost: '0', fee: '0' })[0].facts.netCents, 25100);
+});
+
+test('the planner ranks known net values ahead of higher gross prices', () => {
+  const original = base();
+  const [space] = original.spaces;
+  const input = {
+    properties: [...original.properties, { ...original.properties[0], id: 'p2' }],
+    spaces: [space, { ...space, id: 's2', property_id: 'p2' }],
+    listings: [...original.listings, { ...original.listings[0], id: 'l2', space_id: 's2' }],
+    imports: [...original.imports, { ...original.imports[0], space_id: 's2' }],
+    reservations: ['s1', 's2'].flatMap((id) => [res(id, day(1), day(3)), res(id, day(5), day(6))]),
+    drafts: {
+      s1: { unit: 'night', price: '100', gapRules: { unit: 'night', fee: '0', cost: '0' } },
+      s2: { unit: 'night', price: '150', gapRules: { unit: 'night', fee: '50', cost: '10' } },
+    },
+  };
+  assert.deepEqual(gaps(input).map((gap) => [gap.spaceId, gap.facts.grossCents, gap.facts.netCents]), [['s1', 20000, 20000], ['s2', 30000, 14000]]);
+});
+
 test('calendar gaps require fresh successful imports for active listings at the place', () => {
   const original = base();
   const [connection] = original.imports;
@@ -92,6 +125,10 @@ test('hourly gaps require timed bookings on the same local day and exclude timed
   assert.equal(gap.facts.duration, 2.5);
   assert.equal(gap.facts.grossCents, 11250);
   assert.equal(gap.facts.firstDay, '2026-11-27');
+  const draft = { unit: 'hour', price: 45, gapRules: { unit: 'hour', minimum: '1.25', buffer: '0.5' } };
+  const [withBuffer] = gaps({ reservations: [first, second], drafts: { s1: draft } });
+  assert.equal(withBuffer.facts.start, '2026-11-27T22:30:00.000Z');
+  assert.equal(withBuffer.facts.duration, 1.5);
   const block = { ...timed('2026-11-27T23:00:00Z', '2026-11-27T23:30:00Z'), kind: 'block' };
   assert.equal(gaps({ spaces, reservations: [first, second, block] }).length, 0);
   assert.equal(gaps({ spaces, reservations: [first, { ...second, all_day: true }] }).length, 0);

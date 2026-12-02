@@ -1,5 +1,24 @@
 # Channex Connectivity Assessment for Everyspace
 
+## Read-only staging pilot
+
+Use a Channex staging property with one room type, one mapped Everyspace space, and synthetic nightly reservations. Set these environment variables in the local runner:
+
+| Variable | Value |
+| --- | --- |
+| `CHANNEX_STAGING_API_KEY` | Staging API key for the pilot property |
+| `CHANNEX_PILOT_PROPERTY_ID` | Channex staging property UUID |
+| `CHANNEX_PILOT_ROOM_TYPE_ID` | Channex room type UUID |
+| `EVERYSPACE_PILOT_SPACE_ID` | Intended Everyspace staging space UUID |
+| `CHANNEX_PILOT_CHANNEL` | `airbnb`, `booking_com`, `expedia`, or `vrbo` |
+| `CHANNEX_PILOT_TIME_ZONE` | Property IANA time zone, such as `America/Los_Angeles` |
+
+From `platform/`, run `npm run channex:pilot` with Node 24 or newer. Before running it, create a synthetic booking and then modify or cancel it in Channex staging. The command reads up to 25 pending revisions, ordered oldest first, and reports counts by change type and rejection reason. The first-page result is complete when `more` is false. Exit code 2 flags a rejected row, additional pages, or an unknown page total. Exit code 1 reports a request, scope, payload, or configuration error. An empty result confirms access to the feed. Use a nonempty result to verify mapping.
+
+On runners that require an HTTP proxy, set `NODE_USE_ENV_PROXY=1` for Node's fetch to use the configured proxy.
+
+The preview reads from Channex staging, holds normalized data in memory, and leaves revisions pending. Use a dedicated test property because Channex may send reminders for pending revisions. Before enabling booking imports, save the mapping and revision ordering durably, reconcile existing iCal reservations, and acknowledge each revision after the corresponding booking transaction commits. [Booking revisions feed](https://docs.channex.io/api-v.1-documentation/bookings-collection#booking-revisions-feed) · [PMS certification](https://docs.channex.io/api-v.1-documentation/pms-certification-tests)
+
 Researched strictly from Channex's own published documentation (`https://docs.channex.io`), pricing page (`https://channex.io/pricing`), and Customer Agreement / Policies (`https://channex.io/policy`) on 2026-11-29. Anything not explicitly published in those sources is marked **`not stated`**.
 
 ---

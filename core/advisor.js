@@ -1,7 +1,7 @@
 // @ts-check
 // Advisor: deterministic, plain-language suggestions about WHAT to rent out and WHEN, from a host's own data.
-// Pure: no I/O, no clock (`now` is injected), no model, no market data. Every figure in a suggestion is counted
-// from the input; nothing is estimated. Dates are worked out in each property's own time zone.
+// Pure: no I/O, no clock (`now` is injected), no model, no market data.
+// Dates are worked out in each property's own time zone.
 
 /**
  * @typedef {Object} Suggestion
@@ -13,13 +13,13 @@
  * @property {string} title    at most 70 characters
  * @property {string} detail   one or two plain sentences
  * @property {Record<string, any>} facts
- * @property {{type: 'open-space'|'add-site'|'connect-calendar'|'add-space'|'create-listing'|'none', spaceId?: string, placeId?: string, channel?: string, ideaKey?: string, label: string}} action
+ * @property {{type: 'open-space'|'open-calendar'|'add-site'|'connect-calendar'|'add-space'|'create-listing'|'none', spaceId?: string, placeId?: string, channel?: string, ideaKey?: string, month?: string, label: string}} action
  */
 
 const DEFAULT_TZ = 'America/Los_Angeles';
 const DAY_MS = 86400000;
 const KIND_ORDER = ['sync-error', 'no-calendar', 'feed-not-read', 'stale-sync', 'no-site', 'no-space', 'idea-not-added',
-  'open-weekend', 'mostly-booked', 'mostly-open', 'busy-day'];
+  'calendar-gap', 'open-weekend', 'mostly-booked', 'mostly-open', 'busy-day'];
 const MAX_TITLE = 70;
 const WEEKENDS = 4;
 /** Kinds of space rented by the night. */
@@ -27,6 +27,8 @@ const STAY_CATEGORIES = new Set(['entire_home', 'private_room', 'adu']);
 const MAX_IDEAS = 3;
 const MIN_BOOKINGS_FOR_BUSY_DAY = 8;
 const STALE_MS = 24 * 3600000;
+const HOUR_MS = 3600000;
+const GAP_FRESH_MS = 3 * HOUR_MS;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -74,12 +76,16 @@ function dayOf(t, tz) {
   const p = partsAt(t, tz);
   return Math.round(Date.UTC(p.year, p.month - 1, p.day) / DAY_MS);
 }
+/** Local UTC offset in milliseconds at an instant. */
+function offsetAt(/** @type {number} */ t, /** @type {string} */ tz) {
+  const p = partsAt(t, tz);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(t / 1000) * 1000;
+}
 /** The instant (ms) at which a local day number begins in `tz`. */
 function dayStart(dayNum, tz) {
   const guess = dayNum * DAY_MS;
-  const offAt = (/** @type {number} */ t) => { const p = partsAt(t, tz); return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(t / 1000) * 1000; };
-  const first = guess - offAt(guess);
-  return guess - offAt(first);
+  const first = guess - offsetAt(guess, tz);
+  return guess - offsetAt(first, tz);
 }
 /** @param {number} dayNum @returns {number} 0 = Sunday */
 const weekdayOfDay = (dayNum) => new Date(dayNum * DAY_MS).getUTCDay();
@@ -105,6 +111,56 @@ const dollars = (cents) => `$${Math.round(cents / 100).toLocaleString('en-US')}`
 /** @param {number} n @param {string} one @param {string} many */
 const plural = (n, one, many) => (n === 1 ? one : many);
 
+/** Rank calendar gaps with a known draft rate first, then by start time. */
+function compareGaps(/** @type {any} */ a, /** @type {any} */ b) {
+  return (b.grossCents ?? -1) - (a.grossCents ?? -1) || Date.parse(a.start) - Date.parse(b.start);
+}
+
+/** @param {{space: any, tz: string, now: number, horizon: number, rows: any[], draft: any}} input */
+function bestGap({ space, tz, now, horizon, rows, draft }) {
+  const stay = STAY_CATEGORIES.has(space.category);
+  const unit = stay ? 'night' : 'hour';
+  // An explicit day, week or month rate signals a different booking unit.
+  if (draft?.unit && draft.unit !== unit) return null;
+  const today = dayOf(now, tz);
+  const limit = today + Math.min(horizon, 30);
+  const rate = draft?.unit === unit ? Math.round(Number(draft.price) * 100) : null;
+  const starts = new Set();
+  const ends = new Set();
+  const intervals = rows.map((r) => {
+    // An exclusive midnight checkout leaves that night free. Timed activity uses the whole day in nightly suggestions.
+    const start = stay ? dayOf(r.a, tz) : r.a;
+    const end = stay ? dayOf(r.b - 1, tz) + 1 : r.b;
+    if (r.space_id === space.id && r.kind === 'booking' && r.allDay === stay) {
+      starts.add(start);
+      ends.add(end);
+    }
+    return { start, end };
+  }).sort((a, b) => a.start - b.start || a.end - b.end);
+
+  const gaps = [];
+  let through = -Infinity;
+  for (const { start, end } of intervals) {
+    // Both edges must be backed by this space's bookings at the expected precision.
+    if (start > through && ends.has(through) && starts.has(start)) {
+      const firstDay = stay ? through : dayOf(through, tz);
+      const lastDay = stay ? start : dayOf(start, tz);
+      const duration = stay ? start - through : (start - through) / HOUR_MS;
+      const eligible = stay ? firstDay > today && duration <= 3
+        : through > now && firstDay === lastDay && duration >= 1 && duration <= 6 && offsetAt(through, tz) === offsetAt(start, tz);
+      if (eligible && firstDay < limit && lastDay <= limit) {
+        const from = new Date(stay ? dayStart(through, tz) : through).toISOString();
+        const to = new Date(stay ? dayStart(start, tz) : start).toISOString();
+        const gross = rate !== null && rate > 0 ? Math.round(rate * duration) : null;
+        gaps.push({ start: from, end: to, firstDay: dayToIso(firstDay), unit, duration,
+          grossCents: Number.isSafeInteger(gross) && gross > 0 ? gross : null });
+      }
+    }
+    through = Math.max(through, end);
+  }
+  return gaps.sort(compareGaps)[0] ?? null;
+}
+
 /**
  * @param {Parameters<typeof advise>[0]} input
  * @param {{maxItems?: number, horizonDays?: number}} [opts]
@@ -124,7 +180,7 @@ export function advise(input, opts) {
   const listings = arr(inp.listings).filter((l) => l && l.space_id != null);
   const imports = arr(inp.imports).filter((i) => i && i.space_id != null);
   const feeds = arr(inp.feeds).filter((f) => f && f.space_id != null);
-  const reservations = arr(inp.reservations).filter((r) => r && r.space_id != null);
+  const reservations = arr(inp.reservations).filter((r) => r && r.space_id != null && r.status !== 'cancelled');
 
   const propById = new Map(properties.map((p) => [p.id, p]));
   const spaceById = new Map(spaces.map((s) => [s.id, s]));
@@ -149,13 +205,46 @@ export function advise(input, opts) {
   for (const r of reservations) {
     const a = ms(r.starts_at), b = ms(r.ends_at);
     if (!Number.isFinite(a) || !Number.isFinite(b) || b <= a) continue;
-    rows.push({ space_id: r.space_id, kind: r.kind, a, b });
+    rows.push({ space_id: r.space_id, kind: r.kind, allDay: r.all_day, a, b });
   }
 
   /** @type {Suggestion[]} */
   const out = [];
   /** @param {Omit<Suggestion, 'detail'|'facts'> & {detail: string, facts: Record<string, any>}} s */
   const push = (s) => { out.push(s); };
+
+  if (!inp.calendarTruncated) {
+    const holds = arr(inp.holds).filter((h) => ['holding', 'safe'].includes(h?.status) && ms(h.expires_at) > nowMs)
+      .map((h) => ({ space_id: h.space_id, kind: 'hold', allDay: h.all_day, a: ms(h.starts_at), b: ms(h.ends_at) }))
+      .filter((h) => Number.isFinite(h.a) && Number.isFinite(h.b) && h.b > h.a);
+    const busyRows = [...rows, ...holds];
+    for (const property of properties) {
+      // Treat the entire place as shared until the Console can read its explicit resource relationships.
+      const placeSpaces = spaces.filter((s) => s.property_id === property.id);
+      const placeIds = new Set(placeSpaces.map((s) => s.id));
+      const channels = listings.filter((l) => placeIds.has(l.space_id) && live(l));
+      if (!channels.length) continue;
+      const fresh = channels.every((l) => imports.some((i) => {
+        const age = nowMs - ms(i.last_synced_at);
+        return i.space_id === l.space_id && i.channel === l.channel && i.last_status === 'ok' && age >= 0 && age <= GAP_FRESH_MS;
+      }));
+      if (!fresh) continue;
+      const placeRows = busyRows.filter((r) => placeIds.has(r.space_id));
+      for (const s of placeSpaces) {
+        if (s.quantity !== 1 || !channels.some((l) => l.space_id === s.id && l.status === 'live')) continue;
+        const gap = bestGap({ space: s, tz: tzOfSpace(s), now: nowMs, horizon, rows: placeRows, draft: inp.drafts?.[s.id] });
+        if (!gap) continue;
+        const amount = Number(gap.duration.toFixed(2));
+        push({
+          id: `calendar-gap:${s.id}:${gap.start}`, kind: 'calendar-gap', priority: 3, placeId: property.id, spaceId: s.id,
+          title: fitTitle((name) => `${amount} ${plural(amount, gap.unit, `${gap.unit}s`)} to review for “${name}”`, spaceTitle(s)),
+          detail: 'Check the sites’ own calendars, booking minimums and turnover time before opening these dates.',
+          facts: gap,
+          action: { type: 'open-calendar', spaceId: s.id, month: gap.firstDay.slice(0, 7), label: 'Review calendar' },
+        });
+      }
+    }
+  }
 
   // ----- per live listing: sync-error, no-calendar, feed-not-read, stale-sync -----
   for (const s of spaces) {
@@ -369,6 +458,7 @@ export function advise(input, opts) {
   const unique = out.filter((s) => (seenIds.has(s.id) ? false : (seenIds.add(s.id), true)));
   unique.sort((x, y) => x.priority - y.priority
     || KIND_ORDER.indexOf(x.kind) - KIND_ORDER.indexOf(y.kind)
+    || (x.kind === 'calendar-gap' && y.kind === 'calendar-gap' ? compareGaps(x.facts, y.facts) : 0)
     || (x.title < y.title ? -1 : x.title > y.title ? 1 : 0)
     || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0));
   return unique.slice(0, maxItems);

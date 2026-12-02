@@ -145,6 +145,21 @@ try {
   const placesText = await page.locator('main').innerText();
   check(![todayHtml, calHtml, placesText].some((t) => t.includes(TOKEN)), '(c) calendar token never appears in banners or page text');
 
+  // The same two reservations only suggest a review once every listing at the place has a fresh calendar.
+  data.reservations.push({ ...data.reservations[1], id: 'r3', starts_at: iso(localInstant(8, 0)), ends_at: iso(localInstant(9, 0)) });
+  await page.reload();
+  await page.locator('#assistant').waitFor();
+  check(await page.locator('[data-advice="calendar-gap"]').count() === 0, 'stale or failed calendars suppress a gap on Today');
+  for (const entry of data.calendar_imports) Object.assign(entry, { last_status: 'ok', last_error: null, last_synced_at: iso(now - 600000) });
+  data.spaces.reverse();
+  await page.evaluate(() => localStorage.setItem('everyspace.listing.s1', JSON.stringify({ unit: 'night', price: '100' })));
+  await page.reload();
+  const candidate = page.locator('[data-advice="calendar-gap"]');
+  await candidate.waitFor();
+  check(/2 nights to review/.test(await candidate.innerText()) && /\$200 at your draft rate if fully booked/.test(await candidate.innerText()), 'Today shows the nightly gap and the gross at the saved draft rate');
+  await candidate.getByRole('button', { name: 'Review calendar' }).click();
+  check(await page.locator('#calSpace').inputValue() === 's1', 'review selects the listing on the Calendar');
+
   check(consoleErrors.length === 0, `(a) zero console errors${consoleErrors.length ? ': ' + consoleErrors.join(' | ') : ''}`);
   check(unmocked.length === 0, `(a) zero unmocked requests${unmocked.length ? ': ' + unmocked.join(' | ') : ''}`);
   check(supabaseHits.length > 0, `backend requests were intercepted (${supabaseHits.length})`);

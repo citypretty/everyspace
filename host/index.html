@@ -585,6 +585,7 @@ const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [],
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
   justAdded: [], guide: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
 const RESERVATION_LIMIT = 1000;
+const HOLD_LIMIT = 60;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
 // The assistant, calendar capabilities and steps, and listing kit are plain modules shared with the tests.
@@ -725,7 +726,7 @@ async function loadAll() {
     sb.from('calendar_imports').select('id, space_id, channel, url, last_synced_at, last_status, last_error, event_count'),
     sb.from('calendar_feeds').select('id, space_id, for_channel, token, last_fetched_at'),
     sb.from('reservations').select('id, space_id, channel, kind, status, starts_at, ends_at, all_day, guest_name, summary, payout_cents').eq('status', 'confirmed').gte('ends_at', since).order('starts_at').limit(RESERVATION_LIMIT),
-    sb.from('booking_holds').select('id, space_id, channel, guest_name, starts_at, ends_at, all_day, status, released_reason, expires_at, verified_at, created_at').order('created_at', { ascending: false }).limit(60),
+    sb.from('booking_holds').select('id, space_id, channel, guest_name, starts_at, ends_at, all_day, status, released_reason, expires_at, verified_at, created_at').order('created_at', { ascending: false }).limit(HOLD_LIMIT),
     sb.from('booking_alerts').select('id, space_id, kind, channel, message, created_at, reservation:reservations(channel, starts_at, ends_at, all_day, guest_name)').is('resolved_at', null).order('created_at', { ascending: false }),
     sb.from('conflicts').select('id, space_id, detected_at, a:reservations!conflicts_a_reservation_id_fkey(channel, starts_at, ends_at, all_day), b:reservations!conflicts_b_reservation_id_fkey(channel, starts_at, ends_at, all_day)').is('resolved_at', null),
     sb.from('earnings_ledger').select('id, period, gross_cents, attributed, share_pct, fee_cents, reservation:reservations(channel, space_id, starts_at, ends_at)').order('period', { ascending: false }),
@@ -935,14 +936,27 @@ function todayView() {
 
 // What the setup list already says is not repeated by the assistant.
 const SETUP_KINDS = new Set(['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space']);
+function adviceDetail(item) {
+  if (item.kind !== 'calendar-gap') return item.detail;
+  const { start, end, unit, grossCents } = item.facts;
+  const dates = when(start, end, unit === 'night', tzOf(item.spaceId));
+  const gross = grossCents == null ? '' : ` ${money(grossCents)} at your draft rate if fully booked, before fees and costs.`;
+  return `${dates}.${gross} ${item.detail}`;
+}
 function assistantHtml() {
   if (!MODS.advisor) return '';
   let items = [];
-  try { items = MODS.advisor.advise({ now: new Date().toISOString(), properties: S.properties, spaces: S.spaces, listings: S.listings, imports: S.imports, feeds: S.feeds, reservations: S.reservations, ideas: ideasNow(), siteNames: SITES }, { maxItems: 20 }).filter((x) => !SETUP_KINDS.has(x.kind)).slice(0, 5); } catch { items = []; }
+  try {
+    const drafts = Object.fromEntries(S.spaces.map((s) => [s.id, readDraft(s.id)]));
+    items = MODS.advisor.advise({ now: new Date().toISOString(), properties: S.properties, spaces: S.spaces, listings: S.listings,
+      imports: S.imports, feeds: S.feeds, reservations: S.reservations, holds: S.holds, drafts,
+      calendarTruncated: S.cut.reservations || S.holds.length >= HOLD_LIMIT, ideas: ideasNow(), siteNames: SITES }, { maxItems: 20 })
+      .filter((x) => !SETUP_KINDS.has(x.kind)).slice(0, 5);
+  } catch { items = []; }
   S.advice = items;
   const turns = S.chat.turns.map((t) => `<p class="${t.role === 'user' ? 'me' : ''}">${esc(t.content)}</p>`).join('');
   return `<div class="section-title"><h2>Assistant</h2><span class="small muted">From your own places and calendar</span></div>
-    ${items.length ? `<div class="list advice" id="assistant">${items.map((x, i) => `<div class="item" data-advice="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.detail)}</div>${x.action?.type && x.action.type !== 'none' ? `<button class="btn sm" data-act="advice" data-i="${i}">${esc(x.action.label)}</button>` : ''}</div>`).join('')}</div>`
+    ${items.length ? `<div class="list advice" id="assistant">${items.map((x, i) => `<div class="item" data-advice="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(adviceDetail(x))}</div>${x.action?.type && x.action.type !== 'none' ? `<button class="btn sm" data-act="advice" data-i="${i}">${esc(x.action.label)}</button>` : ''}</div>`).join('')}</div>`
       : '<div class="card flat small muted" id="assistant">Nothing to suggest right now. Once a space is listed and its calendar is connected, this shows its open weekends and how booked it is.</div>'}
     ${ASSISTANT_CHAT && S.suggest.on && S.spaces.length ? suggestHtml() : ''}
     ${ASSISTANT_CHAT && S.chat.on ? `<div class="card ask" id="ask"><div class="ask-turns" aria-live="polite">${turns}</div>
@@ -1985,6 +1999,10 @@ document.addEventListener('click', async (e) => {
     if (act.type === 'add-site' && act.spaceId) addSiteDialog(act.spaceId);
     else if (act.type === 'add-space' && (act.placeId ?? x.placeId)) addSpaceDialog(act.placeId ?? x.placeId);
     else if ((act.type === 'open-space' || act.type === 'connect-calendar') && (act.spaceId ?? x.spaceId)) openSpace(act.spaceId ?? x.spaceId);
+    else if (act.type === 'open-calendar') {
+      S.tab = 'calendar'; S.calSpace = act.spaceId; S.calMonth = act.month;
+      render(); $('#calSpace')?.focus();
+    }
     else if (act.type === 'create-listing') {
       // an idea from the estimate that is not a space yet: add the space, then open its listing
       const placeId = act.placeId ?? x.placeId; const idea = ideasNow().find((i) => i.placeId === placeId && i.key === act.ideaKey);

@@ -42,6 +42,73 @@ function run(input, opts = BIG) {
   return out;
 }
 const kinds = (out, k) => out.filter((s) => s.kind === k);
+const gaps = (overrides) => kinds(run(base({ reservations: [res('s1', day(1), day(3)), res('s1', day(5), day(6))], ...overrides })), 'calendar-gap');
+
+test('a short nightly gap uses exclusive checkout dates and ranks by the host’s draft gross', () => {
+  const [gap] = gaps({
+    drafts: { s1: { unit: 'night', price: '125.50' } },
+    reservations: [res('s1', day(1), day(2)), res('s1', day(3), day(4)), res('s1', day(6), day(7))],
+  });
+  assert.equal(gap.facts.start, '2026-11-29T08:00:00.000Z');
+  assert.equal(gap.facts.end, '2026-12-01T08:00:00.000Z');
+  assert.equal(gap.facts.grossCents, 25100);
+  assert.equal(gap.action.type, 'open-calendar');
+  assert.equal(gap.action.month, '2026-11');
+  assert.equal(gaps({})[0].facts.grossCents, null);
+});
+
+test('calendar gaps require fresh successful imports for active listings at the place', () => {
+  const original = base();
+  const [connection] = original.imports;
+  for (const state of [
+    { imports: [] },
+    { imports: [{ ...connection, last_status: 'error' }] },
+    { imports: [{ ...connection, last_synced_at: '2026-11-25T14:59:59Z' }] },
+    { imports: [{ ...connection, last_synced_at: '2026-11-25T19:00:00Z' }] },
+    { calendarTruncated: true },
+    { spaces: [...original.spaces, { id: 'pool', property_id: 'p1' }],
+      listings: [...original.listings, { space_id: 'pool', status: 'pending', channel: 'swimply' }] },
+  ]) assert.deepEqual(gaps(state), []);
+});
+
+test('active holds and blocks across a place suppress a gap, expired holds and cancellations do not', () => {
+  const spaces = [...base().spaces, { id: 'pool', property_id: 'p1' }, { id: 'elsewhere', property_id: 'p2' }];
+  const hold = { ...res('pool', day(3), day(4)), status: 'safe', expires_at: '2026-11-25T20:00:00Z' };
+  assert.equal(gaps({ spaces, holds: [hold] }).length, 0);
+  assert.equal(gaps({ spaces, holds: [{ ...hold, space_id: 'elsewhere' }] }).length, 1);
+  assert.equal(gaps({ spaces, holds: [{ ...hold, expires_at: NOW }] }).length, 1);
+  const anchors = [res('s1', day(1), day(3)), res('s1', day(5), day(6))];
+  const block = res('pool', day(4), day(5), 'owner_block');
+  assert.equal(gaps({ spaces, reservations: [...anchors, block] }).length, 0);
+  assert.equal(gaps({ spaces, reservations: [...anchors, { ...block, status: 'cancelled' }] }).length, 1);
+});
+
+test('hourly gaps require timed bookings on the same local day and exclude timed blocks', () => {
+  const timed = (start, end) => ({ space_id: 's1', kind: 'booking', all_day: false, starts_at: start, ends_at: end });
+  const spaces = [{ ...base().spaces[0], category: 'pool' }];
+  const first = timed('2026-11-27T20:00:00Z', '2026-11-27T22:00:00Z');
+  const second = timed('2026-11-28T00:30:00Z', '2026-11-28T02:00:00Z');
+  const [gap] = gaps({ spaces, reservations: [second, first], drafts: { s1: { unit: 'hour', price: 45 } } });
+  assert.equal(gap.facts.duration, 2.5);
+  assert.equal(gap.facts.grossCents, 11250);
+  assert.equal(gap.facts.firstDay, '2026-11-27');
+  const block = { ...timed('2026-11-27T23:00:00Z', '2026-11-27T23:30:00Z'), kind: 'block' };
+  assert.equal(gaps({ spaces, reservations: [first, second, block] }).length, 0);
+  assert.equal(gaps({ spaces, reservations: [first, { ...second, all_day: true }] }).length, 0);
+  assert.equal(gaps({ spaces, reservations: [first, second], drafts: { s1: { unit: 'month', price: 45 } } }).length, 0);
+  assert.equal(gaps({ spaces: [{ ...spaces[0], quantity: 2 }], reservations: [first, second] }).length, 0);
+});
+
+test('a repeated clock hour is excluded from hourly gaps', () => {
+  const now = '2026-10-31T18:00:00Z';
+  const spaces = [{ ...base().spaces[0], category: 'pool' }];
+  const imports = [{ ...base().imports[0], last_synced_at: now }];
+  const reservations = [
+    { ...res('s1', day(1), day(2)), all_day: false, starts_at: '2026-11-01T07:30:00Z', ends_at: '2026-11-01T08:30:00Z' },
+    { ...res('s1', day(1), day(2)), all_day: false, starts_at: '2026-11-01T09:30:00Z', ends_at: '2026-11-01T10:30:00Z' },
+  ];
+  assert.deepEqual(gaps({ now, spaces, imports, reservations }), []);
+});
 
 test('empty or missing arrays give []', () => {
   assert.deepEqual(advise({ now: NOW }), []);

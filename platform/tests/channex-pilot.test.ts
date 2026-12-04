@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { ChannexPilotError, readChannexInventory, readChannexPilot } from '../supabase/functions/_shared/providers/channex.ts';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ChannexPilotError, readChannexInventory, readChannexPilot, reconcileChannexInventory } from '../supabase/functions/_shared/providers/channex.ts';
 import { as, freshDb } from './helpers/db.mjs';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -34,6 +37,79 @@ const inventoryResponses = {
     '2026-12-03': { rate: 9, stop_sell: 'false', closed_to_departure: false },
   } } },
 };
+
+const expectedInventory = {
+  propertyId: inventoryMapping.propertyId, roomTypeId: inventoryMapping.roomTypeId, ratePlanId: inventoryMapping.ratePlanId, currency: 'USD',
+  dates: [
+    { date: '2026-12-01', unitsAvailable: 0, rateAndRestrictions: { rate: '0', stop_sell: false, max_availability: null } },
+    { date: '2026-12-02', unitsAvailable: -1, rateAndRestrictions: { rate: '0125.500' } },
+    { date: '2026-12-03', rateAndRestrictions: { closed_to_departure: false } },
+  ],
+};
+const inventoryFetch: typeof fetch = async (input, init) => {
+  assert.equal(init?.method, 'GET');
+  const path = new URL(String(input)).pathname.replace('/api/v1/', '');
+  return Response.json(inventoryResponses[path]);
+};
+
+test('reconciliation compares the supplied fields and keeps zero, false, null and decimal rates meaningful', async () => {
+  const result = await reconcileChannexInventory(inventoryMapping, key, expectedInventory, inventoryFetch);
+  assert.deepEqual(result, { source: 'channex_staging', currency: { expected: 'USD', observed: 'USD' }, passed: true, compared: 7, ratesSkipped: 0, differences: [] });
+});
+
+test('reconciliation distinguishes different values, unknown observations, and unsupported currency comparisons', async () => {
+  const dates = structuredClone(expectedInventory.dates);
+  dates[0].unitsAvailable = 1;
+  dates[2].unitsAvailable = 0;
+  const result = await reconcileChannexInventory(inventoryMapping, key, { ...expectedInventory, dates }, inventoryFetch);
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.differences, [
+    { date: '2026-12-01', field: 'unitsAvailable', state: 'different', expected: 1, observed: 0 },
+    { date: '2026-12-03', field: 'unitsAvailable', state: 'missing', expected: 0 },
+  ]);
+  const otherCurrency = await reconcileChannexInventory(inventoryMapping, key, { ...expectedInventory, currency: 'EUR' }, inventoryFetch);
+  assert.equal(otherCurrency.passed, false);
+  assert.equal(otherCurrency.ratesSkipped, 2);
+  assert.equal(otherCurrency.compared, 5);
+  assert.deepEqual(otherCurrency.differences, []);
+});
+
+test('reconciliation rejects invalid, incomplete, duplicated and mis-scoped expectations before fetching', async () => {
+  const untouched = async () => assert.fail('unexpected live request');
+  const dates = expectedInventory.dates;
+  for (const expected of [
+    { ...expectedInventory, roomTypeId: uuid(42) },
+    { ...expectedInventory, dates: dates.slice(1) },
+    { ...expectedInventory, dates: [dates[0], dates[0], dates[2]] },
+    { ...expectedInventory, dates: [{ date: dates[0].date }, ...dates.slice(1)] },
+    { ...expectedInventory, dates: [{ ...dates[0], rateAndRestrictions: { tax: 25 } }, ...dates.slice(1)] },
+  ]) await assert.rejects(reconcileChannexInventory(inventoryMapping, key, expected, untouched), { code: 'configuration' });
+});
+
+test('reconciliation command returns success or mismatch without printing private provider fields', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'channex-expected-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'expected.json');
+  const stub = Buffer.from(`globalThis.fetch = async (url) => Response.json((${JSON.stringify(inventoryResponses)})[new URL(String(url)).pathname.replace('/api/v1/', '')]);`).toString('base64');
+  const run = () => spawnSync(process.execPath, ['--import', `data:text/javascript;base64,${stub}`, 'scripts/channex-pilot.ts', '--reconcile', path], {
+    encoding: 'utf8', env: {
+      ...process.env, CHANNEX_STAGING_API_KEY: key, CHANNEX_PILOT_PROPERTY_ID: inventoryMapping.propertyId,
+      CHANNEX_PILOT_ROOM_TYPE_ID: inventoryMapping.roomTypeId, CHANNEX_PILOT_RATE_PLAN_ID: inventoryMapping.ratePlanId,
+      CHANNEX_PILOT_FROM: inventoryMapping.from, CHANNEX_PILOT_THROUGH: inventoryMapping.through,
+    },
+  });
+  writeFileSync(path, JSON.stringify(expectedInventory));
+  const success = run();
+  assert.equal(success.status, 0, success.stderr);
+  assert.equal(JSON.parse(success.stdout).passed, true);
+  assert.doesNotMatch(success.stdout, /owner@example|local-test-key|Test home/);
+  writeFileSync(path, JSON.stringify({ ...expectedInventory, currency: 'EUR' }));
+  const mismatch = run();
+  assert.equal(mismatch.status, 2, mismatch.stderr);
+  assert.equal(JSON.parse(mismatch.stdout).passed, false);
+  writeFileSync(path, '{}');
+  assert.equal(run().status, 1);
+});
 
 test('inventory reads the mapped property, room and plan, then preserves observed values and gaps by date', async () => {
   const calls: string[] = [];

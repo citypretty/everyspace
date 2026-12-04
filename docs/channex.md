@@ -18,6 +18,24 @@ Run `npm run channex:inventory` from `platform/`. Set `CHANNEX_STAGING_API_KEY`,
 
 The JSON report lists the requested days, observed availability and rates, and missing counts for each field. A room availability of zero means no units were reported for sale. A missing room count or omitted rate field means unavailable data. Negative room availability is preserved as reported. The command exits with code 2 for incomplete coverage and code 1 for a request, scope, payload, or configuration error. [Property API](https://docs.channex.io/api-v.1-documentation/hotels-collection/get-property-api) · [Room API](https://docs.channex.io/api-v.1-documentation/room-types-collection) · [Rate Plan API](https://docs.channex.io/api-v.1-documentation/rate-plans-collection/get-rate-plan-api)
 
+### Compare against expected staging settings
+
+Use the same environment variables as `channex:inventory`. Prepare a local JSON file from independently known settings for the staging property. This example covers one day, so both `CHANNEX_PILOT_FROM` and `CHANNEX_PILOT_THROUGH` must be `2026-12-10`. Replace the example UUIDs with the mapped property, room type and rate plan UUIDs.
+
+```json
+{
+  "propertyId": "00000000-0000-4000-8000-000000000001",
+  "roomTypeId": "00000000-0000-4000-8000-000000000002",
+  "ratePlanId": "00000000-0000-4000-8000-000000000003",
+  "currency": "USD",
+  "dates": [
+    {"date": "2026-12-10", "unitsAvailable": 1, "rateAndRestrictions": {"rate": "125.50", "min_stay_arrival": 2, "stop_sell": false}}
+  ]
+}
+```
+
+From `platform/`, run `npm run channex:reconcile -- /path/to/expected.json`. Include each requested date once and at least one expected value per day. The report checks only fields you include. Rates use strings and compare as exact decimal values. If the readback currency is missing or different, the report skips amount comparisons and exits with code 2. Missing or differing daily values also return code 2. A successful comparison exits with code 0. Invalid input and request errors exit with code 1. The file is read locally and never sent to Channex. Use independently reviewed expectations and verify the connected channel separately before relying on inventory for a booking.
+
 ## Read-only staging pilot
 
 Use a Channex staging property with one room type, one mapped Everyspace space, and synthetic nightly reservations. Set these environment variables in the local runner:

@@ -5,6 +5,7 @@
   "scripts": {
     "channex:pilot": "node scripts/channex-pilot.ts",
     "channex:inventory": "node scripts/channex-pilot.ts --inventory",
+    "channex:reconcile": "node scripts/channex-pilot.ts --reconcile",
     "test": "node --test tests/*.test.ts tests/*.test.mjs",
     "test:staging": "bash scripts/staging.sh && node --test tests/staging/*.test.mjs; s=$?; bash scripts/staging.sh stop >/dev/null; exit $s",
     "staging": "bash scripts/staging.sh"

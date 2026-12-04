@@ -240,3 +240,68 @@ export async function readChannexInventory(mapping: InventoryMapping, apiKey: st
   const missingMetadata = Object.entries(metadata).filter(([, value]) => value === null).map(([field]) => field);
   return { source: 'channex_staging', metadata, dates, missing, missingMetadata };
 }
+
+function expectedInventory(file: unknown, mapping: InventoryMapping) {
+  const bad = () => new ChannexPilotError('configuration', 'Expected inventory must identify the mapped property, room, rate plan, currency and every requested date with at least one valid value per day.');
+  const json = object(file);
+  const fields = ['propertyId', 'roomTypeId', 'ratePlanId', 'currency', 'dates'];
+  const currency = currencyCode(json?.currency);
+  if (!json || Object.keys(json).some((key) => !fields.includes(key)) || !currency || !Array.isArray(json.dates)) throw bad();
+
+  for (const key of ['propertyId', 'roomTypeId', 'ratePlanId'] as const) {
+    if (!id(json[key]) || id(json[key]) !== id(mapping[key])) throw bad();
+  }
+  const first = dateAtUtcMidnight(mapping.from), last = dateAtUtcMidnight(mapping.through);
+  if (first === undefined || last === undefined || last < first || (last - first) / DAY_MS >= INVENTORY_DAY_LIMIT ||
+    json.dates.length !== (last - first) / DAY_MS + 1) throw bad();
+
+  const byDate = new Map<string, Record<string, unknown>>();
+  for (const entry of json.dates) {
+    const row = object(entry);
+    const date = row?.date;
+    const time = dateAtUtcMidnight(date);
+    if (!row || typeof date !== 'string' || time === undefined || time < first || time > last || byDate.has(date) ||
+      Object.keys(row).some((key) => !['date', 'unitsAvailable', 'rateAndRestrictions'].includes(key))) throw bad();
+    const values = Object.hasOwn(row, 'rateAndRestrictions') ? object(row.rateAndRestrictions) : {};
+    if (!values || Object.entries(values).some(([key, value]) => !Object.hasOwn(dailyFields, key) || !dailyFields[key as keyof typeof dailyFields](value))) throw bad();
+    const checked = { ...values };
+    if (Object.hasOwn(row, 'unitsAvailable')) {
+      if (!integer(row.unitsAvailable)) throw bad();
+      checked.unitsAvailable = row.unitsAvailable;
+    }
+    if (!Object.keys(checked).length) throw bad();
+    byDate.set(date, checked);
+  }
+  return { currency, byDate };
+}
+
+/** Compare the operator's expected values to Channex readback without sending or updating them. */
+export async function reconcileChannexInventory(mapping: InventoryMapping, apiKey: string, expectedFile: unknown, doFetch: typeof fetch = fetch) {
+  const expected = expectedInventory(expectedFile, mapping);
+  const inventory = await readChannexInventory(mapping, apiKey, doFetch);
+  const differences: { date: string; field: string; state: 'missing' | 'different'; expected: unknown; observed?: unknown }[] = [];
+  const moneyValue = (value: string) => {
+    const [whole, fraction = ''] = value.split('.');
+    return `${whole.replace(/^0+(?=\d)/, '')}.${fraction.replace(/0+$/, '')}`;
+  };
+  let compared = 0;
+  let ratesSkipped = 0;
+  const currencyMatches = inventory.metadata.currency === expected.currency;
+  for (const row of inventory.dates) {
+    const values = expected.byDate.get(row.date)!;
+    for (const [field, wanted] of Object.entries(values)) {
+      if (field === 'rate' && !currencyMatches) {
+        ratesSkipped++;
+        continue;
+      }
+      compared++;
+      const observed = field === 'unitsAvailable' ? row.unitsAvailable ?? undefined : row.rateAndRestrictions[field];
+      const equal = field === 'rate' && typeof wanted === 'string' && typeof observed === 'string'
+        ? moneyValue(wanted) === moneyValue(observed) : wanted === observed;
+      if (!equal) differences.push({ date: row.date, field, state: observed === undefined ? 'missing' : 'different', expected: wanted,
+        ...(observed === undefined ? {} : { observed }) });
+    }
+  }
+  return { source: inventory.source, currency: { expected: expected.currency, observed: inventory.metadata.currency },
+    passed: currencyMatches && differences.length === 0, compared, ratesSkipped, differences };
+}

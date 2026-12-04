@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { ChannexPilotError, readChannexPilot } from '../supabase/functions/_shared/providers/channex.ts';
+import { ChannexPilotError, readChannexInventory, readChannexPilot } from '../supabase/functions/_shared/providers/channex.ts';
 import { as, freshDb } from './helpers/db.mjs';
 
 const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -18,6 +18,89 @@ function revision(n: number, overrides: Record<string, unknown> = {}) {
   } };
 }
 const feed = (data: unknown[], total = data.length) => async () => Response.json({ data, meta: { total } });
+
+const inventoryMapping = { propertyId: mapping.propertyId, roomTypeId: mapping.roomTypeId, ratePlanId: uuid(5), from: '2026-12-01', through: '2026-12-03' };
+const link = (type: string, id: string) => ({ data: { type, id } });
+const propertyLink = link('property', mapping.propertyId);
+const roomLink = link('room_type', mapping.roomTypeId);
+const inventoryResponses = {
+  [`properties/${mapping.propertyId}`]: { data: { ...propertyLink.data, attributes: { title: 'Test home', timezone: 'America/Los_Angeles', email: 'owner@example.test' } } },
+  [`room_types/${mapping.roomTypeId}`]: { data: { ...roomLink.data, relationships: { property: propertyLink }, attributes: { title: 'Test space', count_of_rooms: 1 } } },
+  [`rate_plans/${inventoryMapping.ratePlanId}`]: { data: { type: 'rate_plan', id: inventoryMapping.ratePlanId, relationships: { property: propertyLink, room_type: roomLink }, attributes: { title: 'Nightly', currency: 'USD' } } },
+  availability: { data: { [mapping.roomTypeId]: { '2026-12-01': 0, '2026-12-02': -1 }, [uuid(91)]: { '2026-12-03': 9 } } },
+  restrictions: { data: { [inventoryMapping.ratePlanId]: {
+    '2026-12-01': { rate: '0.00', stop_sell: false, max_availability: null, min_stay_arrival: 2 },
+    '2026-12-02': { rate: '125.50', stop_sell: true, max_stay: 0 },
+    '2026-12-03': { rate: 9, stop_sell: 'false', closed_to_departure: false },
+  } } },
+};
+
+test('inventory reads the mapped property, room and plan, then preserves observed values and gaps by date', async () => {
+  const calls: string[] = [];
+  const result = await readChannexInventory(inventoryMapping, key, async (input, init) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace('/api/v1/', '');
+    calls.push(path);
+    assert.equal(url.origin, 'https://staging.channex.io');
+    assert.equal(init?.method, 'GET');
+    assert.equal(init?.redirect, 'error');
+    assert.equal(new Headers(init?.headers).get('user-api-key'), key);
+    if (path === 'availability' || path === 'restrictions') {
+      assert.equal(url.searchParams.get('filter[property_id]'), mapping.propertyId);
+      assert.equal(url.searchParams.get('filter[date][gte]'), inventoryMapping.from);
+      assert.equal(url.searchParams.get('filter[date][lte]'), inventoryMapping.through);
+    }
+    if (path === 'restrictions') assert.ok(url.searchParams.get('filter[restrictions]')?.split(',').includes('rate'));
+    return Response.json(inventoryResponses[path]);
+  });
+  assert.deepEqual(calls, Object.keys(inventoryResponses));
+  assert.deepEqual(result.metadata, { propertyTitle: 'Test home', propertyTimeZone: 'America/Los_Angeles', roomTitle: 'Test space', roomCount: 1, ratePlanTitle: 'Nightly', currency: 'USD' });
+  assert.deepEqual(result.missingMetadata, []);
+  assert.deepEqual(result.dates, [
+    { date: '2026-12-01', unitsAvailable: 0, rateAndRestrictions: { rate: '0.00', stop_sell: false, max_availability: null, min_stay_arrival: 2 } },
+    { date: '2026-12-02', unitsAvailable: -1, rateAndRestrictions: { rate: '125.50', stop_sell: true, max_stay: 0 } },
+    { date: '2026-12-03', unitsAvailable: null, rateAndRestrictions: { closed_to_departure: false } },
+  ]);
+  assert.equal(result.missing.unitsAvailable, 1);
+  assert.equal(result.missing.rate, 1);
+  assert.equal(result.missing.stop_sell, 1);
+});
+
+test('inventory treats empty data as unavailable and rejects cross-property mappings and invalid dates', async () => {
+  const fake = (override: Record<string, unknown>) => async (input: RequestInfo | URL) => {
+    const replies = { ...inventoryResponses, ...override };
+    return Response.json(replies[new URL(String(input)).pathname.replace('/api/v1/', '')]);
+  };
+  const empty = await readChannexInventory(inventoryMapping, key, fake({ availability: { data: {} }, restrictions: { data: {} } }));
+  assert.equal(empty.missing.unitsAvailable, 3);
+  assert.equal(empty.missing.rate, 3);
+  assert.ok(empty.dates.every((d) => d.unitsAvailable === null));
+  const path = `rate_plans/${inventoryMapping.ratePlanId}`;
+  const plan = inventoryResponses[path];
+  const wrongPlan = { data: { ...plan.data, relationships: { ...plan.data.relationships, room_type: link('room_type', uuid(6)) } } };
+  await assert.rejects(readChannexInventory(inventoryMapping, key, fake({ [path]: wrongPlan })), { code: 'scope' });
+  await assert.rejects(readChannexInventory({ ...inventoryMapping, through: '2027-01-01' }, key, async () => assert.fail('unexpected request')), { code: 'configuration' });
+  await assert.rejects(readChannexInventory({ ...inventoryMapping, from: '2026-11-31' }, key, async () => assert.fail('unexpected request')), { code: 'configuration' });
+});
+
+test('inventory command reports incomplete field coverage without returning private fields', () => {
+  const fixture = JSON.stringify(inventoryResponses);
+  const stub = Buffer.from(`globalThis.fetch = async (input) => Response.json((${fixture})[new URL(input).pathname.slice(8)])`).toString('base64');
+  const cli = spawnSync(process.execPath, ['--import', `data:text/javascript;base64,${stub}`, 'scripts/channex-pilot.ts', '--inventory'], {
+    cwd: new URL('../', import.meta.url), encoding: 'utf8', env: {
+      ...process.env, CHANNEX_STAGING_API_KEY: key, CHANNEX_PILOT_PROPERTY_ID: inventoryMapping.propertyId,
+      CHANNEX_PILOT_ROOM_TYPE_ID: inventoryMapping.roomTypeId, CHANNEX_PILOT_RATE_PLAN_ID: inventoryMapping.ratePlanId,
+      CHANNEX_PILOT_FROM: inventoryMapping.from, CHANNEX_PILOT_THROUGH: inventoryMapping.through,
+    },
+  });
+  assert.equal(cli.status, 2, cli.stderr);
+  assert.equal(cli.stderr, '');
+  const output = JSON.parse(cli.stdout);
+  assert.equal(output.source, 'channex_staging');
+  assert.equal(output.dates.length, 3);
+  assert.equal(output.missing.rate, 1);
+  assert.ok(!cli.stdout.includes('owner@example.test'));
+});
 
 test('requests one ordered staging page for the authorized property and maps nightly UTC boundaries', async () => {
   const result = await readChannexPilot(mapping, key, async (input, init) => {

@@ -1,5 +1,23 @@
 # Channex Connectivity Assessment for Everyspace
 
+## Everyspace data coverage
+
+Coverage is partial. The Host Console uses owner-entered listing details, links, and connected calendars. The staging tools below add progressively richer views of an explicitly mapped Channex property. Both tools read from Channex staging and leave the results outside production.
+
+| Data | Current Everyspace coverage | Access still needed |
+| --- | --- | --- |
+| Existing listings and content | Owner-entered details, pasted text, links, photos, and public parcel or building data where available. The inventory preview reads Channex property, room and rate plan identifiers and selected metadata. | Account-authorized imports of OTA descriptions, media, amenities, and policies need per-channel read scopes and display rights. [Channel assessment](#2-what-channex-syncs) |
+| Calendar, price, and restrictions | Authorized iCal links cover busy intervals. The inventory preview reads Channex room counts, configured nightly rates, minimum stays and closure rules for a mapped rate plan. | A staging key and mapped inventory are required to verify the response. Channex inventory reflects Channex's configured state. Confirm channel-specific state through an approved provider before using it to sell a slot. [Read availability](https://docs.channex.io/api-v.1-documentation/ari/read-availability-api) · [Read restrictions](https://docs.channex.io/api-v.1-documentation/ari/read-restrictions-api) |
+| Reservations and payouts | The booking preview validates pending Channex revisions. iCal provides busy intervals. | Historical bookings and settlements need host exports or approved partner scopes. Payout reporting requires settlement evidence. [Booking revisions feed](https://docs.channex.io/api-v.1-documentation/bookings-collection#booking-revisions-feed) |
+| Market inventory and performance | Everyspace has LA amenity asking-rate cohorts from Inside Airbnb and public local property and demand data. | Cross-market listing rows, booked rates, occupancy, and revenue require an appropriate data license or permitted feed. Airbnb's API terms constrain collecting and using its data for analysis and derivative products. [Comparable coverage](comparables.md) · [Airbnb API terms](https://www.airbnb.com/help/article/3418) |
+| Guest details, payment information, messages and reviews | The staging tools use inventory and reservation fields needed for review. | Treat guest information and commercial messages as separate, permissioned products. Channex limits some fields after acknowledgment and provides channel-specific messaging coverage. [Booking data](https://docs.channex.io/api-v.1-documentation/bookings-collection) · [Channel assessment](#2-what-channex-syncs) |
+
+### Inventory readback
+
+Run `npm run channex:inventory` from `platform/`. Set `CHANNEX_STAGING_API_KEY`, `CHANNEX_PILOT_PROPERTY_ID`, `CHANNEX_PILOT_ROOM_TYPE_ID`, and `CHANNEX_PILOT_RATE_PLAN_ID`. Set `CHANNEX_PILOT_FROM` and `CHANNEX_PILOT_THROUGH` to inclusive local dates in `YYYY-MM-DD` format, up to 31 days. Use the mapped property, room and rate plan from the same staging account.
+
+The JSON report lists the requested days, observed availability and rates, and missing counts for each field. A room availability of zero means no units were reported for sale. A missing room count or omitted rate field means unavailable data. Negative room availability is preserved as reported. The command exits with code 2 for incomplete coverage and code 1 for a request, scope, payload, or configuration error. [Property API](https://docs.channex.io/api-v.1-documentation/hotels-collection/get-property-api) · [Room API](https://docs.channex.io/api-v.1-documentation/room-types-collection) · [Rate Plan API](https://docs.channex.io/api-v.1-documentation/rate-plans-collection/get-rate-plan-api)
+
 ## Read-only staging pilot
 
 Use a Channex staging property with one room type, one mapped Everyspace space, and synthetic nightly reservations. Set these environment variables in the local runner:

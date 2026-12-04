@@ -14,6 +14,7 @@ import { defaultInputs, withOverrides, estimateOpportunity, summarize } from '..
 import { optimize } from '../core/optimizer.js';
 import { runCountyPath, settleProfile } from '../estimate/county-path.js';
 import { overtureServer, OVERTURE_REAL } from '../core/tests/fixtures/providers/overture-mock.mjs';
+import { countyAddress, countyParcel, handoff } from '../core/tests/fixtures/city-pretty-handoff.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/claude-0/-home-user/bbdf9db1-6a70-50d8-8c4a-2fe889e65e9c/scratchpad/ux';
@@ -1326,6 +1327,38 @@ await scenario('map mount point and exports: #lot-map sits between the heading a
   assert.equal(await page.locator(`${row('bedrooms')}[data-state="edited"]`).count(), 1);
   assert.equal(await page.locator('#lot-map').count(), 1, 'the mount point survives the re-render');
   await assertMatchesCore(page, corePipeline(owner(r.profile, [['bedrooms', 6], ['parking_spaces', 3]])), 'after a batch of corrections');
+});
+
+await scenario('City Pretty file stays local; county verification and address transfer each require an action', async (page, rec) => {
+  override = (url) => new URL(url).searchParams.get('where') === "AIN='0123456789'"
+    ? { status: 200, body: { features: [countyParcel] } } : undefined;
+  await page.goto(`${ORIGIN}/estimate/`);
+  await page.locator('#city-pretty-handoff summary').click();
+  const input = page.locator('#handoff-file');
+  const check = page.locator('#handoff-check');
+  const use = page.locator('#handoff-use');
+  const pick = (data) => input.setInputFiles({ name: 'parcel.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(data)) });
+
+  assert.equal(await check.isVisible(), false);
+  await pick({ ...handoff, intervention_candidate: 'Edited' });
+  await page.getByText('The handoff file has changed since it was exported.', { exact: false }).waitFor();
+  assert.equal(rec.mocked.length, 0);
+  assert.equal(await check.isVisible(), false);
+
+  await pick(handoff);
+  await check.waitFor();
+  assert.equal(rec.mocked.length, 0);
+  assert.match(await page.locator('#handoff-preview').innerText(), /0123456789/);
+  await check.click();
+  await use.waitFor();
+  assert.equal(rec.mocked.length, 1);
+  assert.equal(await page.inputValue('#address'), '');
+  await use.click();
+  assert.equal(await page.inputValue('#address'), countyAddress);
+  assert.equal(await page.locator('#address').evaluate((input) => input === document.activeElement), true);
+  assert.equal(rec.mocked.length, 1);
+  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0);
+  override = null;
 });
 
 // no lookup request may ever carry a broken number (regression: an outline of type Polygon produced "around:NaN")

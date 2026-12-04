@@ -54,6 +54,20 @@
       </div>
     </form>
     <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
+    <details id="city-pretty-handoff">
+      <summary>Open a City Pretty parcel file</summary>
+      <div class="stack">
+        <p class="tiny muted" id="handoff-help">Choose an Everyspace handoff JSON file. It is read in this tab. Checking the parcel sends its number to LA County.</p>
+        <label class="f" for="handoff-file">City Pretty handoff file</label>
+        <input id="handoff-file" type="file" accept=".json,application/json" aria-describedby="handoff-help">
+        <p class="small" id="handoff-preview" hidden></p>
+        <p class="small" id="handoff-status" role="status" aria-live="polite"></p>
+        <div class="row">
+          <button class="btn ghost" type="button" id="handoff-check" hidden>Check with LA County</button>
+          <button class="btn primary" type="button" id="handoff-use" hidden>Use this address</button>
+        </div>
+      </div>
+    </details>
   </section>
 
   <div id="lookup"></div>

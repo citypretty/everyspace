@@ -21,6 +21,7 @@ import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
+import { initCityPrettyHandoff } from './city-pretty-handoff.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // helpers
@@ -1472,6 +1473,10 @@ document.addEventListener('toggle', (ev) => {
 try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
 renderAll();
 attachAddressSuggest(els.input);
+initCityPrettyHandoff(document.getElementById('city-pretty-handoff'), (address) => {
+  els.input.value = address;
+  els.input.focus();
+});
 
 // Firefox can restore the previous address on reload even though the estimate has been cleared.
 if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {

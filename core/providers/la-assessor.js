@@ -194,6 +194,38 @@ export function fieldsFromParcel(a, boundary, ctx) {
 /** The same address line without the unit, as the assessor prints it ("22040 STRATHERN ST"). @param {any} a */
 const situsLine = (a) => [text(a.SitusHouseNo), text(a.SitusDirection), text(a.SitusStreet)].filter(Boolean).join(' ');
 
+/** Confirm a handoff point on one current assessor parcel and return only its situs address. */
+export async function lookupLaHandoffAddress(ain, point, deps) {
+  if (typeof ain !== 'string' || !/^\d{10}$/.test(ain) || !Number.isFinite(point?.lat) || !Number.isFinite(point?.lng)) {
+    return fail('Invalid parcel lookup.', 'bad_query');
+  }
+  const url = `${QUERY_URL}?` + qs({
+    where: `AIN='${ain}'`, outFields: 'AIN,SitusHouseNo,SitusAddress,SitusUnit,SitusCity,SitusZIP',
+    returnGeometry: 'true', outSR: '4326', resultRecordCount: '2', f: 'json',
+  });
+  const result = await callJson(url, deps);
+  if (!result.ok || result.json?.error || !Array.isArray(result.json?.features)) {
+    return fail('LA County could not check this parcel right now. Try again or type an address.', 'unavailable');
+  }
+  const { features, exceededTransferLimit } = result.json;
+  const [feature] = features;
+  const rings = feature?.geometry?.rings;
+  const boundary = Array.isArray(rings) ? ringsToGeoJSON(rings) : null;
+  if (exceededTransferLimit || features.length !== 1 || String(feature?.attributes?.AIN) !== ain || !boundary || !pointInPolygon(point, boundary)) {
+    return fail('The current county records could not confirm this handoff parcel. Check the site before proceeding.', 'no_match');
+  }
+  const attrs = feature.attributes;
+  const street = text(attrs.SitusAddress);
+  const city = text(attrs.SitusCity)?.replace(/(?:^|\s+)CA$/i, '').trim();
+  const zip = text(attrs.SitusZIP);
+  if (!text(attrs.SitusHouseNo) || !street || !city || !/^\d{5}(?:-\d{4})?$/.test(zip ?? '')) {
+    return fail('LA County confirmed the parcel but lists no complete street address. Type an address if you know it.', 'no_address');
+  }
+  const unit = cleanUnit(attrs.SitusUnit);
+  const line = unit && !stripUnit(street).unit ? `${street} Unit ${unit}` : street;
+  return { ok: true, address: `${line}, ${city}, CA ${zip.slice(0, 5)}` };
+}
+
 /**
  * Several condominium-unit records at one address. Typed unit that matches exactly one -> that unit; `ownsWholeBuilding` -> the building as a
  * whole; otherwise the caller must say which (needs_unit). Returns null when the records are not a condominium complex (the caller then lists

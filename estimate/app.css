@@ -177,6 +177,7 @@ input:focus-visible, select:focus-visible, .btn:focus-visible, summary:focus-vis
 
 details > summary { cursor: pointer; color: var(--accent); font-weight: 600; font-size: 14px; padding: 4px 0; }
 details[open] > summary { margin-bottom: 8px; }
+#city-pretty-handoff [hidden] { display: none; }
 details.panel { border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; background: var(--surface); }
 ul.plain { margin: 6px 0 0; padding-left: 20px; }
 ul.plain li + li { margin-top: 3px; }

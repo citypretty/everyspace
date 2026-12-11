@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { countEstimate, noteSource, takeSource, isLiveSite } from '../site-counts.js';
+import { countEstimate, noteSource, parkSource, takeSource, isLiveSite } from '../site-counts.js';
 
 const live = { protocol: 'https:', hostname: 'everyspace.example', pathname: '/estimate/', search: '' };
 const store = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), size: () => m.size }; };
@@ -31,7 +31,7 @@ test('countEstimate never counts from a local copy or a test, and never throws',
   assert.equal(countEstimate(Array.from({ length: 50 }, (_, i) => `type_${i}`), () => Promise.resolve(), live).length, 20);
 });
 
-test('noteSource keeps the referring host and utm tags in the tab; the first note wins; takeSource hands it over once', () => {
+test('noteSource keeps the referring host and utm tags in the tab; the first note wins', () => {
   const s = store();
   assert.equal(noteSource({ ...live, search: '' }, '', s), null);
   assert.equal(noteSource({ ...live, search: '' }, 'https://everyspace.example/', s), null, 'our own pages are not a source');
@@ -40,8 +40,26 @@ test('noteSource keeps the referring host and utm tags in the tab; the first not
   assert.deepEqual(note, { referrer: 'www.google.com', utm_source: 'newsletter', utm_medium: 'email', utm_campaign: 'december', landing: '/estimate/' });
   assert.equal(JSON.stringify(note).includes('Secret'), false, 'no search words, no page address, no query string');
   assert.deepEqual(noteSource({ ...live, search: '?utm_source=other' }, 'https://later.example/', s), note);
-  assert.deepEqual(takeSource(s), note);
-  assert.equal(takeSource(s), null);
   assert.equal(noteSource(live, 'https://x.example/', { getItem() { throw new Error('blocked'); } }), null, 'a browser that blocks storage is fine');
   assert.equal(noteSource({ ...live, search: `?utm_source=${'x'.repeat(500)}` }, '', store()).utm_source.length, 80);
+});
+
+test('the source is sent once, for a new account only, and survives the email link opening in another tab', () => {
+  const now = Date.parse('2026-12-11T12:00:00Z'); const day = 86_400_000; const iso = (ms) => new Date(ms).toISOString();
+  const made = () => { const tab = store(); const keep = store(); noteSource({ ...live, search: '?utm_source=newsletter' }, 'https://www.google.com/', tab); return { tab, keep }; };
+  const a = made();
+  assert.equal(takeSource(iso(now), a.keep, now), null, 'no account made: nothing to send');
+  assert.equal(parkSource(a.tab, a.keep, now), true);
+  assert.equal(a.tab.size(), 0);
+  noteSource({ ...live }, 'https://mail.google.com/', store()); // the confirmation tab notes the mail site in its own tab only
+  assert.equal(takeSource(iso(now - 60_000), a.keep, now + 60_000).referrer, 'www.google.com');
+  assert.equal(takeSource(iso(now), a.keep, now), null, 'once');
+  const b = made(); parkSource(b.tab, b.keep, now);
+  assert.equal(takeSource(iso(now - 30 * day), b.keep, now), null, 'an older account is not a new sign-up');
+  const c = made(); parkSource(c.tab, c.keep, now);
+  assert.equal(takeSource(iso(now + 8 * day), c.keep, now + 8 * day), null, 'a stale note is dropped');
+  const d = made(); parkSource(d.tab, d.keep, now);
+  assert.equal(takeSource(undefined, d.keep, now), null);
+  assert.equal(parkSource(store(), store(), now), false);
+  assert.equal(parkSource({ getItem() { throw new Error('blocked'); } }, store(), now), false);
 });

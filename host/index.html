@@ -2081,6 +2081,7 @@ document.addEventListener('submit', async (e) => {
         if (S.authMode === 'signup') {
           const { data, error } = await sb.auth.signUp({ email, password: val('password'), options: { data: { full_name: val('name').trim() }, emailRedirectTo: pageUrl() } });
           if (error) throw error;
+          import('../core/site-counts.js').then((m) => { if (m.parkSource() && S.user) sendSource(); }).catch(() => {});
           if (!data.session) { S.authMode = 'signin'; notify('Check your email to confirm your account, then sign in here.', true); showAuth(); }
         } else {
           const { error } = await sb.auth.signInWithPassword({ email, password: val('password') });
@@ -2204,9 +2205,10 @@ document.addEventListener('submit', async (e) => {
 
 // Where a new host came from (referring site and utm_ tags, noted in this tab by core/site-counts.js): stored once with the account.
 // The server keeps the first one and ignores later calls. Any failure is silent.
+// Only for an account made in this browser in the last 7 days: a host who signs in again is not a new sign-up.
 function sendSource() {
   import('../core/site-counts.js').then((m) => {
-    const n = m.takeSource(); if (!n || !sb) return;
+    const n = m.takeSource(S.user?.created_at); if (!n || !sb) return;
     return sb.rpc('record_signup_source', { p_referrer: n.referrer, p_utm_source: n.utm_source, p_utm_medium: n.utm_medium, p_utm_campaign: n.utm_campaign, p_landing: n.landing });
   }).catch(() => {});
 }

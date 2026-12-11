@@ -3,9 +3,9 @@
 // 1. countEstimate(types): adds one to an ANONYMOUS daily counter each time an estimate is shown, and one to a counter per kind
 //    of space on it. What is sent: a list of short space-type keys (for example ["entire_home", "pool"]). Never the address,
 //    never anything typed, never an id. The server keeps a day, a name, a label and a number (public.event_counts).
-// 2. noteSource() / takeSource(): where a visitor came from (the referring site's host name and utm_ tags), kept in this tab's
-//    sessionStorage only. It leaves the browser in one case: the visitor creates an account, and the Host Console then stores it
-//    once with that account (public.record_signup_source).
+// 2. noteSource() / parkSource() / takeSource(): where a visitor came from (the referring site's host name and utm_ tags), kept in
+//    this tab's sessionStorage. It is used in one case: the visitor creates an account. It then waits in localStorage for the first
+//    sign-in, when the Host Console stores it once with that account (public.record_signup_source) and removes it.
 //
 // Both calls fail silently: the site works the same when the counting service is off, blocked or missing.
 const REST = 'https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/rpc/';
@@ -48,7 +48,21 @@ export function noteSource(loc = globalThis.location, referrer = globalThis.docu
   } catch { return null; }
 }
 
-/** The note, removed from the tab so it is sent at most once. */
-export function takeSource(store = globalThis.sessionStorage) {
-  try { const raw = store.getItem(NOTE); if (!raw) return null; store.removeItem(NOTE); return JSON.parse(raw); } catch { return null; }
+/**
+ * The visitor just created an account: move the tab's note to this browser's localStorage. The email confirmation link opens in
+ * another tab, where the first tab's note does not exist and the referrer would be the mail site.
+ */
+export function parkSource(tab = globalThis.sessionStorage, keep = globalThis.localStorage, now = Date.now()) {
+  try { const raw = tab.getItem(NOTE); if (!raw) return false; keep.setItem(NOTE, JSON.stringify({ at: now, note: JSON.parse(raw) })); tab.removeItem(NOTE); return true; } catch { return false; }
+}
+
+const WEEK = 7 * 86_400_000;
+/** The parked note for an account created in the last 7 days, or null. Handed over at most once; a stale one is dropped. */
+export function takeSource(createdAt, keep = globalThis.localStorage, now = Date.now()) {
+  try {
+    const raw = keep.getItem(NOTE); if (!raw) return null;
+    keep.removeItem(NOTE);
+    const { at, note } = JSON.parse(raw); const age = now - Date.parse(createdAt);
+    return now - at < WEEK && age < WEEK ? note ?? null : null; // a missing or bad date compares false: not sent
+  } catch { return null; }
 }

@@ -2202,6 +2202,14 @@ document.addEventListener('submit', async (e) => {
   });
 });
 
+// Where a new host came from (referring site and utm_ tags, noted in this tab by core/site-counts.js): stored once with the account.
+// The server keeps the first one and ignores later calls. Any failure is silent.
+function sendSource() {
+  import('../core/site-counts.js').then((m) => {
+    const n = m.takeSource(); if (!n || !sb) return;
+    return sb.rpc('record_signup_source', { p_referrer: n.referrer, p_utm_source: n.utm_source, p_utm_medium: n.utm_medium, p_utm_campaign: n.utm_campaign, p_landing: n.landing });
+  }).catch(() => {});
+}
 // ------------------------------------------------------------------ start
 function start() {
   S.pending = readPending();
@@ -2219,8 +2227,9 @@ function start() {
       S.recovering = false; resetData(); render(); return;
     }
     if (S.recovering) { render(); return; }
-    if (S.user.id !== was) { notify(null); S.ready = false; render(); refresh(false); }
+    if (S.user.id !== was) { notify(null); S.ready = false; render(); refresh(false); sendSource(); }
   });
+  import('../core/site-counts.js').then((m) => m.noteSource()).catch(() => {});
   setInterval(() => {
     if (!S.user || S.recovering || document.hidden || dlg().open) return;
     // Don't redraw under someone who is typing: it would wipe what they've entered.

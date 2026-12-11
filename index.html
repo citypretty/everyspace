@@ -141,6 +141,7 @@
 import { attachAddressSuggest, getPickedLocation } from './estimate/address-suggest.js';
 attachAddressSuggest(document.getElementById('address'));
 window.everyspacePicked = getPickedLocation; // lets the plain submit script below pass a chosen suggestion's coordinates along
+import('./core/site-counts.js').then((m) => m.noteSource()).catch(() => {}); // where the visitor came from, kept in this tab only
 </script>
 <script>
 document.getElementById('home-form').addEventListener('submit', function (e) {

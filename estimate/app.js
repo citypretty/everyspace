@@ -16,6 +16,7 @@ import { initQuestions, REASSURE } from './questions.js'; // owner questions: th
 import { initLotMap } from './lot-map.js';
 import { initContextMap } from './context-map.js';
 import * as OPP from '../core/opportunities.js';
+import { countEstimate, noteSource } from '../core/site-counts.js';
 import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
@@ -438,10 +439,13 @@ function chooseOwn(type, id) {
 // ---------------------------------------------------------------------------------------------------------------
 // compute (all numbers come from /core)
 // ---------------------------------------------------------------------------------------------------------------
+noteSource();
+let countedRun = -1; // one anonymous count per estimate shown, never per edit
 function compute() {
   const now = nowIso();
   const profile = S.profile;
   let opps = identifyOpportunities(profile, { now, includeInvestmentIdeas: S.includeInvestments });
+  if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(opps.map((o) => o.categoryKey)); }
   const view = viewNow().view;
   const hoa = hasValue(profile.attributes.hoa_allows_rentals) ? profile.attributes.hoa_allows_rentals.value : null;
   // a condo whose HOA does not allow rentals: those options are ruled out (said once on the page); a building owner who has not

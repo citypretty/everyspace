@@ -56,6 +56,8 @@ See [`platform/README.md`](platform/README.md) and the game plan in [`platform/d
 
 **Set up after adding.** Adding a property asks only for the address. Then a "Set up" card walks through: connect the sites already used (Airbnb first), add photos (labelled by you, or suggested by Claude once the `photo-tag` function is deployed), and choose where else to list. See [`docs/photos.md`](docs/photos.md).
 
+For a map of the code (what lives where, how an address becomes an estimate, how to add a data provider, pitfalls) see [`docs/CODE-MAP.md`](docs/CODE-MAP.md).
+
 ## Shared logic (`core/`)
 
 Plain JavaScript with no dependencies, used by the estimator and tests (and meant for edge functions). Money is whole cents; no module reads the clock.
@@ -78,19 +80,25 @@ Plain JavaScript with no dependencies, used by the estimator and tests (and mean
 
 ## Tests
 
-Run these from the repository root unless noted. Counts are from 2026-11-27. There is no install step for the root project (`package.json` has no dependencies); the browser tests use the Playwright with Chromium that is already installed.
+Run these from the repository root unless noted. Counts below were re-checked on 2026-12-18. There is no install step for the root project (`package.json` has no dependencies); the browser tests use the Playwright with Chromium that is already installed.
 
 ```bash
 npm test
 ```
 
-Runs the `core/` modules (`node --test core/tests/*.test.mjs`). 257 tests pass.
+Runs the `core/` modules (`node --test core/tests/*.test.mjs`). 750 tests pass in about 6 seconds.
 
 ```bash
 npm run e2e
 ```
 
-Runs every `tests/*.e2e.mjs` in turn through `tests/run-e2e.mjs` and fails if any file fails. A test file added later is picked up automatically. To run some of them, pass part of a name: `node tests/run-e2e.mjs home navigation`.
+Runs every `tests/*.e2e.mjs` (17 files, about 21 minutes in total) in turn through `tests/run-e2e.mjs` and fails if any file fails. A test file added later is picked up automatically. To run some of them, pass part of a name: `node tests/run-e2e.mjs home navigation`.
+
+```bash
+npm run smoke
+```
+
+The quick check: all unit tests plus the homepage, navigation and sign-in browser tests.
 
 ```bash
 npm run check

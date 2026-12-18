@@ -86,13 +86,13 @@ Run these from the repository root unless noted. Counts below were re-checked on
 npm test
 ```
 
-Runs the `core/` modules (`node --test core/tests/*.test.mjs`). 750 tests pass in about 6 seconds.
+Runs the `core/` modules (`node --test core/tests/*.test.mjs`). 751 tests pass in about 6 seconds.
 
 ```bash
 npm run e2e
 ```
 
-Runs every `tests/*.e2e.mjs` (17 files, about 21 minutes in total) in turn through `tests/run-e2e.mjs` and fails if any file fails. A test file added later is picked up automatically. To run some of them, pass part of a name: `node tests/run-e2e.mjs home navigation`.
+Runs every `tests/*.e2e.mjs` (17 files, about 14 to 21 minutes in total depending on machine load) in turn through `tests/run-e2e.mjs` and fails if any file fails. A test file added later is picked up automatically. To run some of them, pass part of a name: `node tests/run-e2e.mjs home navigation`.
 
 ```bash
 npm run smoke

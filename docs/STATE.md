@@ -39,8 +39,8 @@ Live backend functions (checked read-only 2026-11-27): `calendar-feed`, `calenda
 ## Test commands and last results
 | command | result |
 |---|---|
-| `npm test` (core unit tests) | 750 pass, about 6 s (re-run 2026-12-18) |
-| `npm run e2e` (every `tests/*.e2e.mjs`) | 17 files; took about 21 minutes on 2026-12-18 (`lot-map.e2e.mjs` alone about 9). `npm run smoke` is the quick subset. WebKit and Firefox: 11 of 12 each (second agent's run; the phone drag-and-swipe case uses a Chromium-only gesture driver) |
+| `npm test` (core unit tests) | 751 pass, about 6 s (re-run 2026-12-18) |
+| `npm run e2e` (every `tests/*.e2e.mjs`) | 17 files; took 14 to 21 minutes on 2026-12-18 (`lot-map.e2e.mjs` alone 8 to 9). `npm run smoke` is the quick subset. WebKit and Firefox: 11 of 12 each (second agent's run; the phone drag-and-swipe case uses a Chromium-only gesture driver) |
 | `cd platform && npm test` | 264 pass |
 | `cd platform && npm run test:staging` | 16 pass |
 | demo repo: `node --test tests/*.test.mjs` | 15 pass |

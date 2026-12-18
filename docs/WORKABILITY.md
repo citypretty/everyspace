@@ -8,15 +8,15 @@ Goal: make EverySpace smoother and easier for agents and people to work on witho
 
 | check | before | after |
 |---|---|---|
-| `npm test` (core unit tests) | 750 pass, 0 fail; 6.1 s (one quiet run); later runs 5.4 to 7.8 s | 750 pass, 0 fail; 5.4 to 7.8 s (5 runs). Plus 1 new test file (preload list), so 751 once counted: see section 5 |
+| `npm test` (core unit tests) | 750 pass, 0 fail; 6.1 s (one quiet run); later runs 5.4 to 7.8 s | 751 pass, 0 fail (750 plus the new preload-list test); 5.4 to 7.8 s (5 runs before the new test) |
 | Node warnings printed by `npm test` | 44 `MODULE_TYPELESS_PACKAGE_JSON` | 0 |
-| `npm run e2e` (17 files) | 16 pass, 1 fail (`lot-map`), 1252 s wall (466 s CPU) | see section 5 |
+| `npm run e2e` (17 files) | 16 pass, 1 fail (`lot-map`), 1252 s wall (466 s CPU) | all 17 pass, 847 s wall (14 m 7 s) in `npm run check`; the machine was calmer |
 | quick check | none; `npm run e2e home` worked but nobody knew | `npm run smoke`: unit tests + home, navigation, sign-in: 16 s, passes |
 
-Browser test files in the first full run (seconds, inflated by the shared machine; second figure is a later re-run of the same file on a calmer machine where I have one): address-suggest 68, condo-building 23 (13.6), estimate 77 (36), home 11 (2.0), host-add-property 54, host-familiar 16, host-listings 55, host-nav 116, host-photos 16, host-places 55, host 1.9, **lot-map 525**, navigation 33 (3.3), property-confirm 41 (35), questions 97 (72), signin 4.8 (4.2), speed 58 (50). `lot-map.e2e.mjs` alone is 42% of the total (8 m 34 s when run alone).
+Browser test files in the first full run (seconds, inflated by the shared machine; second figure is a later re-run of the same file on a calmer machine where I have one): address-suggest 68, condo-building 23 (13.6), estimate 77 (36), home 11 (2.0), host-add-property 54, host-familiar 16, host-listings 55, host-nav 116, host-photos 16, host-places 55, host 1.9, **lot-map 525**, navigation 33 (3.3), property-confirm 41 (35), questions 97 (72), signin 4.8 (4.2), speed 58 (50). `lot-map.e2e.mjs` alone is 42% of the first run (8 m 34 s when run alone, 7 m 46 s in the last full run).
 
 **Flakiness found**
-- `tests/lot-map.e2e.mjs`: failed in 2 of 2 full runs, each time one scenario (a different one each time) where `page.click('#address-submit')` times out because an address-suggestion `<li role="option">` covers the button ("subtree intercepts pointer events"). Both runs: 65 of 66 scenarios passed. The test sequence leaves the suggestion list open; either the test should close it (Escape) or the list should not cover the button. Not changed (see plan item 1: it needs a decision on which side is wrong).
+- `tests/lot-map.e2e.mjs`: failed in 2 of 3 full runs (passed in the third, 466 s), each time one scenario (a different one each time) where `page.click('#address-submit')` times out because an address-suggestion `<li role="option">` covers the button ("subtree intercepts pointer events"). In both failing runs 65 of 66 scenarios passed. The test sequence leaves the suggestion list open; either the test should close it (Escape) or the list should not cover the button. Not changed (see plan item 1: it needs a decision on which side is wrong).
 - `core/tests/aerial-yard.test.mjs` "roads and the photo run in parallel": asserted a wall-clock time under 600 ms and failed once at 714 ms when the machine was busy. Fixed: the limit is 1000 ms (serial would be 1200 ms), so it still proves the lookups run in parallel.
 - `tests/speed.e2e.mjs` also asserts wall-clock budgets (2.5 s, 4 s, 8 s); it passed every time here but is the next likeliest to flake on a slow machine.
 
@@ -66,7 +66,7 @@ Gain and risk are for agents/people unless a visitor-facing effect is stated. St
 
 | # | change | gain | risk | effort | status |
 |---|---|---|---|---|---|
-| 1 | Fix the `lot-map` flake: close the suggestion list before clicking submit, or stop the list covering the button (check whether a real visitor can hit it on a short viewport first) | High: the longest file fails about every full run | Low if test-only; Medium if the page changes | S | planned |
+| 1 | Fix the `lot-map` flake: close the suggestion list before clicking submit, or stop the list covering the button (check whether a real visitor can hit it on a short viewport first) | High: the longest file failed in 2 of 3 full runs | Low if test-only; Medium if the page changes | S | planned |
 | 2 | Add a GitHub Actions workflow running `npm test` and `npm run smoke` on pull requests (installs Playwright in CI) | High: first automatic guard | Low (no site change); needs the owner's yes for a new workflow on the public repo | S | planned |
 | 3 | `docs/CODE-MAP.md`, fix stale docs, `npm run smoke`, `npm run serve` | High for agents | None | S | **done** |
 | 4 | `"type": "module"` in `package.json` | Medium: no warnings (44 per run) so real output is readable; no measurable speed change | Low (no CommonJS `.js` in the repo; all tests pass) | XS | **done** |
@@ -84,6 +84,11 @@ Gain and risk are for agents/people unless a visitor-facing effect is stated. St
 | 16 | Remove the `/tmp/claude-0/...` screenshot path in `tests/speed.e2e.mjs`; declare Playwright as a dev dependency or document install | Low-medium | Low (a dev dependency changes the "no dependencies" claim: owner's call) | XS | planned |
 | 17 | Fix branch-era wording in README and `platform/README.md` once the live state of the migrations is confirmed by the owner | Medium (misleads agents about what is live) | None | XS | planned (owner) |
 
-## 5. Result
+## 5. Result (final run, after all changes, 2026-12-18)
 
-See the end of the task report for the final `npm test`, `npm run smoke` and full `npm run check` totals; they are recorded in `/Users/milessilverman/Desktop/Streetforge/integration/progress/workability-everyspace.md`.
+| command | result |
+|---|---|
+| `npm test` | 751 tests, 751 pass, 0 fail |
+| `npm run smoke` | passes (unit tests plus home, navigation, sign-in); 16 s on the shared machine |
+| `npm run check` | 751 unit tests pass, then all 17 browser files pass; 14 m 7 s wall |
+| Not run | `platform/` tests (separate `npm install`, not touched by this work), WebKit and Firefox runs |

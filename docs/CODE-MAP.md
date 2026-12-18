@@ -40,12 +40,12 @@ From the repo root (Node 20 or newer; no install step; there are no dependencies
 
 | command | what | time (2026-12-18, one laptop) |
 |---|---|---|
-| `npm test` | all `core/` unit tests, 750 tests | about 6 s |
-| `npm run smoke` | unit tests plus the homepage and navigation browser tests | see `docs/WORKABILITY.md` |
-| `npm run e2e` | every `tests/*.e2e.mjs` in turn | about 21 min (one file alone takes about 9 min) |
+| `npm test` | all `core/` unit tests, 751 tests | about 6 s |
+| `npm run smoke` | unit tests plus the homepage and navigation browser tests | about 16 s |
+| `npm run e2e` | every `tests/*.e2e.mjs` in turn (17 files) | 14 to 21 min (`lot-map` alone 8 to 9 min) |
 | `node tests/run-e2e.mjs home signin` | only files whose name contains a word | varies |
 | `node tests/<name>.e2e.mjs` | one browser file | varies |
-| `npm run check` | `npm test` then `npm run e2e` | about 21 min |
+| `npm run check` | `npm test` then `npm run e2e` | 14 to 21 min |
 | `cd platform && npm install && npm test` | backend tests (in-memory Postgres) | not measured here |
 
 Browser tests need Playwright with Chromium. They look for the `playwright` package normally, then in the global npm folder. If it is missing, install it somewhere outside the repo and point `NODE_PATH` at its `node_modules`. `E2E_BROWSER=webkit|firefox` switches engine. Every test mocks the network: an external host that is not mocked is aborted and fails the run, so tests never reach a real service.
@@ -71,7 +71,7 @@ A provider is a plain object (contract in `core/providers/types.js`): `id`, `lab
 - **Docs drift.** Some documents describe the repo as it was on an earlier date (`docs/audit.md`, `docs/risks.md`, parts of `README.md` and `STATE.md`). Test counts and file counts in prose go stale first; the commands above are the truth. `docs/WORKABILITY.md` lists known stale spots.
 - **`host/index.html` is about 205 KB with one inline script**, loaded after a CDN script with no integrity hash. Edits there are risky; run the `host*.e2e.mjs` files and `signin.e2e.mjs` after any change. Its helper modules are imported on demand and a failed import is tolerated (`.catch(() => null)`), so a typo in one can fail silently in the page and only a test notices.
 - **Static import lists are real network.** `estimate/index.html` preloads the modules `estimate/app.js` imports; adding a static import means updating that list (a unit test fails if they differ).
-- **Browser tests are slow and a few are timing-sensitive.** `lot-map.e2e.mjs` takes about 9 minutes and has failed once with a suggestion list covering the submit button. Re-run a failing file alone before assuming a regression.
+- **Browser tests are slow and a few are timing-sensitive.** `lot-map.e2e.mjs` takes about 9 minutes and has failed in 2 of 3 full runs with a suggestion list covering the submit button. Re-run a failing file alone before assuming a regression.
 - **`tests/speed.e2e.mjs` writes screenshots to a fixed path under `/tmp`** that exists only on one earlier machine; it creates the folder, so it works, but the path is not yours.
 - **Relative links only.** The site is served under `/everyspace/` on one address and at a domain root on another.
 - **Privacy wording is tested.** `index.html` and `estimate/index.html` state which hosts receive the visitor's text; change the wording together with the code that sends data.

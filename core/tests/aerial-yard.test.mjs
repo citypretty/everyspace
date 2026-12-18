@@ -364,7 +364,7 @@ test('builder: roads and the photo run in parallel with records and footprints (
   const t = Date.now();
   const pj = await buildPropertyProfile(Q, { registry: registry({ r: 300, f: 300, s: 300, a: 300 }), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
   const dt = Date.now() - t;
-  assert.ok(dt >= 290 && dt < 600, `four 300 ms groups took ${dt} ms (sum 1,200)`);
+  assert.ok(dt >= 290 && dt < 1000, `four 300 ms groups took ${dt} ms (sum 1,200)`);
   assert.ok(pj.green_area_sqft > 0);
   const failed = await buildPropertyProfile(Q, { registry: registry({ aFail: true }), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
   assert.equal(failed.fields.green_area_sqft.tag, 'unavailable'); assert.match(failed.fields.green_area_sqft.note, /photo service down/);

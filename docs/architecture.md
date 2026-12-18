@@ -9,7 +9,7 @@ Everyspace is a management and intelligence platform. Marketplaces are distribut
 | Reference data | `core/data/*.js` | same | categories, jurisdictions, parcel-service registry, planning defaults, platform fees, scenario spreads (each with source + verified flag) | — |
 | Public estimator | `estimate/` | static page, GitHub Pages | address -> profile -> corrections -> opportunities -> 3 scenarios; no sign-in, nothing stored | core; public geocoder, county parcel service, OSM (from the visitor's browser) |
 | Host Console | `host/index.html` | static page | signed-in management: places, spaces, sites, calendars, requests, alerts, earnings | Supabase (anon key + user JWT, RLS) |
-| Demo app | `index.html` (= `everyspace.html`) | static page, local storage | prototype screens incl. marketplace demo (not the product direction; untouched) | none real |
+| Homepage and redirect | `index.html` (address box), `everyspace.html` (redirect) | static pages | the address box that starts the estimator; the redirect sends old links to the separate demo repo (`milessilverman/everyspace-demo`). The single-file demo no longer lives here. | none (the homepage makes no lookups) |
 | Database | `platform/supabase/migrations` | Supabase Postgres | orgs, properties, spaces, availability, reservations, pricing, finance, intelligence, projections | — |
 | Edge functions | `platform/supabase/functions` | Deno | `calendar-sync`, `calendar-feed`, `booking-guard`, `booking-import` | provider adapters, database (service role only where needed) |
 | Provider adapters | `platform/supabase/functions/_shared/providers` | Deno | one file per provider; declares capability levels L0-L4 | the provider (today: iCal URLs and host-uploaded files only) |

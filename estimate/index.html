@@ -8,6 +8,55 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./app.css">
 <link rel="stylesheet" href="./lot-map.css">
+<!-- Preloads every module app.js imports statically so they download together, not one import level at a time. Kept equal to the real import graph by core/tests/estimate-modulepreload.test.mjs. -->
+<link rel="modulepreload" href="../core/data/scenarios.js">
+<link rel="modulepreload" href="../core/listing-status.js">
+<link rel="modulepreload" href="../core/opportunities.js">
+<link rel="modulepreload" href="../core/optimizer.js">
+<link rel="modulepreload" href="../core/parcel.js">
+<link rel="modulepreload" href="../core/profile.js">
+<link rel="modulepreload" href="../core/property-profile.js">
+<link rel="modulepreload" href="../core/provenance.js">
+<link rel="modulepreload" href="../core/revenue.js">
+<link rel="modulepreload" href="../core/site-counts.js">
+<link rel="modulepreload" href="./address-suggest.js">
+<link rel="modulepreload" href="./context-map.js">
+<link rel="modulepreload" href="./county-path.js">
+<link rel="modulepreload" href="./lot-map.js">
+<link rel="modulepreload" href="./questions.js">
+<link rel="modulepreload" href="./unit-adapter.js">
+<link rel="modulepreload" href="../core/aerial.js">
+<link rel="modulepreload" href="../core/building-kind.js">
+<link rel="modulepreload" href="../core/building-size.js">
+<link rel="modulepreload" href="../core/data/assumptions.js">
+<link rel="modulepreload" href="../core/data/categories.js">
+<link rel="modulepreload" href="../core/data/parcel-services.js">
+<link rel="modulepreload" href="../core/data/platform-fees.js">
+<link rel="modulepreload" href="../core/driveway.js">
+<link rel="modulepreload" href="../core/geometry.js">
+<link rel="modulepreload" href="../core/lot-estimate.js">
+<link rel="modulepreload" href="../core/measure.js">
+<link rel="modulepreload" href="../core/providers/browser.js">
+<link rel="modulepreload" href="../core/providers/county-lookup.js">
+<link rel="modulepreload" href="../core/providers/naip-aerial.js">
+<link rel="modulepreload" href="../core/providers/util.js">
+<link rel="modulepreload" href="../core/regulatory.js">
+<link rel="modulepreload" href="../core/roof.js">
+<link rel="modulepreload" href="../core/site-links.js">
+<link rel="modulepreload" href="../core/street-ref.js">
+<link rel="modulepreload" href="../core/transit.js">
+<link rel="modulepreload" href="../core/usable-yard.js">
+<link rel="modulepreload" href="../core/yard.js">
+<link rel="modulepreload" href="../core/data/jurisdictions.js">
+<link rel="modulepreload" href="../core/providers/la-assessor.js">
+<link rel="modulepreload" href="../core/providers/la-cams-address.js">
+<link rel="modulepreload" href="../core/providers/lariac-buildings.js">
+<link rel="modulepreload" href="../core/providers/overture-buildings.js">
+<link rel="modulepreload" href="../core/providers/overture-roads.js">
+<link rel="modulepreload" href="../core/providers/parcel-registry.js">
+<link rel="modulepreload" href="../core/providers/photon-address.js">
+<link rel="modulepreload" href="../core/providers/registry.js">
+<link rel="modulepreload" href="../core/providers/pmtiles.js">
 </head>
 <body>
 <a class="skip" href="#address">Skip to the address box</a>

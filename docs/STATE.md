@@ -1,6 +1,6 @@
 # Everyspace STATE (rewritten each phase; max ~150 lines)
 
-Updated 2026-11-30. Read this first. Detail lives in the files named here.
+Updated 2026-11-30 (test counts re-checked 2026-12-18). Read this first, then `docs/CODE-MAP.md` (what lives where, data flow, how to add a provider). Detail lives in the files named here.
 
 ## Where things stand
 | work | status | where |
@@ -39,8 +39,8 @@ Live backend functions (checked read-only 2026-11-27): `calendar-feed`, `calenda
 ## Test commands and last results
 | command | result |
 |---|---|
-| `npm test` (core unit tests) | 539 pass |
-| `npm run e2e` (every `tests/*.e2e.mjs`) | 13 files; takes about 13 minutes (the satellite-view file alone is over 6). WebKit and Firefox: 11 of 12 each (second agent's run; the phone drag-and-swipe case uses a Chromium-only gesture driver) |
+| `npm test` (core unit tests) | 751 pass, about 6 s (re-run 2026-12-18) |
+| `npm run e2e` (every `tests/*.e2e.mjs`) | 17 files; took 14 to 21 minutes on 2026-12-18 (`lot-map.e2e.mjs` alone 8 to 9). `npm run smoke` is the quick subset. WebKit and Firefox: 11 of 12 each (second agent's run; the phone drag-and-swipe case uses a Chromium-only gesture driver) |
 | `cd platform && npm test` | 264 pass |
 | `cd platform && npm run test:staging` | 16 pass |
 | demo repo: `node --test tests/*.test.mjs` | 15 pass |

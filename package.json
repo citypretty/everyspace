@@ -1,10 +1,13 @@
 {
   "name": "everyspace",
   "private": true,
+  "type": "module",
   "description": "Everyspace public site, estimator and Host Console. No dependencies: tests use the Playwright that is already installed.",
   "scripts": {
     "test": "node --test core/tests/*.test.mjs",
+    "smoke": "node --test core/tests/*.test.mjs && node tests/run-e2e.mjs home navigation signin",
     "e2e": "node tests/run-e2e.mjs",
-    "check": "npm test && npm run e2e"
+    "check": "npm test && npm run e2e",
+    "serve": "node scripts/serve.mjs"
   }
 }

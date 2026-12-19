@@ -593,7 +593,8 @@ const must = ({ data, error }) => { if (error) throw fail(error); return data; }
 // ------------------------------------------------------------------ state
 const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] }, suggest: { on: true, busy: false, list: null, note: '' },
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
-  justAdded: [], guide: null }; // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
+  justAdded: [], guide: null,
+  ai: null }; // the AI manager panel's data, loaded when the Account page opens (only where the panel is switched on) // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
 const RESERVATION_LIMIT = 1000;
 
 // ------------------------------------------------------------------ helper modules, loaded on first use (the page works without them)
@@ -732,7 +733,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, ai: null });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -812,7 +813,7 @@ function render() {
       ${brand}
       <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
       <button class="btn primary addbtn" data-act="addlisting" data-from="top" aria-label="Add listing"><i aria-hidden="true">${PLUS}</i><span class="long">Add listing</span><span class="short">Add</span></button>
-      <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-act="signout">Sign out</button></div>
+      <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-tab="account" ${S.tab === 'account' ? 'aria-current="page"' : ''}>Account</button><button class="btn sm" data-act="signout">Sign out</button></div>
     </div>`;
   const keepPanel = S.tab === 'places' && wantsInline() && ADD.inline?.root.isConnected && ADD.inline.key === (S.pending?.address ?? '');
   if (keepPanel) {
@@ -821,7 +822,7 @@ function render() {
     app.querySelector('header.top').innerHTML = header;
   } else {
     app.innerHTML = `<header class="top">${header}</header>
-      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView })[S.tab]()}</div></main>`;
+      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView, account: accountView })[S.tab]()}</div></main>`;
   }
   enhanceAddress();
   inlinePanel();
@@ -1297,6 +1298,90 @@ function siteRow(s, l, openSpace) {
       <div class="row" style="margin-top:10px"><button class="btn sm ghost danger" data-act="delsite" data-id="${l.id}">Remove ${siteName(l.channel)} from “${esc(s.title)}”</button></div>
     </details>
   </div>`;
+}
+
+// ------------------------------------------------------------------ account: the AI manager (behind a switch) and deleting the account
+// The AI manager panel shows only on a local test backend, or where localStorage 'everyspace.ai-manager' is 'on'. Its database
+// part (agent_* tables and functions) must be applied first; until then the panel says it isn't switched on.
+const AI_UI = Boolean(LOCAL_BACKEND) || (() => { try { return localStorage.getItem('everyspace.ai-manager') === 'on'; } catch { return false; } })();
+let aiModule = null;
+const aiMod = () => (aiModule ??= import('../core/ai-manager.js'));
+async function loadAi() {
+  if (!AI_UI) return;
+  const [settings, perms, props, audit] = await Promise.all([
+    sb.from('agent_settings').select('enabled, paused').maybeSingle(),
+    sb.from('agent_permissions').select('action, level, limit_cents, limit_pct'),
+    sb.from('agent_proposals').select('id, space_id, action, payload, figures, reason, status, decided_by, result, created_at, expires_at').order('created_at', { ascending: false }).limit(50),
+    sb.from('agent_audit_log').select('id, proposal_id, actor, event, detail, at').order('id', { ascending: false }).limit(40),
+  ]);
+  const err = [settings, perms, props, audit].find((r) => r.error)?.error;
+  if (err) { S.ai = { missing: /does not exist|schema cache|PGRST20[25]|42P01|404/i.test(`${err.code} ${err.message}`), error: prettyError(err.message) }; return; }
+  S.ai = { settings: settings.data ?? { enabled: false, paused: false }, permissions: perms.data ?? [], proposals: props.data ?? [], audit: audit.data ?? [], labels: (await aiMod().catch(() => null))?.ACTION_LABELS ?? {} };
+}
+const AI_EVENTS = { proposed: 'suggested', approved: 'approved', rejected: 'rejected', executed: 'done', failed: 'not done', blocked_by_permission: 'refused: set to never',
+  approved_by_policy: 'allowed by your settings', over_limit_needs_approval: 'over your limit: waits for you', expired: 'expired unanswered', not_executed_paused: 'held: manager paused',
+  manager_on: 'manager turned on', manager_off: 'manager turned off', paused: 'paused', resumed: 'resumed', permission_set: 'permission changed' };
+function aiProposalText(p) {
+  const pay = p.payload ?? {};
+  if (p.action === 'price_change') return `${money(pay.old_cents ?? 0)} → ${money(pay.new_cents ?? 0)} a night (${pay.change_pct}%), ${pay.starts_on} to ${pay.ends_on}`;
+  if (p.action === 'reply_draft') return `Draft: “${esc(pay.text ?? '')}”`;
+  if (p.action === 'cleaning_task') return `${esc(pay.title ?? 'Clean')}, due ${pay.due_at ? new Date(pay.due_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : 'soon'}`;
+  if (p.action === 'spend_money') return `${money(pay.amount_cents ?? 0)}`;
+  return '';
+}
+function aiPanel() {
+  if (!AI_UI) return '';
+  const A = S.ai;
+  if (!A) return '<section class="card" id="ai" style="margin-top:14px"><h2>AI manager</h2><p class="small muted">Loading…</p></section>';
+  if (A.error) return `<section class="card" id="ai" style="margin-top:14px"><h2>AI manager</h2><p class="small">${A.missing ? "The AI manager isn't switched on for Everyspace yet. Nothing was changed." : esc(A.error)}</p></section>`;
+  const on = A.settings.enabled, paused = A.settings.paused;
+  const levelOf = (a) => A.permissions.find((p) => p.action === a) ?? { level: a === 'spend_money' ? 'never' : 'ask' };
+  const ACTS = Object.keys(A.labels);
+  const pending = A.proposals.filter((p) => p.status === 'pending' && Date.parse(p.expires_at) > Date.now());
+  const rest = A.proposals.filter((p) => !pending.includes(p));
+  const chip = { pending: 'warn', approved: 'accent', executed: 'ok', failed: 'bad', rejected: '', blocked: 'bad', expired: '' };
+  const card = (p) => `<div class="item" data-proposal="${p.id}"><span class="chip ${chip[p.status] ?? ''}">${esc(p.status === 'executed' ? 'done' : p.status === 'failed' ? 'not done' : p.status)}</span>
+    <div class="grow small"><strong>${esc(A.labels[p.action] ?? p.action)}</strong>${p.space_id ? ` · ${esc(spaceTitle(p.space_id))}` : ''}<br>${aiProposalText(p)}<br><span class="muted">${esc(p.reason)}</span>${p.result?.note ? `<br><em>${esc(p.result.note)}</em>` : ''}</div>
+    ${p.status === 'pending' ? `<button class="btn sm primary" data-act="aidecide" data-id="${p.id}" data-v="yes">Approve</button><button class="btn sm" data-act="aidecide" data-id="${p.id}" data-v="no">Reject</button>` : ''}</div>`;
+  return `<section class="card" id="ai" style="margin-top:14px">
+    <div class="section-title" style="margin-top:0"><div><h2>AI manager <span class="chip ${on ? (paused ? 'warn' : 'ok') : ''}">${on ? (paused ? 'Paused' : 'On') : 'Off'}</span></h2>
+      <p class="small muted" style="margin:4px 0 0">Fixed rules, no AI model and no cost. It suggests; you decide. It never sends messages, spends money or accepts bookings on other sites.</p></div>
+      <div class="row"><button class="btn sm" data-act="aitoggle">${on ? 'Turn off' : 'Turn on'}</button>${on ? `<button class="btn sm ${paused ? 'primary' : 'danger'}" data-act="aipause">${paused ? 'Resume' : 'Pause everything'}</button>` : ''}</div></div>
+    <form data-form="aiperm"><table class="small" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">What it may do</th><th style="text-align:left">Permission</th><th style="text-align:left">Limit</th></tr></thead><tbody>
+      ${ACTS.map((a) => { const p = levelOf(a); return `<tr><td>${esc(A.labels[a])}</td><td><select name="level-${a}" aria-label="${esc(A.labels[a])}: permission">${['never', 'ask', 'allowed'].map((l) => `<option value="${l}" ${p.level === l ? 'selected' : ''}>${({ never: 'Never', ask: 'Ask me', allowed: a === 'price_change' || a === 'spend_money' ? 'Allowed up to the limit' : 'Allowed' })[l]}</option>`).join('')}</select></td>
+        <td>${a === 'price_change' ? `<input type="number" name="limit-${a}" min="0" max="100" step="1" value="${p.limit_pct ?? ''}" placeholder="%" aria-label="Largest price change, percent" style="width:6em"> %` : a === 'spend_money' ? `$ <input type="number" name="limit-${a}" min="0" step="1" value="${p.limit_cents != null ? p.limit_cents / 100 : ''}" aria-label="Most it may spend at once, dollars" style="width:6em">` : ''}</td></tr>`; }).join('')}
+    </tbody></table><div class="row" style="margin-top:8px"><button class="btn sm" type="submit">Save permissions</button></div></form>
+    <div class="section-title"><h3>Waiting for you (${pending.length})</h3>${on ? '<button class="btn sm" data-act="aicheck">Check for suggestions now</button>' : ''}</div>
+    ${pending.length ? `<div class="list">${pending.map(card).join('')}</div>` : `<p class="small muted">${on ? 'Nothing waiting.' : 'Turn the manager on to get suggestions.'}</p>`}
+    ${rest.length ? `<details style="margin-top:10px"><summary class="small">Earlier suggestions (${rest.length})</summary><div class="list">${rest.map(card).join('')}</div></details>` : ''}
+    ${A.audit.length ? `<details style="margin-top:10px" data-ai-log><summary class="small">Activity log (every suggestion, decision and action)</summary><div class="list">${A.audit.map((l) => `<div class="item small"><span class="muted">${new Date(l.at).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' })}</span><span>${esc({ host: 'You', agent: 'Manager', system: 'Everyspace' }[l.actor] ?? l.actor)}</span><span class="grow">${esc(AI_EVENTS[l.event] ?? l.event)}${l.detail?.action ? ` · ${esc(A.labels[l.detail.action] ?? l.detail.action)}` : ''}</span></div>`).join('')}</div></details>` : ''}
+  </section>`;
+}
+function accountView() {
+  if (AI_UI && !S.ai) loadAi().then(() => { if (S.tab === 'account') render(); }).catch(() => {});
+  return `<div class="section-title"><h1>Account</h1></div>
+    <div class="card"><div class="small muted">Signed in as</div><div>${esc(S.user.email)}</div></div>
+    ${aiPanel()}
+    <section class="card" style="margin-top:14px" id="delete-account"><h2>Delete my account</h2>
+      <p class="small">This deletes your account and everything in it: places, spaces, listings, calendar links, reservations, requests and alerts. It can't be undone.</p>
+      <p class="small muted">It does not cancel anything on Airbnb, Vrbo or other sites. Calendar links you gave them stop working.</p>
+      <button class="btn danger" data-act="delaccount">Delete my account…</button></section>`;
+}
+async function aiCheck() {
+  const m = await aiMod();
+  const ids = S.spaces.map((x) => x.id);
+  const [msgs, prices] = await Promise.all([
+    ids.length ? sb.from('communications').select('id, space_id, direction, created_at').in('space_id', ids).order('created_at').limit(500) : { data: [] },
+    ids.length ? sb.from('pricing_rules').select('space_id, unit, amount_cents, rule_type').in('space_id', ids).eq('rule_type', 'base') : { data: [] },
+  ]);
+  const list = m.proposeActions({ now: new Date().toISOString(), spaces: S.spaces, holds: S.holds, reservations: S.reservations, messages: msgs.error ? [] : msgs.data, prices: prices.error ? [] : prices.data });
+  let fresh = 0;
+  for (const p of list) {
+    const { data, error } = await sb.rpc('agent_propose', { p_action: p.action, p_space: p.space_id, p_payload: p.payload, p_reason: p.reason, p_figures: p.figures, p_key: p.key });
+    if (error) throw fail(error);
+    if (data?.status !== 'duplicate') fresh++;
+  }
+  return fresh;
 }
 
 function earningsView() {
@@ -1961,6 +2046,30 @@ document.addEventListener('click', async (e) => {
     S.signingOut = false;
   }
   else if (a === 'retry') { S.loadError = null; render(); await refresh(false); }
+  else if (a === 'aitoggle' || a === 'aipause' || a === 'aidecide' || a === 'aicheck') {
+    await busy(t, async () => {
+      try {
+        if (a === 'aitoggle') must(await sb.rpc('agent_set_enabled', { p_enabled: !S.ai.settings.enabled }));
+        else if (a === 'aipause') {
+          const resume = S.ai.settings.paused;
+          must(await sb.rpc('agent_set_paused', { p_paused: !resume }));
+          if (resume) { const n = must(await sb.rpc('agent_run_approved')); if (n) toast(`${n} approved ${n === 1 ? 'action' : 'actions'} carried out.`); }
+        } else if (a === 'aidecide') {
+          const st = must(await sb.rpc('agent_decide', { p_proposal: t.dataset.id, p_approve: t.dataset.v === 'yes' }));
+          toast({ executed: 'Done.', failed: 'Approved, but it could not be carried out. See the note.', rejected: 'Rejected. Nothing was done.', approved: 'Approved. It runs when you resume the manager.', expired: 'That suggestion had expired. Nothing was done.' }[st] ?? 'Saved.', st === 'failed');
+        } else { const n = await aiCheck(); toast(n ? `${n} new ${n === 1 ? 'suggestion' : 'suggestions'}.` : 'No new suggestions.'); }
+      } catch (err) { toast(err.message || 'Something went wrong.', true); }
+      await loadAll(); await loadAi(); render();
+    });
+  }
+  else if (a === 'delaccount') {
+    openDialog(`<form method="dialog" data-form="delaccount">
+      <div class="dh"><h2>Delete your account?</h2></div>
+      <div class="db stack"><p class="small" style="margin:0">Everything in your Everyspace account is deleted for good. Nothing on other sites is cancelled.</p>
+        <label class="f">Type DELETE to confirm<input name="confirm" autocomplete="off" required></label>
+        <p class="small" id="delMsg" role="alert" style="margin:0;color:var(--bad)"></p></div>
+      <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn danger" type="submit">Delete my account</button></div></form>`);
+  }
   else if (a === 'resfilter') { S.resFilter = t.dataset.v; render(); $(`[data-act="resfilter"][data-v="${CSS.escape(t.dataset.v)}"]`)?.focus(); }
   else if (a === 'calprev' || a === 'calnext' || a === 'caltoday') {
     const shown = $('#month')?.dataset.month;
@@ -2148,6 +2257,37 @@ document.addEventListener('submit', async (e) => {
     if (r.status === 404 || r.error === 'assistant_not_configured') { S.chat.on = false; S.chat.turns = []; render(); toast("Questions aren't switched on yet. The suggestions above still work.", true); return; }
     S.chat.turns.push({ role: 'assistant', content: typeof r.answer === 'string' && r.answer ? r.answer : (r.status === 429 ? 'That is a lot of questions for one hour. Try again a little later.' : 'The assistant is not available right now.') });
     render(); $('#ask input')?.focus();
+    return;
+  }
+  if (kind === 'delaccount') {
+    const msg = $('#delMsg'); const btn = f.querySelector('button[type=submit]');
+    if (String(new FormData(f).get('confirm') ?? '').trim() !== 'DELETE') { msg.textContent = 'Type DELETE in capitals to confirm.'; return; }
+    await busy(btn, async () => {
+      const r = await callFn('delete-account', { confirm: 'DELETE' });
+      if (r.expired) { closeDialog(); await endSession(); return; }
+      if (r.status !== 200 || !r.deleted) { msg.textContent = r.error || 'Everyspace could not delete the account. Nothing was deleted.'; return; }
+      closeDialog(); S.signingOut = true;
+      await sb.auth.signOut({ scope: 'local' }).catch(() => {});
+      S.signingOut = false; notify('Your account and everything in it were deleted.', true); render();
+    });
+    return;
+  }
+  if (kind === 'aiperm') {
+    const fd = new FormData(f); const btn = f.querySelector('button[type=submit]');
+    await busy(btn, async () => {
+      try {
+        for (const a of Object.keys(S.ai.labels)) {
+          const level = String(fd.get(`level-${a}`) ?? 'ask'); const raw = String(fd.get(`limit-${a}`) ?? '').trim(); const n = raw === '' ? null : Number(raw);
+          if (n != null && !(n >= 0)) throw new Error('Limits must be zero or more.');
+          const cur = S.ai.permissions.find((p) => p.action === a) ?? { level: a === 'spend_money' ? 'never' : 'ask', limit_cents: null, limit_pct: null };
+          const cents = a === 'spend_money' && n != null ? Math.round(n * 100) : null, pct = a === 'price_change' ? n : null;
+          if (cur.level === level && (cur.limit_cents ?? null) === cents && (cur.limit_pct == null ? null : Number(cur.limit_pct)) === pct) continue;
+          must(await sb.rpc('agent_set_permission', { p_action: a, p_level: level, p_limit_cents: cents, p_limit_pct: pct }));
+        }
+        toast('Permissions saved.', false, true);
+      } catch (err) { toast(err.message, true); }
+      await loadAi(); render();
+    });
     return;
   }
   const fd = new FormData(f); const btn = f.querySelector('button[type=submit]');

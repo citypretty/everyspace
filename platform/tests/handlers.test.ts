@@ -339,3 +339,26 @@ test('booking-import: unknown space, bad channel, empty file, missing fields and
   assert.equal(big.status, 413);
   assert.equal(calls.rpc.length, 0);
 });
+
+// ------------------------------------------------------------------ delete-account
+import * as deleteAccount from '../supabase/functions/delete-account/index.ts';
+
+test('delete-account: only a signed-in host, only their own account, only after typing DELETE', async () => {
+  const deleted: string[] = [];
+  const deps: deleteAccount.DeleteDeps = {
+    userOf: async (a) => (a === AUTH ? { id: 'host-1' } : null),
+    deleteUser: async (id) => { deleted.push(id); return { error: null }; },
+  };
+  const req = (body: unknown, auth?: string) => post('delete-account', body, auth ? { authorization: auth } : {});
+  assert.equal((await deleteAccount.handle(req({ confirm: 'DELETE' }), deps)).status, 401, 'no login');
+  assert.equal((await deleteAccount.handle(req({ confirm: 'DELETE' }, 'Bearer someone-else'), deps)).status, 401, 'not a valid login');
+  const noConfirm = await deleteAccount.handle(req({ confirm: 'delete' }, AUTH), deps);
+  assert.equal(noConfirm.status, 400); assert.match((await bodyOf(noConfirm)).error, /Nothing was deleted/);
+  // the account comes from the token, never from the body
+  const ok = await deleteAccount.handle(req({ confirm: 'DELETE', user_id: 'host-2' }, AUTH), deps);
+  assert.equal(ok.status, 200);
+  assert.deepEqual(deleted, ['host-1']);
+  const broken = await deleteAccount.handle(req({ confirm: 'DELETE' }, AUTH), { ...deps, deleteUser: async () => ({ error: 'db down' }) });
+  assert.equal(broken.status, 500); assert.doesNotMatch(await broken.text(), /db down/, 'internal errors are not passed on');
+  assert.equal((await deleteAccount.handle(new Request('https://fn.test/delete-account', { method: 'GET' }), deps)).status, 405);
+});

@@ -326,9 +326,11 @@ export async function startLocalBackend(opts = {}) {
     // `npm:@supabase/supabase-js@x` (the Deno spelling) resolves to this folder's node_modules
     register(`data:text/javascript,${encodeURIComponent(`export async function resolve(s, c, next) { if (s.startsWith('npm:')) { const m = /^npm:(@?[^@]+)/.exec(s); return next(m[1], { ...c, parentURL: ${JSON.stringify(pathToFileURL(path.join(PLATFORM, 'package.json')).href)} }); } return next(s, c); }`)}`);
     const F = (p) => import(pathToFileURL(path.join(PLATFORM, 'supabase/functions', p)).href);
-    const [guard, sync, feed] = await Promise.all([F('booking-guard/index.ts'), F('calendar-sync/index.ts'), F('calendar-feed/index.ts')]);
-    const g = guard.productionDeps(); const s = sync.productionDeps(); const f = feed.productionDeps();
-    fns = { 'booking-guard': (r) => guard.handle(r, { ...g, io }), 'calendar-sync': (r) => sync.handle(r, { ...s, io }), 'calendar-feed': (r) => feed.handle(r, f) };
+    const [guard, sync, feed, del] = await Promise.all([F('booking-guard/index.ts'), F('calendar-sync/index.ts'), F('calendar-feed/index.ts'), F('delete-account/index.ts')]);
+    const g = guard.productionDeps(); const s = sync.productionDeps(); const f = feed.productionDeps(); const d = del.productionDeps();
+    fns = { 'booking-guard': (r) => guard.handle(r, { ...g, io }), 'calendar-sync': (r) => sync.handle(r, { ...s, io }), 'calendar-feed': (r) => feed.handle(r, f),
+      // the real function, with its real supabase-js calls (auth.getUser, auth.admin.deleteUser) answered by this server
+      'delete-account': (r) => del.handle(r, d) };
     return fns;
   }
 
@@ -457,7 +459,6 @@ export async function startLocalBackend(opts = {}) {
   async function handleFunction(req, res, url) {
     const name = url.pathname.split('/')[3];
     if (req.method === 'OPTIONS') return send(res, 204);
-    if (name === 'delete-account') return deleteAccount(req, res);
     if (name === 'ai-manager') return send(res, 404, { error: "The AI manager runs from the Host Console's rules in this version." });
     const f = (await loadFunctions())[name];
     if (!f) return send(res, 404, { error: 'Function not found' }); // as the hosted gateway does for a function that is not deployed
@@ -465,17 +466,6 @@ export async function startLocalBackend(opts = {}) {
     const body = ['POST', 'PUT', 'PATCH'].includes(req.method) ? await readBody(req) : undefined;
     const r = await f(new Request(`${base()}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body }));
     const headers = Object.fromEntries(r.headers); res.writeHead(r.status, { ...CORS, ...headers }); res.end(Buffer.from(await r.arrayBuffer()));
-  }
-
-  // delete-account: the same steps platform/supabase/functions/delete-account would take with the service role.
-  async function deleteAccount(req, res) {
-    const c = claimsOf(req); if (c.role !== 'authenticated') return send(res, 401, { error: 'Sign in first.' });
-    const b = await jsonBody(req).catch(() => ({}));
-    if (b.confirm !== 'DELETE') return send(res, 400, { error: 'Type DELETE to confirm.' });
-    calls.push('delete-account');
-    await serial(() => db.query('delete from auth.users where id = $1', [c.sub]));
-    for (const [t, id] of refreshTokens) if (id === c.sub) refreshTokens.delete(t);
-    return send(res, 200, { deleted: true });
   }
 
   async function handleLocal(req, res, url) {
@@ -524,7 +514,9 @@ export async function startLocalBackend(opts = {}) {
   await new Promise((ok, no) => { server.once('error', no); server.listen(o.port, '127.0.0.1', ok); });
   log(`listening on ${base()} (schema: ${o.schema}, ${migrations.length} migrations; email confirmation: ${o.confirmEmail})`);
   log(`open ${base()}/host/?backend=local`);
-  return { url: base(), server, db, outbox, icalFeeds, calls, close: () => new Promise((r) => server.close(r)), serviceQuery: (sql, params) => serial(() => db.query(sql, params)) };
+  // tests only: a login token for a user with extra claims (for example everyspace_actor = 'agent', as an AI manager token would carry)
+  const tokenFor = (userId, extra = {}) => jwt.sign({ sub: userId, role: 'authenticated', aud: 'authenticated', iat: now(), exp: now() + 600, ...extra });
+  return { url: base(), server, db, outbox, icalFeeds, calls, tokenFor, close: () => new Promise((r) => server.close(r)), serviceQuery: (sql, params) => serial(() => db.query(sql, params)) };
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

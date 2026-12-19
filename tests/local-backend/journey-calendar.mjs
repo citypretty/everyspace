@@ -188,7 +188,6 @@ export async function runCalendar(J) {
     expect(b.status === 409, `whole-home booking over a room stay answered ${b.status}`);
   });
 
-  if (process.env.JOURNEY_ONLY === '3') return;
   const { runOperations } = await import('./journey-operations.mjs');
   await runOperations(J);
 }

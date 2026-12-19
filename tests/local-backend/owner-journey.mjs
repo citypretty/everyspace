@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 // The owner's whole journey in the real Host Console, in a real browser, against the local backend
 // (platform/scripts/local-backend.mjs: this repo's migrations in an in-memory Postgres, the repo's own function handlers).
 // Made-up people, properties, platforms and guests only. Nothing leaves this computer: every outside request is answered
@@ -18,8 +19,10 @@ const SHOTS = process.env.JOURNEY_SHOTS || '';
 if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
 const PORT = Number(process.env.JOURNEY_PORT || 9982);
 
-// Test-only credentials for the local stand-in. They exist only inside this process's in-memory database.
-const OWNER = { name: 'Fictional Owner', email: 'owner.journey@example.test', password: 'journey-pass-1', newPassword: 'journey-pass-2' };
+// Test-only credentials for the local stand-in, new for every run. They exist only inside this process's in-memory database,
+// and are written to a gitignored file (platform/.local-backend/journey-seed.local.json) for anyone debugging a run.
+const OWNER = { name: 'Fictional Owner', email: 'owner.journey@example.test', password: `jp-${crypto.randomBytes(6).toString('hex')}`, newPassword: `jp-${crypto.randomBytes(6).toString('hex')}` };
+{ const dir = path.join(ROOT, 'platform/.local-backend'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'journey-seed.local.json'), `${JSON.stringify({ note: 'local test backend only; regenerated each run', ...OWNER }, null, 2)}\n`); }
 
 const results = []; // { step, ok, note }
 const record = (step, ok, note = '') => { results.push({ step, ok, note }); console.log(`${ok ? 'PASS' : 'FAIL'} ${step}${note ? ` — ${note}` : ''}`); };

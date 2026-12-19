@@ -35,3 +35,7 @@ verify_jwt = true
 # ANTHROPIC_API_KEY function secret. Not deployed. See docs/optimizer.md.
 [functions.optimizer]
 verify_jwt = true
+
+# Deletes the signed-in host's own account (and, by cascade, everything in it). Not deployed yet.
+[functions.delete-account]
+verify_jwt = true

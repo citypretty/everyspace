@@ -221,3 +221,13 @@ test('deleting the host\'s account removes their manager records, audit log incl
   }
   assert.ok((await one(`select count(*)::int n from public.agent_audit_log where host_id = $1`, [MAYA])).n > 0, 'the other host keeps theirs');
 });
+
+test('deleting an account also removes its personal organization and the records kept on it (regression)', async () => {
+  const LEE = '33333333-3333-3333-3333-333333333333';
+  await db.query(`insert into auth.users (id, raw_user_meta_data) values ($1, '{"full_name":"Lee"}')`, [LEE]);
+  const org = (await one(`select id from public.organizations where created_by = $1 and kind = 'personal'`, [LEE])).id;
+  await db.query(`insert into public.expenses (org_id, category, amount_cents, incurred_on) values ($1, 'insurance', 100, '2030-01-01')`, [org]);
+  await db.query('delete from auth.users where id = $1', [LEE]);
+  assert.equal((await one('select count(*)::int n from public.organizations where id = $1', [org])).n, 0);
+  assert.equal((await one('select count(*)::int n from public.expenses where org_id = $1', [org])).n, 0);
+});

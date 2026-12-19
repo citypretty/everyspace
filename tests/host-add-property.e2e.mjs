@@ -964,7 +964,7 @@ await scenario('"Do you live here?" handed over from the estimator is reused, no
   assert.equal(await page.locator('[data-ap=live-no]').isChecked(), true);
   assert.deepEqual(await page.evaluate(() => window.__scanAsked), [{ residence: 'no', rulePlace: '' }]);
   assert.match(await extra(page, 'private_room').innerText(), /Not permitted/);
-});
+}, { photo: (route) => mockPhoto(route) });
 
 await browser.close();
 server.close();

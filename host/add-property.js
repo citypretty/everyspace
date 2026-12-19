@@ -110,15 +110,42 @@ function writeText(node, text) {
   return true;
 }
 
+const safeUrl = (u) => { try { const x = new URL(String(u)); return x.protocol === 'https:' ? x.href : ''; } catch { return ''; } };
+const cleanSide = (x) => (!x || typeof x !== 'object' ? null
+  : { status: clean(x.status, 20), ...(Number.isFinite(x.netCents) ? { netCents: x.netCents } : {}), ...(Number.isFinite(x.lowCents) ? { lowCents: x.lowCents } : {}), ...(Number.isFinite(x.highCents) ? { highCents: x.highCents } : {}),
+    ...(x.reason ? { reason: clean(x.reason, 400), source: clean(x.source, 200), sourceUrl: safeUrl(x.sourceUrl) } : {}) });
+/** The legal net-income story the scan attached to an idea (core/legal-income.js), as plain cleaned data; null when the scan gave none. */
+function cleanNet(n) {
+  if (!n || typeof n !== 'object' || !['estimated', 'needs_input', 'not_permitted'].includes(n.status)) return null;
+  const src = (x) => ({ source: clean(x?.source, 200), sourceUrl: safeUrl(x?.sourceUrl) });
+  return {
+    status: n.status, rules: clean(n.rules, 30), rulesText: clean(n.rulesText, 300), confidence: clean(n.confidence, 20),
+    defaults: Array.isArray(n.defaults) ? n.defaults.map((d) => clean(d, 60)).filter(Boolean) : [],
+    grossCents: Number.isFinite(n.grossCents) ? n.grossCents : null, netCents: Number.isFinite(n.netCents) ? n.netCents : null,
+    netIfTaxOnTopCents: Number.isFinite(n.netIfTaxOnTopCents) ? n.netIfTaxOnTopCents : null,
+    deductions: (Array.isArray(n.deductions) ? n.deductions : []).filter((d) => d && Number.isFinite(d.cents)).map((d) => ({
+      kind: clean(d.kind, 30), label: clean(d.label, 300), cents: d.cents, subtracted: d.subtracted !== false, toVerify: d.toVerify === true, planningDefault: d.planningDefault === true, ...src(d) })),
+    cap: n.cap && Number.isFinite(n.cap.nights) ? { nights: n.cap.nights, uncapped: Number.isFinite(n.cap.uncapped) ? n.cap.uncapped : n.cap.nights, label: clean(n.cap.label, 300), ...src(n.cap) } : null,
+    notPermitted: n.notPermitted ? { reason: clean(n.notPermitted.reason, 400), ...src(n.notPermitted) } : null,
+    ifNotLiving: cleanSide(n.ifNotLiving),
+  };
+}
+function cleanIncome(x) {
+  if (!x || typeof x !== 'object' || x.error === true) return null;
+  return { residenceMatters: x.residenceMatters === true, askPlace: x.askPlace === true, rulesApplied: x.rulesApplied === true,
+    places: Array.isArray(x.places) ? x.places.map((p) => clean(p, 80)) : [],
+    placeChoices: (Array.isArray(x.placeChoices) ? x.placeChoices : []).filter((c) => c && c.id && c.label).map((c) => ({ id: clean(c.id, 60), label: clean(c.label, 80) })) };
+}
+
 function readFindings(result) {
   const facts = Array.isArray(result?.facts) ? result.facts.filter((f) => f && (clean(f.text) || clean(f.label))) : [];
   const ideas = [];
   for (const i of Array.isArray(result?.ideas) ? result.ideas : []) {
     if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
     ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, why: clean(i.why, 240),
-      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null });
+      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net) });
   }
-  return { facts, ideas };
+  return { facts, ideas, income: cleanIncome(result?.income) };
 }
 
 function tickIcon() {
@@ -177,6 +204,11 @@ export function mountAddProperty(root, deps) {
     picked: null,                 // {lat, lng} when the suggestion list hands one over
     result: null,                 // the scan's answer when it found the property; null when the owner fills it in
     facts: [], ideas: [],
+    income: null,                 // the scan's legal-income notes (does the answer to "Do you live here?" matter, is the place of rules known)
+    residence: deps.prefill?.residence === 'yes' || deps.prefill?.residence === 'no' ? deps.prefill.residence : null, // "Do you live here?"
+    rulePlace: '',                // the place of rules the owner chose when the lookup found none
+    ownerEdits: Object.create(null), // values corrected on the photo
+    openMoney: new Set(),         // idea keys whose "how this is worked out" is open
     ticked: new Set(),            // idea keys
     kinds: new Set(),             // standard kinds of space ticked by hand
     place: { city: '', state: '', zip: '' },
@@ -208,7 +240,7 @@ export function mountAddProperty(root, deps) {
     suggestHandle = null;
   }
 
-  const typeOfIdea = (key) => { const t = ideaTypes[key]; return t && t in spaceTypes ? t : 'other'; };
+  const typeOfIdea = (key) => { const t = ideaTypes[String(key).replace(/--(?:30plus|lease)$/, '')]; return t && t in spaceTypes ? t : 'other'; };
   const siteName = (channel) => siteNames[channel] ?? siteNames.other ?? 'Another site';
 
   // ---------------------------------------------------------------- moment 1: where is it?
@@ -257,7 +289,7 @@ export function mountAddProperty(root, deps) {
       h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'change', onclick: () => { if (!S.busy) changeAddress(); } }, 'Change address'));
   }
   function changeAddress() {
-    S.result = null; S.facts = []; S.ideas = []; S.ticked.clear(); S.kinds.clear(); S.linkChoice.clear(); S.done = false;
+    S.result = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.linkChoice.clear(); S.done = false;
     renderAsk({ focus: true });
   }
 
@@ -318,7 +350,7 @@ export function mountAddProperty(root, deps) {
 
     let res = null;
     try {
-      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, onProgress, signal });
+      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, onProgress, signal });
     } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
     settled = true;
     if (destroyed || seq !== mine) return;
@@ -329,10 +361,10 @@ export function mountAddProperty(root, deps) {
 
     const ask = res && res.needsUnit && typeof res.needsUnit === 'object' ? res.needsUnit : null;
     if (ask) { renderUnits(ask); return; }
-    const { facts, ideas } = readFindings(res?.ok === true ? res : null);
+    const { facts, ideas, income } = readFindings(res?.ok === true ? res : null);
     const found = facts.length > 0 || ideas.length > 0;
     S.result = found ? res : null;
-    S.facts = facts; S.ideas = ideas;
+    S.facts = facts; S.ideas = ideas; S.income = income; S.ownerEdits = Object.create(null); S.openMoney.clear();
     S.ticked = new Set(ideas.filter((i) => prefillKeys.has(i.key)).map((i) => i.key)); // only what the owner chose earlier; nothing else starts ticked
     S.kinds = new Set();
     if (!found) {
@@ -464,6 +496,24 @@ export function mountAddProperty(root, deps) {
     };
   }
 
+  /**
+   * Work the ideas out again from the scanned profile with the owner's answers (photo corrections, "Do you live here?", place of rules).
+   * Every figure comes from deps.summarizeScanProfile: the same legal net-income pipeline as the estimator. Returns false if it cannot.
+   */
+  function recompute({ keepOrder = false } = {}) {
+    const scan = S.result;
+    if (!scan?.profile || typeof deps.summarizeScanProfile !== 'function') return false;
+    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace });
+    const { facts, ideas, income } = readFindings(next);
+    S.facts = facts; S.income = income; S.profileNow = next.profile;
+    if (keepOrder) { // the photo: keep the order of the ideas already on screen as their ranges change
+      const byKey = new Map(ideas.map((i) => [i.key, i]));
+      const kept = S.ideas.flatMap(({ key }) => { const idea = byKey.get(key); byKey.delete(key); return idea ? [idea] : []; });
+      S.ideas = [...kept, ...byKey.values()];
+    } else S.ideas = ideas;
+    return true;
+  }
+
   function renderFound() {
     const found = !!S.result;
     const rows = new Map(); // link id -> its row, so rows already on screen stay put while the owner types
@@ -566,6 +616,44 @@ export function mountAddProperty(root, deps) {
     }
 
     let ideaN = 0;
+    const link = (text, url) => (url ? h('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, text) : text);
+    const sourceOf = (x) => (x.source ? [' Source: ', link(x.source, x.sourceUrl), '.'] : []);
+    /** What was taken off, why, and where each rule comes from (everything here is computed in /core, not here). */
+    function extraNodes(idea) {
+      const n = idea.net;
+      if (!n) return [];
+      const out = [];
+      if (n.status === 'not_permitted') {
+        out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'not-permitted' }, h('strong', {}, 'Not permitted. '), n.notPermitted?.reason ?? n.rulesText, ...(n.notPermitted ? sourceOf(n.notPermitted) : [])));
+        return out;
+      }
+      if (n.status === 'needs_input') {
+        out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'no-figure' }, `No figure yet: no sourced price is on file for this. ${n.rules === 'unknown' || n.rules === 'not_verified' ? n.rulesText : ''}`.trim()));
+        return out;
+      }
+      const open = S.openMoney.has(idea.key);
+      const list = h('ul', { class: 'ap-money' });
+      if (n.grossCents !== null) list.append(h('li', {}, `Gross ${dollars(n.grossCents)} a year`));
+      if (n.cap) list.append(h('li', { 'data-ded': 'cap' }, `${n.cap.label}: ${plural(n.cap.nights, 'night')} of ${n.cap.uncapped}.`, ...sourceOf(n.cap)));
+      for (const d of n.deductions) {
+        list.append(h('li', { 'data-ded': d.kind },
+          d.subtracted ? `−${dollars(d.cents)} ` : `${dollars(d.cents)} paid by the guest, not taken from you: `, d.label,
+          ...(d.planningDefault ? [' (unverified Everyspace planning default)'] : sourceOf(d)), d.toVerify ? ' To verify.' : ''));
+      }
+      if (!n.deductions.length && !n.cap) list.append(h('li', {}, 'No rule on file takes anything off.'));
+      list.append(h('li', { class: 'ap-money-net' }, h('strong', {}, `Net ${dollars(n.netCents ?? 0)} a year`), ' (the range above is the cautious to the hopeful case).'));
+      if (n.netIfTaxOnTopCents !== null) list.append(h('li', {}, `Or ${dollars(n.netIfTaxOnTopCents)} if the occupancy tax is added on top of your price (to verify).`));
+      const det = h('details', { class: 'ap-moneyd', 'data-ap': 'how' },
+        h('summary', {}, 'How this net is worked out'), list,
+        h('p', { class: 'ap-idea-note' }, [n.rulesText, n.defaults.length ? `Planning defaults: ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
+      det.open = open;
+      det.addEventListener('toggle', () => { if (det.open) S.openMoney.add(idea.key); else S.openMoney.delete(idea.key); });
+      out.push(det);
+      const alt = n.ifNotLiving;
+      if (alt && alt.status === 'not_permitted') out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'if-not-living' }, h('strong', {}, 'If you do not live here: not permitted. '), alt.reason, ...(alt.source ? sourceOf(alt) : [])));
+      else if (alt && alt.status === 'estimated') out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'if-not-living' }, `If you do not live here: about ${dollars(alt.lowCents)} to ${dollars(alt.highCents)} a year.`));
+      return out;
+    }
     function ideaCard(idea) {
       let row = ideas.get(idea.key);
       if (!row) {
@@ -576,8 +664,9 @@ export function mountAddProperty(root, deps) {
         box.addEventListener('change', () => { if (box.checked) S.ticked.add(idea.key); else S.ticked.delete(idea.key); sync(); });
         const name = h('span', { class: 'ap-idea-name', id: nameId });
         const detail = h('span', { id: whyId, class: 'ap-idea-more' });
-        row = { name, detail, node: h('label', { class: 'ap-idea', 'data-ap': 'idea', 'data-key': idea.key }, box,
-          h('span', { class: 'ap-idea-body' }, name, detail)) };
+        const extra = h('div', { class: 'ap-idea-extra', 'data-ap': 'idea-extra' });
+        const label = h('label', { class: 'ap-idea', 'data-ap': 'idea', 'data-key': idea.key }, box, h('span', { class: 'ap-idea-body' }, name, detail));
+        row = { name, detail, extra, node: h('div', { class: 'ap-idea-wrap' }, label, extra) };
         ideas.set(idea.key, row);
       }
       writeText(row.name, idea.label);
@@ -589,10 +678,55 @@ export function mountAddProperty(root, deps) {
       };
       line('ap-idea-why', idea.why, true);
       line('ap-idea-range', rangeText(idea), false);
+      row.extra.dataset.status = idea.net?.status ?? '';
+      row.extra.replaceChildren(...extraNodes(idea));
       return row.node;
     }
 
+    // "Do you live here?" and, when the lookup found no place, "Which local rules apply?": the same questions, words and rules as the estimator
+    const incomeBox = h('section', { class: 'ap-part ap-income', 'data-ap': 'income', 'aria-labelledby': `${id}-live-h`, hidden: true });
+    const liveNote = h('p', { class: 'ap-muted', id: `${id}-live-help`, 'data-ap': 'live-help' });
+    const placeNote = h('p', { class: 'ap-warn', role: 'status', 'data-ap': 'rules-not-applied', hidden: true });
+    const radio = (value, text) => {
+      const input = h('input', { type: 'radio', name: `${id}-live`, value, class: 'ap-radio', 'data-ap': `live-${value}` });
+      input.checked = (S.residence ?? 'skip') === value;
+      input.addEventListener('change', () => {
+        if (!input.checked) return;
+        S.residence = value === 'yes' || value === 'no' ? value : null;
+        if (recompute()) { syncFindings(); sync(); }
+        say(S.residence === 'no' ? 'Showing figures for a home you do not live in.' : S.residence === 'yes' ? 'Showing figures for your primary residence.' : 'Showing both cases.');
+      });
+      return h('label', { class: 'ap-kind' }, input, h('span', {}, text));
+    };
+    const placeSelect = h('select', { id: `${id}-rules-place`, 'data-ap': 'rules-place', 'aria-describedby': `${id}-rules-place-help` });
+    const placeField = h('div', { class: 'ap-field', 'data-ap': 'rules-place-field', hidden: true },
+      h('label', { for: `${id}-rules-place` }, 'Which local rules apply?'), placeSelect,
+      h('p', { class: 'ap-muted', id: `${id}-rules-place-help` }, 'We could not tell the place from the address. Only these places have verified rules on file.'));
+    placeSelect.addEventListener('change', () => {
+      S.rulePlace = placeSelect.value;
+      if (recompute()) { syncFindings(); sync(); }
+    });
+    incomeBox.append(h('h3', { id: `${id}-live-h` }, 'Do you live here?'), liveNote,
+      h('div', { class: 'ap-kinds', role: 'radiogroup', 'aria-labelledby': `${id}-live-h`, 'aria-describedby': `${id}-live-help` },
+        radio('yes', 'Yes, it is my primary residence'), radio('no', 'No, an investment or second home'), radio('skip', 'Skip: show both')),
+      placeField, placeNote);
+    function syncIncome() {
+      const inc = S.income;
+      incomeBox.hidden = !inc;
+      if (!inc) return;
+      writeText(liveNote, `This decides what is legal. Where verified rules apply (City of Los Angeles: more than 6 months a year; unincorporated Los Angeles County: 275 days or more), stays of 30 days or less are allowed only in the host's own primary residence.${inc.residenceMatters ? '' : ' No verified rule on file for this place depends on your answer.'}`);
+      placeField.hidden = !inc.askPlace;
+      if (inc.askPlace && placeSelect.options.length !== inc.placeChoices.length + 2) {
+        placeSelect.replaceChildren(h('option', { value: '' }, 'Not chosen (rules not checked)'), ...inc.placeChoices.map((c) => h('option', { value: c.id }, c.label)), h('option', { value: 'other' }, 'Somewhere else (rules not on file)'));
+      }
+      placeSelect.value = S.rulePlace;
+      const unchecked = inc.askPlace && S.rulePlace === '';
+      placeNote.hidden = !unchecked;
+      writeText(placeNote, unchecked ? 'Local rules were NOT applied to these figures. In a place with short-term rental rules the real figure may be much lower, or not permitted. Choose the place above.' : '');
+    }
+
     function syncFindings() {
+      syncIncome();
       syncChildren(factsList, S.facts.map(factTile));
       factsList.hidden = !S.facts.length;
       const easy = [], more = [];
@@ -610,7 +744,7 @@ export function mountAddProperty(root, deps) {
     const head = heading(found ? "Here's what we found" : 'Add what you rent here.');
     const canShowPhoto = S.result?.profile && S.result.type !== 'condo' && !S.result.profile.geometry?.shared && typeof deps.summarizeScanProfile === 'function';
     const photoSlot = canShowPhoto ? h('div', { 'data-ap': 'photo', hidden: true }) : null;
-    const parts = [whereLine(), head, found ? factsList : null, photoSlot];
+    const parts = [whereLine(), head, found ? factsList : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
 
     if (!found) {
       const field = (name, label, attrs) => {
@@ -693,7 +827,7 @@ export function mountAddProperty(root, deps) {
   function mountPhoto(slot, refreshFindings) {
     const scan = S.result;
     let profile = scan.profile, pending = false;
-    const owner = Object.create(null);
+    const owner = S.ownerEdits;
     const current = () => !destroyed && S.result === scan;
     const queueRefresh = () => {
       if (pending) return;
@@ -701,18 +835,8 @@ export function mountAddProperty(root, deps) {
       queueMicrotask(() => {
         pending = false;
         if (!current()) return;
-        const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner });
-        profile = next.profile;
-        const { facts, ideas } = readFindings(next);
-        // Keep the order of the ideas already on screen as their ranges change.
-        const byKey = new Map(ideas.map((i) => [i.key, i]));
-        const kept = S.ideas.flatMap(({ key }) => {
-          const idea = byKey.get(key);
-          byKey.delete(key);
-          return idea ? [idea] : [];
-        });
-        S.facts = facts;
-        S.ideas = [...kept, ...byKey.values()];
+        if (!recompute({ keepOrder: true })) return;
+        profile = S.profileNow;
         refreshFindings();
       });
     };

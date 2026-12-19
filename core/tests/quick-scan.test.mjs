@@ -246,3 +246,99 @@ test('deterministic: the same inputs give deep-equal results', async () => {
     assert.deepEqual(structuredClone(profile), profile, 'the photo profile, including its mask, is cloneable');
   }
 });
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The quick scan and the estimator share one legal net-income pipeline (core/legal-income.js legalIncomeView)
+// ---------------------------------------------------------------------------------------------------------------------
+
+test('the estimator page and the quick scan both call legalIncomeView, and neither rebuilds the estimate itself', () => {
+  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
+  for (const file of ['../../estimate/app.js', '../../estimate/quick-scan.js']) {
+    const src = read(file);
+    assert.match(src, /legalIncomeView\(/, file);
+    assert.doesNotMatch(src, /legalCase\(|estimateOpportunity\(|defaultInputs\(|\boptimize\(/, `${file} must not compute figures on its own`);
+  }
+});
+
+for (const residence of [null, 'yes', 'no']) {
+  test(`identical figures, quick scan vs estimator pipeline, for the same inputs (Do you live here? ${residence ?? 'skipped'})`, async () => {
+    const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+    const q = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence });
+    const { L } = await direct(SFR, 'sfr', undefined, { view: 'house', residence });
+    const invest = new Set(L.main.opt.investments);
+    const shown = L.main.opps.filter((o) => !invest.has(o.id));
+    assert.deepEqual(q.ideas.map((i) => i.key).sort(), shown.map((o) => o.id).sort());
+    const otherRows = L.other ? new Map(L.other.ranking.map((x) => [x.id, x])) : null;
+    for (const i of q.ideas) {
+      const row = L.main.ranking.find((x) => x.id === i.key);
+      assert.equal(i.net.status, row.status, i.key);
+      assert.equal(i.lowCents, row.status === 'estimated' ? row.netLowCentsPerYear : null, i.key);
+      assert.equal(i.highCents, row.status === 'estimated' ? row.netHighCentsPerYear : null, i.key);
+      assert.equal(i.net.netCents, row.netCentsPerYear, i.key);
+      assert.equal(i.net.grossCents, row.grossCentsPerYear, i.key);
+      assert.deepEqual(i.net.deductions.map((d) => [d.kind, d.cents, d.subtracted]), row.deductions.map((d) => [d.kind, d.cents, d.subtracted]), i.key);
+      assert.equal(i.net.cap?.value ?? null, row.cap?.value ?? null, i.key);
+      assert.equal(i.net.cap?.nights ?? null, row.cap?.nights ?? null, i.key);
+      assert.equal(i.net.notPermitted?.reason ?? null, row.notPermitted?.reason ?? null, i.key);
+      const alt = otherRows?.get(i.key);
+      assert.equal(i.net.ifNotLiving?.status ?? null, alt?.status ?? null, i.key);
+      if (alt?.status === 'estimated') assert.equal(i.net.ifNotLiving.netCents, alt.netCentsPerYear);
+    }
+    assert.equal(q.income.residence, residence);
+  });
+}
+
+test('a house in the City of Los Angeles: night cap, occupancy tax, fees and "not permitted" come through with their sources', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const both = summarizeScanProfile(r.profile, { type: r.type, now: NOW });
+  const yes = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence: 'yes' });
+  const no = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence: 'no' });
+  assert.equal(both.income.residenceMatters, true);
+  assert.deepEqual(both.income.places, ['City of Los Angeles']);
+  const room = (x) => x.ideas.find((i) => i.key === 'private_room');
+  // answered yes: a net with each deduction named and sourced
+  const kinds = room(yes).net.deductions.map((d) => d.kind);
+  for (const k of ['listing_fee', 'occupancy_tax', 'registration', 'per_night_fee']) assert.ok(kinds.includes(k), `${k} is taken off`);
+  assert.ok(room(yes).net.cap === null || room(yes).net.cap.value === 120, 'the verified City of LA cap, when it binds');
+  for (const d of room(yes).net.deductions.filter((d) => d.kind !== 'listing_fee')) assert.ok(d.source && d.sourceUrl, `${d.kind} cites its rule`);
+  assert.ok(room(yes).net.netCents < room(yes).net.grossCents);
+  // answered no: not permitted, with the rule and no figure
+  assert.equal(room(no).net.status, 'not_permitted');
+  assert.equal(room(no).lowCents, null); assert.equal(room(no).highCents, null);
+  assert.match(room(no).net.notPermitted.reason, /do not live here/i);
+  assert.ok(room(no).net.notPermitted.source);
+  assert.ok(no.ideas.at(-1).net.status === 'not_permitted' || no.ideas.every((i) => i.net.status !== 'not_permitted'), 'not permitted options sort after the figures');
+  // skipped: the "you live here" figures with the other case beside them
+  assert.equal(room(both).net.status, 'estimated');
+  assert.equal(room(both).net.ifNotLiving.status, 'not_permitted');
+  assert.equal(room(both).highCents, room(yes).highCents);
+});
+
+test('stay-length options: 30+ days and a 12-month lease carry none of the short-stay caps, taxes or fees, and no invented rent', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const q = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence: 'yes' });
+  const long = q.ideas.filter((i) => i.stay === 'mid' || i.stay === 'lease');
+  assert.ok(long.length >= 2, long.map((i) => i.key).join());
+  for (const i of long) {
+    assert.deepEqual(i.net.deductions, [], i.key); assert.equal(i.net.cap, null, i.key);
+    assert.equal(i.net.status, 'needs_input', `${i.key}: no sourced monthly rent is on file`);
+    assert.equal(i.lowCents, null); assert.equal(i.highCents, null);
+  }
+});
+
+test('the place of rules the owner chooses is used only when the lookup found none', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  assert.equal(r.income.askPlace, false, 'the lookup found the City of Los Angeles');
+  const withChoice = summarizeScanProfile(r.profile, { type: r.type, now: NOW, rulePlace: 'us-ca-los-county-uninc' });
+  assert.deepEqual(withChoice.income.places, ['City of Los Angeles'], 'a looked-up place always wins');
+  // a profile with no place: choosing one applies its rules; not choosing applies none and says so
+  const { jurisdiction: _j, ...attributes } = r.profile.attributes;
+  const bare = { ...r.profile, attributes };
+  const none = summarizeScanProfile(bare, { type: r.type, now: NOW });
+  assert.equal(none.income.askPlace, true); assert.deepEqual(none.income.places, []);
+  assert.ok(none.ideas.every((i) => !i.net || i.net.deductions.every((d) => d.kind === 'listing_fee' || d.kind === 'cleaning' || d.kind === 'utilities') ), 'no local tax, fee or cap is applied without a place');
+  const chosen = summarizeScanProfile(bare, { type: r.type, now: NOW, rulePlace: 'us-ca-los-angeles', residence: 'yes' });
+  assert.deepEqual(chosen.income.places, ['City of Los Angeles']);
+  const { L } = await direct(SFR, 'sfr', undefined, { view: 'house', residence: 'yes', rulePlace: 'us-ca-los-angeles' });
+  assert.equal(chosen.ideas.find((i) => i.key === 'private_room').net.netCents, L.main.ranking.find((x) => x.id === 'private_room').netCentsPerYear);
+});

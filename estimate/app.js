@@ -1169,7 +1169,7 @@ function hostHandoffHtml(view) {
     .map((o) => `${o.baseId ?? o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
   const listing = listingForHandoff();
   const status = listingNow();
-  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}`;
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
       <p class="small" id="listing-line" data-state="${esc(status.state)}"><strong>${esc(status.headline)}.</strong> <span class="muted">${esc(status.detail)}</span></p>

@@ -11,7 +11,7 @@
 // Nothing is stored anywhere; the state below is in memory and cleared with the session.
 import { ownerQuestions, heldBack, GEAR_CHOICES } from '../core/opportunities.js';
 
-export const REASSURE = 'This is only for your estimate — nothing is saved and nothing gets listed. You can change any answer later.';
+export const REASSURE = 'This is only for your estimate — your answers are not saved and nothing gets listed. You can change any answer later.';
 const ACKS = ['Got it', 'Good to know', 'Thanks', 'Noted'];
 const SUMMARY_LABEL = { equipment_owned: 'Gear', roof_type: 'Roof shape', hoa_allows_rentals: 'HOA allows rentals', assigned_parking_spaces: 'Assigned parking spaces' };
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

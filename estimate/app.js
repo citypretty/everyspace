@@ -633,7 +633,7 @@ function renderResults() {
   if (!ready) { els.results.innerHTML = ''; return; }
   els.results.innerHTML = `<div class="stack">
     ${profileHtml()}
-    <p class="small muted" id="session-note">Nothing is saved. If you reload or leave this page, everything you entered here is cleared and you start again.</p>
+    <p class="small muted" id="session-note">Your address and answers are not saved (Everyspace keeps only an anonymous count of estimates shown and the kinds of space on them). If you reload or leave this page, everything you entered here is cleared and you start again.</p>
   </div>`;
   // the map agent's mount point lives in index.html (#lot-map); put it back between the heading and the list after each render
   const slot = document.getElementById('lot-map-slot'), mount = document.getElementById('lot-map');
@@ -1581,7 +1581,7 @@ document.addEventListener('toggle', (ev) => {
   if (d.open) S.open.add(d.dataset.dk); else S.open.delete(d.dataset.dk);
 }, true);
 
-// Nothing is saved, so arriving at #earn (a reload, a bookmark) has no property to show: start on page 1.
+// The property is not saved, so arriving at #earn (a reload, a bookmark) has no property to show: start on page 1.
 try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
 renderAll();
 attachAddressSuggest(els.input);

@@ -164,7 +164,7 @@ await scenario('homepage says where the address goes and promises nothing it doe
   const t = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
   assert.match(t, /Start typing and pick your address/);
   assert.match(t, /Nothing you enter is saved\. While you type, the text is sent to Los Angeles County's public address service to suggest matches\. Your property is looked up only when you press the button: the address goes to Los Angeles County's public map services, and addresses they cannot find go to OpenStreetMap's public search\./);
-  assert.match(t, /Free · No sign-up · Nothing is saved/);
+  assert.match(t, /Free · No sign-up · Your address is not saved/);
   assert.doesNotMatch(t, /sign in|log in|your account|save your|we will email|subscribe/i, 'no account or save promise');
   assert.doesNotMatch(t, /earlier demo/i);
   assert.equal(await page.locator('a[href^="http"]').count(), 0, 'homepage links are local');
@@ -192,7 +192,7 @@ await scenario('390 px wide: the full-width form and privacy note come before th
   assert.equal(m.left, 20, '20 px gutter');
   const form = await page.locator('#home-form').boundingBox();
   const button = await page.getByRole('button', { name: 'Find my property' }).boundingBox();
-  const note = await page.getByText('Free · No sign-up · Nothing is saved').boundingBox();
+  const note = await page.getByText('Free · No sign-up · Your address is not saved').boundingBox();
   const map = await page.getByRole('img', { name: /example lot/i }).boundingBox();
   assert.equal(button.width, form.width, 'submit button spans the form');
   assert.ok(button.y + button.height < note.y && note.y + note.height < map.y, 'form and note appear above the map');

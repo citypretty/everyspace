@@ -241,7 +241,7 @@ await scenario('load: no request and no storage before submit; accessible shell;
   assert.ok(rec.mocked.length >= 1 && rec.mocked.every((u) => u.includes('CAMS_Locator/GeocodeServer/suggest') || u.startsWith('https://photon.komoot.io/api/?')), `typing sends only suggest requests: ${rec.mocked.join(' ')}`);
   assert.equal(await text(page, '#address-help'), 'Start typing and pick your address');
   assert.doesNotMatch(await text(page, 'main'), /Los Angeles County's public address service|Nominatim|Overpass/, 'no service names above the footer');
-  assert.match(await text(page, '#privacy-line'), /Nothing you enter here is saved\. While you type an address, the text is sent to Los Angeles County's public address service/);
+  assert.match(await text(page, '#privacy-line'), /Everyspace does not save your address or your answers\. While you type an address, the text is sent to Los Angeles County's public address service/);
   assert.match(await text(page, '#attribution'), /© OpenStreetMap contributors \(ODbL\)/);
   assert.equal(await page.locator('footer a[href="../host/"]').innerText(), 'Already renting? Manage your spaces in the Host Console');
 });
@@ -654,12 +654,12 @@ await scenario('lookup failures (geocoder down, parcel service down) show only t
 
 await scenario('reload mid-flow starts clean and the page says nothing is saved', async (page, rec) => {
   await happy(page, rec);
-  assert.match(await text(page, '#session-note'), /Nothing is saved\. If you reload or leave this page, everything you entered here is cleared/);
+  assert.match(await text(page, '#session-note'), /Your address and answers are not saved \(Everyspace keeps only an anonymous count of estimates shown and the kinds of space on them\)\. If you reload or leave this page, everything you entered here is cleared/);
   await page.reload();
   await page.waitForSelector('#address');
   assert.equal(await page.locator('#facts').count(), 0);
   assert.equal(await page.inputValue('#address'), '');
-  assert.match(await text(page, 'main'), /Nothing you enter here is saved\./);
+  assert.match(await text(page, 'main'), /Everyspace does not save your address or your answers/);
 });
 
 await scenario('keyboard only: type, Enter, focus lands on the property heading, edit with Enter, status announces', async (page) => {

@@ -93,6 +93,15 @@ const TENANT = {
     insert: () => `insert into public.property_profiles (address_key, address, profile, model_version, expires_at, property_id) values ('x-${uuid()} st', 'x st', '{}', 'v1', now() + interval '1 day', '${F.prop}')` },
   communications: { where: () => `id = '${F.comm}'`, viewer: true, owner: true, set: `body = 'pwned'`,
     insert: () => `insert into public.communications (org_id, space_id, direction, body) values ('${F.org}', '${F.space}', 'note', 'x')` },
+  // AI manager: keyed to the host alone (not shared with teammates); every write goes through the agent_* functions.
+  agent_settings: { where: () => `host_id = '${MAYA}'`, viewer: false, owner: false, set: `enabled = true`,
+    insert: (me) => `insert into public.agent_settings (host_id, enabled) values ('${me}', true)` },
+  agent_permissions: { where: () => `host_id = '${MAYA}'`, viewer: false, owner: false, set: `level = 'allowed'`,
+    insert: (me) => `insert into public.agent_permissions (host_id, action, level) values ('${me}', 'spend_money', 'allowed')` },
+  agent_proposals: { where: () => `id = '${F.proposal}'`, viewer: false, owner: false, set: `status = 'approved'`,
+    insert: (me) => `insert into public.agent_proposals (host_id, action, reason) values ('${me}', 'send_message', 'x')` },
+  agent_audit_log: { where: () => `host_id = '${MAYA}'`, viewer: false, owner: false, set: `event = 'pwned'`,
+    insert: (me) => `insert into public.agent_audit_log (host_id, actor, event) values ('${me}', 'host', 'fake')` },
 };
 
 const count = async (sql) => (await one(sql)).n;
@@ -147,6 +156,10 @@ before(async () => {
   await db.query(`insert into public.space_resources (space_id, resource_id) values ($1, $2)`, [F.space, F.resource]);
   F.profile = await ins(`insert into public.property_profiles (address_key, address, profile, model_version, expires_at, property_id) values ('1 maple st', '1 Maple St', '{}', 'v1', now() + interval '1 day', $1)`, [F.prop]);
   F.comm = await ins(`insert into public.communications (space_id, direction, body) values ($1, 'inbound', 'Hi')`, [F.space]);
+  await db.query(`insert into public.agent_settings (host_id) values ($1)`, [MAYA]);
+  await db.query(`insert into public.agent_permissions (host_id, action, level) values ($1, 'price_change', 'ask')`, [MAYA]);
+  F.proposal = await ins(`insert into public.agent_proposals (host_id, space_id, action, reason) values ($1, $2, 'price_change', 'Test')`, [MAYA, F.space]);
+  await db.query(`insert into public.agent_audit_log (host_id, proposal_id, actor, event) values ($1, $2, 'system', 'proposed')`, [MAYA, F.proposal]);
   // Sam's own data, so "0 rows" means isolation rather than an empty database.
   const sp = await ins(`insert into public.properties (host_id, title) values ($1, 'Sam place')`, [SAM]);
   await db.query(`insert into public.spaces (property_id, category, title) values ($1, 'pool', 'Sam pool')`, [sp]);
@@ -272,7 +285,8 @@ test('self role escalation and self-adds are refused', async () => {
 const AUTHENTICATED_RPC = ['accept_invite', 'availability_conflicts', 'can_manage_space', 'can_view_space', 'cancel_booking',
   'create_booking', 'create_organization', 'decline_invite', 'dismiss_alert', 'has_org_permission', 'has_property_permission',
   'has_space_permission', 'import_reservations', 'is_org_member', 'org_member_profiles', 'org_role_rank', 'owns_space',
-  'place_hold', 'release_hold', 'reschedule_booking'];
+  'place_hold', 'release_hold', 'reschedule_booking'].concat(['agent_decide', 'agent_expire', 'agent_propose', 'agent_run_approved',
+  'agent_set_enabled', 'agent_set_paused', 'agent_set_permission']).sort();
 test('every SECURITY DEFINER function is classified, pins search_path and is closed to anon and PUBLIC', async () => {
   const names = async (where) => (await db.query(`select p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and ${where} order by 1`)).rows.map((r) => r.proname);
   assert.deepEqual(await names(`p.prosecdef and has_function_privilege('authenticated', p.oid, 'execute')`), AUTHENTICATED_RPC);

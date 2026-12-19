@@ -29,9 +29,9 @@ test('properties, spaces and a publishable calendar feed', async () => {
 });
 
 test('detects a double booking across sites, then resolves it when one is cancelled', async () => {
-  const a = await one(`insert into public.reservations (space_id, channel, external_uid, source, starts_at, ends_at) values ($1, 'airbnb', 'A1', 'ical', '2026-12-10', '2026-12-13') returning id`, [house]);
-  const b = await one(`insert into public.reservations (space_id, channel, external_uid, source, starts_at, ends_at) values ($1, 'vrbo', 'V1', 'ical', '2026-12-12', '2026-12-15') returning id`, [house]);
-  await db.query(`insert into public.reservations (space_id, channel, external_uid, kind, source, starts_at, ends_at) values ($1, 'airbnb', 'B1', 'block', 'ical', '2026-12-20', '2026-12-22'), ($1, 'vrbo', 'B2', 'block', 'ical', '2026-12-21', '2026-12-23')`, [house]);
+  const a = await one(`insert into public.reservations (space_id, channel, external_uid, source, starts_at, ends_at) values ($1, 'airbnb', 'A1', 'ical', '2036-12-10', '2036-12-13') returning id`, [house]);
+  const b = await one(`insert into public.reservations (space_id, channel, external_uid, source, starts_at, ends_at) values ($1, 'vrbo', 'V1', 'ical', '2036-12-12', '2036-12-15') returning id`, [house]);
+  await db.query(`insert into public.reservations (space_id, channel, external_uid, kind, source, starts_at, ends_at) values ($1, 'airbnb', 'B1', 'block', 'ical', '2036-12-20', '2036-12-22'), ($1, 'vrbo', 'B2', 'block', 'ical', '2036-12-21', '2036-12-23')`, [house]);
   assert.equal((await one('select public.detect_conflicts($1) as n', [house])).n, 1); // two overlapping blocks are fine
   assert.equal((await one('select count(*)::int as n from public.conflicts where space_id = $1 and resolved_at is null', [house])).n, 1);
   await db.query(`update public.reservations set status = 'cancelled' where id = $1`, [b.id]);

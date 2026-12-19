@@ -249,8 +249,10 @@ begin
   return n;
 end $$;
 
-revoke execute on function public.agent_execute(uuid, text), public.agent_log(uuid, uuid, text, text, jsonb), public.agent_audit_no_update() from public, anon, authenticated, service_role;
+revoke execute on function public.agent_execute(uuid, text), public.agent_log(uuid, uuid, text, text, jsonb), public.agent_audit_no_update(), public.agent_require_host() from public, anon, authenticated, service_role;
 revoke execute on function public.agent_set_enabled(boolean), public.agent_set_paused(boolean), public.agent_set_permission(text, text, bigint, numeric),
-  public.agent_propose(text, uuid, jsonb, text, jsonb, text), public.agent_decide(uuid, boolean), public.agent_expire(), public.agent_run_approved(), public.agent_require_host() from public, anon;
+  public.agent_propose(text, uuid, jsonb, text, jsonb, text), public.agent_decide(uuid, boolean), public.agent_expire(), public.agent_run_approved() from public, anon;
 grant execute on function public.agent_set_enabled(boolean), public.agent_set_paused(boolean), public.agent_set_permission(text, text, bigint, numeric),
   public.agent_propose(text, uuid, jsonb, text, jsonb, text), public.agent_decide(uuid, boolean), public.agent_expire(), public.agent_run_approved() to authenticated;
+revoke execute on function public.agent_actor(), public.agent_default_level(text) from public, anon;
+grant execute on function public.agent_actor(), public.agent_default_level(text) to authenticated;

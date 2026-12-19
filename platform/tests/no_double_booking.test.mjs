@@ -46,42 +46,42 @@ test('rule 1: only one site per space can take instant bookings', async () => {
 });
 
 test('rule 2: a hold locks the dates across the whole house', async () => {
-  const h = await hold(room1, 'airbnb', '2026-12-01', '2026-12-04');
+  const h = await hold(room1, 'airbnb', '2036-12-01', '2036-12-04');
   assert.equal(await status(h), 'holding');
   // The whole house overlaps the held room: refused. The other room is separate: allowed.
-  await assert.rejects(hold(house, 'vrbo', '2026-12-03', '2026-12-05'), /already taken/);
-  const h2 = await hold(room2, 'vrbo', '2026-12-01', '2026-12-04');
+  await assert.rejects(hold(house, 'vrbo', '2036-12-03', '2036-12-05'), /already taken/);
+  const h2 = await hold(room2, 'vrbo', '2036-12-01', '2036-12-04');
   // Back-to-back (checkout day = next check-in) is fine.
-  const h3 = await hold(room1, 'vrbo', '2026-12-04', '2026-12-06');
+  const h3 = await hold(room1, 'vrbo', '2036-12-04', '2036-12-06');
   // An existing booking or closed dates also block a hold.
-  await reserve(house, 'airbnb', 'HM-1', '2026-12-10', '2026-12-12');
-  await assert.rejects(hold(room1, 'vrbo', '2026-12-11', '2026-12-13'), /already taken/);
-  await reserve(pool, 'swimply', 'closed-1', '2026-12-20', '2026-12-21', { kind: 'owner_block' });
-  await assert.rejects(hold(pool, 'peerspace', '2026-12-20', '2026-12-21'), /already taken/);
+  await reserve(house, 'airbnb', 'HM-1', '2036-12-10', '2036-12-12');
+  await assert.rejects(hold(room1, 'vrbo', '2036-12-11', '2036-12-13'), /already taken/);
+  await reserve(pool, 'swimply', 'closed-1', '2036-12-20', '2036-12-21', { kind: 'owner_block' });
+  await assert.rejects(hold(pool, 'peerspace', '2036-12-20', '2036-12-21'), /already taken/);
   for (const id of [h, h2, h3]) await db.query('select public.release_hold($1)', [id]);
   assert.equal(await status(h), 'released');
 });
 
 test('rule 2: if the instant site sells the dates first, the hold loses', async () => {
-  const h = await hold(house, 'vrbo', '2027-01-08', '2027-01-11');
+  const h = await hold(house, 'vrbo', '2037-01-08', '2037-01-11');
   // The host closes the dates on Airbnb (a block, which is expected)...
-  await reserve(house, 'airbnb', 'closed-jan', '2027-01-08', '2027-01-11', { kind: 'block' });
+  await reserve(house, 'airbnb', 'closed-jan', '2037-01-08', '2037-01-11', { kind: 'block' });
   assert.equal((await one('select public.mark_hold_safe($1) as ok', [h])).ok, true);
   assert.equal(await status(h), 'safe');
   // ...but in a second case an Airbnb guest instant-booked before the host closed them.
-  const h2 = await hold(house, 'vrbo', '2027-02-01', '2027-02-04');
-  await reserve(house, 'airbnb', 'HM-feb', '2027-02-02', '2027-02-05');
+  const h2 = await hold(house, 'vrbo', '2037-02-01', '2037-02-04');
+  await reserve(house, 'airbnb', 'HM-feb', '2037-02-02', '2037-02-05');
   assert.equal((await one('select public.mark_hold_safe($1) as ok', [h2])).ok, false);
   assert.deepEqual(await one('select status, released_reason from public.booking_holds where id = $1', [h2]), { status: 'released', released_reason: 'taken' });
 });
 
 test('rule 3: holds turn into bookings; accepting without the check is flagged', async () => {
   // Pre-existing Vrbo stay from before Everyspace set Vrbo to request-to-book: not flagged.
-  await reserve(house, 'vrbo', 'VR-old', '2027-03-01', '2027-03-03', { created_at: '2026-01-01' });
+  await reserve(house, 'vrbo', 'VR-old', '2037-03-01', '2037-03-03', { created_at: '2026-01-01' });
   // The safe January hold's Vrbo booking arrives: linked, no alert.
-  const ok = await reserve(house, 'vrbo', 'VR-jan', '2027-01-08', '2027-01-11');
+  const ok = await reserve(house, 'vrbo', 'VR-jan', '2037-01-08', '2037-01-11');
   // A Vrbo booking the host accepted straight on Vrbo, without a hold: flagged.
-  const rogue = await reserve(house, 'vrbo', 'VR-rogue', '2027-04-01', '2027-04-03');
+  const rogue = await reserve(house, 'vrbo', 'VR-rogue', '2037-04-01', '2037-04-03');
   assert.equal((await one('select public.settle_holds($1) as n', [house])).n, 1);
   assert.equal((await one(`select status from public.booking_holds where reservation_id = $1`, [ok])).status, 'confirmed');
   const alerts = (await db.query(`select reservation_id from public.booking_alerts where kind = 'unchecked_accept'`)).rows.map((r) => r.reservation_id);
@@ -111,7 +111,7 @@ test('hosts can acknowledge an accepted-without-check alert, but not someone els
 });
 
 test('double-booking check now covers the whole house vs a room inside it', async () => {
-  await reserve(room2, 'booking_com', 'BK-room', '2026-12-10', '2026-12-11'); // overlaps the Airbnb whole-house stay HM-1
+  await reserve(room2, 'booking_com', 'BK-room', '2036-12-10', '2036-12-11'); // overlaps the Airbnb whole-house stay HM-1
   assert.equal((await one('select public.detect_conflicts($1) as n', [room2])).n, 1);
   // The January Vrbo stay sits on dates closed on Airbnb for it: not a conflict. Only the room/house clash is.
   assert.equal((await one('select public.detect_conflicts($1) as n', [house])).n, 1);
@@ -120,11 +120,11 @@ test('double-booking check now covers the whole house vs a room inside it', asyn
 
 test('only the host can hold their dates; signed-out visitors cannot call it at all', async () => {
   await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${SAM}', false);`);
-  await assert.rejects(hold(house, 'vrbo', '2027-06-01', '2027-06-03'), /Space not found/);
+  await assert.rejects(hold(house, 'vrbo', '2037-06-01', '2037-06-03'), /Space not found/);
   await assert.rejects(db.query('select public.mark_hold_safe(gen_random_uuid())'), /permission denied/);
   await db.exec(`select set_config('request.jwt.claim.sub', '${MAYA}', false);`);
-  assert.ok(await hold(house, 'vrbo', '2027-06-01', '2027-06-03'));
+  assert.ok(await hold(house, 'vrbo', '2037-06-01', '2037-06-03'));
   await db.exec(`reset role; set role anon; select set_config('request.jwt.claim.sub', '', false);`);
-  await assert.rejects(hold(house, 'vrbo', '2027-07-01', '2027-07-03'), /permission denied/);
+  await assert.rejects(hold(house, 'vrbo', '2037-07-01', '2037-07-03'), /permission denied/);
   await db.exec('reset role');
 });

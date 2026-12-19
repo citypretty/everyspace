@@ -218,21 +218,21 @@ export function defaultInputs(opportunity, _profile, opts = {}) {
   const stayVariant = opportunity.stay === 'mid' || opportunity.stay === 'lease';
   const p = stayVariant ? null : defaultPrice(cat, unit);
   const priceCents = p
-    ? mk(p.valueCents, 'cents', { confidence: p.confidence, method: `${p.method} (${p.sourceRef})`, note: 'Planning default, not market data' })
+    ? mk(p.valueCents, 'cents', { confidence: p.confidence, method: `${p.method} (${p.sourceRef})`, note: 'Replace it with your own number if you know it' })
     : unavailableInput(stayVariant ? NO_RENT_NOTE : `No default price for ${cat} per ${unit}`, 'cents');
 
   const v = opportunity.stay === 'lease' ? LEASE_VOLUME : defaultVolume(cat, unit);
   let unitsPerMonth;
   if (opportunity.stay === 'lease' && v) {
-    unitsPerMonth = mk(v.value, unit, { confidence: 0.15, method: `Leased all year: 1 month rented a month (${v.sourceRef})`, note: 'Planning default: time between tenants is not included' });
+    unitsPerMonth = mk(v.value, unit, { confidence: 0.15, method: `Leased all year: 1 month rented a month (${v.sourceRef})`, note: 'Default assumption: time between tenants is not included' });
   } else if (v && v.kind === 'occupancy' && cap) {
     unitsPerMonth = mk(v.value * cap.value, unit, {
       confidence: 0.15,
       method: `${v.value * 100}% of the time rented x ${cap.method} (${v.sourceRef})`,
-      note: 'Planning default, not market data',
+      note: 'Replace it with your own number if you know it',
     });
   } else if (v && v.kind === 'units') {
-    unitsPerMonth = mk(v.value, unit, { confidence: 0.15, method: `${v.value} ${unit}s a month (${v.sourceRef})`, note: 'Planning default, not market data' });
+    unitsPerMonth = mk(v.value, unit, { confidence: 0.15, method: `${v.value} ${unit}s a month (${v.sourceRef})`, note: 'Replace it with your own number if you know it' });
   } else {
     unitsPerMonth = unavailableInput(`No default volume for ${cat} per ${unit}`, unit);
   }

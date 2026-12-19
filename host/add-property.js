@@ -649,7 +649,7 @@ export function mountAddProperty(root, deps) {
       if (n.netIfTaxOnTopCents !== null) list.append(h('li', {}, `Or ${dollars(n.netIfTaxOnTopCents)} if the occupancy tax is added on top of your price (to verify).`));
       const det = h('details', { class: 'ap-moneyd', 'data-ap': 'how' },
         h('summary', {}, 'How this net is worked out'), list,
-        h('p', { class: 'ap-idea-note' }, [rulesWords, n.defaults.length ? `Planning defaults: ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
+        h('p', { class: 'ap-idea-note' }, [rulesWords, n.defaults.length ? `Default assumptions (not from local data): ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
       det.open = open;
       det.addEventListener('toggle', () => { if (det.open) S.openMoney.add(idea.key); else S.openMoney.delete(idea.key); });
       out.push(det);

@@ -231,6 +231,15 @@ try {
     check(q.get('live') === 'no' && JSON.parse(q.get('assume')).ov['entire_home--30plus'].priceCents === 450000, `the link carries the answer and the typed rent (${q.get('live')} ${q.get('assume')})`);
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'handover-1-estimate.png'), fullPage: true });
 
+    // the price rows say "Default assumption", not "Estimated", while no number of the owner's is used
+    await page.evaluate(() => { for (let d = document.querySelector('table[data-assumptions="backyard"]')?.closest('details'); d; d = d.parentElement?.closest('details')) d.open = true; });
+    for (const [vp, nm] of [[{ width: 1400, height: 1000 }, 'desktop'], [{ width: 390, height: 844 }, 'phone']]) for (const scheme of ['light', 'dark']) {
+      await page.setViewportSize(vp); await page.emulateMedia({ colorScheme: scheme }); await page.waitForTimeout(100);
+      const chip = (await text(page, 'table[data-assumptions="backyard"] tr[data-input="priceCents"] .chip'));
+      check(chip === 'Default assumption', `estimate ${nm}-${scheme}: backyard price is labelled "${chip}"`);
+      if (SHOTS) { await page.locator('table[data-assumptions="backyard"]').scrollIntoViewIfNeeded(); await page.locator('table[data-assumptions="backyard"]').screenshot({ path: path.join(SHOTS, `estimate-default-assumption-${nm}-${scheme}.png`) }); }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 }); await page.emulateMedia({ colorScheme: 'light' });
     // 2. the Host Console opens that link
     await page.click('#add-to-host');
     await page.waitForURL(/\/host\//);

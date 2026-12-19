@@ -245,7 +245,7 @@ test('(vii) with default inputs every estimate is "low" confidence, in every flo
         assert.equal(e.confidenceLabel, 'low', `${o.id}: ${e.confidence}`);
         assert.ok(e.confidence <= 0.2, `${o.id} defaults are capped at 0.2: ${e.confidence}`);
         assert.equal(e.inputs.priceCents.tag, 'estimated');
-        assert.match(e.inputs.priceCents.source, /planning default \(uncited\)/);
+        assert.match(e.inputs.priceCents.source, /Default assumption — not from local data/);
       }
     }
   }

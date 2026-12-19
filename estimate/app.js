@@ -13,6 +13,7 @@ import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
 import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
+import { DEFAULT_SOURCE } from '../core/data/assumptions.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
 import { initLotMap } from './lot-map.js';
 import { initContextMap } from './context-map.js';
@@ -147,7 +148,10 @@ const COST_LINES = [
   ['insuranceCentsPerMonth', 'Extra insurance', ['insuranceCentsPerMonth']],
   ['taxAndPermitCentsPerMonth', 'Taxes and permits', ['taxRate', 'permitCentsPerYear']],
 ];
-function badge(tag) {
+/** A price or bookings figure that is only the built-in default is "Default assumption", never "Estimated": it is not from local data and not an estimate of the market. */
+const DEFAULT_ASSUMPTION_HELP = 'Not from local data and not an estimate of the market. It is a built-in starting number: replace it with your own.';
+function badge(tag, source = '') {
+  if (tag === 'estimated' && source === DEFAULT_SOURCE) return `<span class="chip warn" title="${esc(DEFAULT_ASSUMPTION_HELP)}">Default assumption</span>`;
   return `<span class="chip ${TAG_CLASS[tag] ?? ''}" title="${esc(TAG_HELP[tag] ?? '')}">${esc(TAG_WORDS[tag] ?? tag)}</span>`;
 }
 const confText = (label) => `${CONF_WORDS[label] ?? label} confidence`;
@@ -757,9 +761,9 @@ const EFFECT_WORDS = { allow: 'allowed', restrict: 'restricted', prohibit: 'not 
 function whyConfidence(o, e) {
   const price = e.inputs.priceCents.tag === 'owner-confirmed', units = e.inputs.unitsPerMonth.tag === 'owner-confirmed';
   const reasons = [];
-  if (!price && !units) reasons.push('price and bookings are Everyspace planning defaults, not market data');
-  else if (!price) reasons.push('the price is an Everyspace planning default, not market data');
-  else if (!units) reasons.push('the bookings are an Everyspace planning default, not market data');
+  if (!price && !units) reasons.push('price and bookings are default assumptions, not from local data');
+  else if (!price) reasons.push('the price is a default assumption, not from local data');
+  else if (!units) reasons.push('the bookings are a default assumption, not from local data');
   const f = o.feasibility;
   if (f.status === 'unknown') reasons.push('local rules were not checked');
   else if (f.rules.some((r) => !r.verified)) reasons.push('the local rule text is not yet verified');
@@ -855,7 +859,7 @@ function assumptionsHtml(o, e) {
         + (overridden ? ` <button class="btn sm ghost" id="ei-reset-${safeId(o.id)}-${key}" type="button" data-act="reset-input" data-oid="${esc(o.id)}" data-key="${key}" aria-label="Reset ${esc(INPUT_LABEL(key, o.unit))} to the planning default">Reset</button>` : '');
     return `<tr data-input="${key}"><th scope="row">${esc(INPUT_LABEL(key, o.unit))}</th>
       <td data-label="Value" class="num">${esc(inputValueText(key, s))}</td>
-      <td data-label="Where it came from">${badge(s.tag)}</td>
+      <td data-label="Where it came from">${badge(s.tag, s.source)}</td>
       <td data-label="Source">${s.tag === 'unavailable' ? '<span class="muted">—</span>' : esc(s.source)}${s.note ? `<div class="tiny muted">${esc(s.note)}</div>` : ''}</td>
       <td data-label="Confidence">${s.tag === 'unavailable' ? '<span class="muted">—</span>' : esc(confText(confidenceLabel(s.confidence)))}</td>
       <td data-label="Change">${actions}</td></tr>`;
@@ -989,7 +993,7 @@ function rankTable(rows, id, caption) {
       gross = '<span class="muted">—</span>';
       off = `${esc(r.notPermitted?.reason ?? 'Not permitted by the local rules on file')} ${sourceLink(r.notPermitted)}`;
     }
-    const sure = `${esc(CONF_WORDS[r.confidenceLabel] ?? r.confidenceLabel)}${r.defaults.length && r.status !== 'not_permitted' ? `<div class="tiny muted">Planning defaults: ${esc(r.defaults.join(', '))}</div>` : ''}`;
+    const sure = `${esc(CONF_WORDS[r.confidenceLabel] ?? r.confidenceLabel)}${r.defaults.length && r.status !== 'not_permitted' ? `<div class="tiny muted">Default assumptions (not from local data): ${esc(r.defaults.join(', '))}</div>` : ''}`;
     return `<tr data-rank-row="${esc(r.id)}" data-status="${esc(r.status)}"${r.netCentsPerYear !== null ? ` data-net-cents="${r.netCentsPerYear}"` : ''}>
       <th scope="row">${r.status === 'estimated' ? `${i + 1}. ` : ''}${esc(r.label)}<div>${rule}</div></th>
       <td data-label="Net a year">${net}</td><td data-label="Gross a year">${gross}</td><td data-label="Taken off, and why">${off}</td><td data-label="How sure">${sure}</td></tr>`;
@@ -1102,7 +1106,7 @@ function earnHtml(view) {
   const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
   const caution = verifiedLine + (S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
     : `${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
-  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> Prices and bookings are Everyspace planning defaults unless you enter your own.</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
+  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> Prices and bookings are default assumptions, not from local data, unless you enter your own.</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
   const includedIds = new Set(opt.selected), investmentIds = new Set(opt.investments);
   const otherIdeas = opps.filter((o) => !includedIds.has(o.id) && !investmentIds.has(o.id));
   const notPermitted = otherIdeas.filter((o) => estimates[o.id].prohibited);

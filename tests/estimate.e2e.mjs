@@ -265,7 +265,7 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   assert.equal(await page.locator('#view-property [data-opp-card], #view-property .scen, #view-property #plan-note, #view-property #combo-selected').count(), 0);
   await toEarn(page);
   await openAll(page);
-  assert.equal(await text(page, '#plan-note'), 'These are planning estimates, not promises. Prices and bookings are Everyspace planning defaults unless you enter your own.');
+  assert.equal(await text(page, '#plan-note'), 'These are planning estimates, not promises. Prices and bookings are default assumptions, not from local data, unless you enter your own.');
   const body = (await page.locator('body').innerText()).toLowerCase();
   assert.equal(/you will (earn|make|get)/.test(body), false, '"you will earn" never appears');
   assert.match(body, /could|estimate|planning/);
@@ -279,10 +279,10 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   await ensureOpen(page, 'bd-pool');
   assert.match(await text(page, 'details[data-dk="bd-pool"]'), /Gross income.*Listing-site fees.*Cleaning.*Net income/);
   await ensureOpen(page, 'as-pool');
-  assert.match(await text(page, 'details[data-dk="as-pool"]'), /Price per hour.*Estimated.*Everyspace planning default \(uncited\)/);
+  assert.match(await text(page, 'details[data-dk="as-pool"]'), /Price per hour.*Default assumption.*Default assumption — not from local data/);
   assert.equal(await page.locator('table[data-assumptions="pool"] tbody tr').count(), 12);
   assert.match(await text(page, '[data-opp-card="pool"]'), /Local rules not checked — confirm with your city/);
-  assert.match(await text(page, '[data-opp-card="pool"] [data-confidence]'), /^How sure we are: low\. Price and bookings are Everyspace planning defaults, not market data/);
+  assert.match(await text(page, '[data-opp-card="pool"] [data-confidence]'), /^How sure we are: low\. Price and bookings are default assumptions, not from local data/);
   assert.match(await text(page, '#h-incl'), /Included in this total/);
   assert.equal(await text(page, '#h-inv'), 'Needs a permit or building work');
   assert.match(await text(page, '[data-opp-card="entire_home"]'), /Allowed with conditions/);

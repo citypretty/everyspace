@@ -38,7 +38,7 @@ test('defaultInputs: price and volume copied from TYPICAL / estimateItem, tagged
   const i = defaultInputs(home(), null);
   assert.equal(i.priceCents.value, 18000); // TYPICAL.entire_home.daily = $180
   assert.equal(i.priceCents.tag, 'estimated');
-  assert.equal(i.priceCents.source, 'Everyspace planning default (uncited)');
+  assert.equal(i.priceCents.source, 'Default assumption — not from local data');
   assert.equal(i.priceCents.confidence, 0.2);
   assert.match(i.priceCents.method, /index\.html:5299 TYPICAL/);
   assert.equal(i.unitsPerMonth.value, 16); // USE.nightly[1]

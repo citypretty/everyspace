@@ -3,7 +3,7 @@
 //
 // NONE OF THESE NUMBERS ARE MARKET DATA. They are Everyspace planning defaults copied verbatim from tables that
 // already exist in everyspace-demo index.html, which carry no citation. Every value is tagged 'estimated', source
-// 'Everyspace planning default (uncited)', and can be overridden by the owner. A category/unit with no entry here
+// 'Default assumption — not from local data' (shown that way to owners; never called an estimate of the market), and can be overridden by the owner. A category/unit with no entry here
 // has no default, and the revenue model reports that input as 'unavailable' (never 0).
 //
 //  - Prices: everyspace-demo index.html TYPICAL (lines 5298-5313; rows 5299-5312), in dollars per term; confidence 0.2.
@@ -20,7 +20,7 @@
 //      Gear rents `gearDays` days a month in season for SEASON months (everyspace-demo index.html:17612), averaged over 12 months
 //      exactly as estimateItem does (`u * rate * season / 12`).
 
-export const DEFAULT_SOURCE = 'Everyspace planning default (uncited)';
+export const DEFAULT_SOURCE = 'Default assumption — not from local data';
 export const PRICE_CONFIDENCE = 0.2;
 export const VOLUME_CONFIDENCE = 0.15;
 

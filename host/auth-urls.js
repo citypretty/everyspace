@@ -6,7 +6,8 @@
 (function (root) {
   'use strict';
   var CANONICAL_BASE = 'https://citypretty.github.io/everyspace/';
-  var PRODUCTION_HOSTS = ['citypretty.github.io', 'everyspace-theta.vercel.app'];
+  // www.milessilverman.com/everyspace/ passes GitHub Pages through (README), so it is the same site.
+  var PRODUCTION_HOSTS = ['citypretty.github.io', 'everyspace-theta.vercel.app', 'www.milessilverman.com'];
   // loc: a Location-like object { hostname, origin, protocol, host, pathname }.
   function siteBase(loc) {
     if (PRODUCTION_HOSTS.indexOf(loc.hostname) !== -1) return CANONICAL_BASE;

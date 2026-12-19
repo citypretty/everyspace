@@ -82,7 +82,7 @@ test('email links point at the canonical site from both production hosts, and at
   const ctx = {}; vm.runInNewContext(read('host/auth-urls.js'), { globalThis: ctx, window: ctx });
   const A = ctx.EverySpaceAuthUrls; const at = (href) => { const u = new URL(href); return A.authUrls({ hostname: u.hostname, origin: u.origin, protocol: u.protocol, host: u.host, pathname: u.pathname }); };
   assert.equal(A.CANONICAL_BASE, 'https://citypretty.github.io/everyspace/');
-  for (const h of ['https://citypretty.github.io/everyspace/host/', 'https://everyspace-theta.vercel.app/host/', 'https://everyspace-theta.vercel.app/host/reset/']) {
+  for (const h of ['https://citypretty.github.io/everyspace/host/', 'https://everyspace-theta.vercel.app/host/', 'https://everyspace-theta.vercel.app/host/reset/', 'https://www.milessilverman.com/everyspace/host/']) {
     assert.deepEqual({ ...at(h) }, { base: A.CANONICAL_BASE, console: A.CANONICAL_BASE + 'host/', reset: A.CANONICAL_BASE + 'host/reset/' });
   }
   assert.equal(at('http://127.0.0.1:9991/everyspace/host/').reset, 'http://127.0.0.1:9991/everyspace/host/reset/');

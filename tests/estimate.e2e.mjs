@@ -444,6 +444,41 @@ await scenario('candidates: "None of these" -> the list keeps what was found, an
   await assertMatchesCore(page, corePipeline(p), 'manual after candidates');
 });
 
+await scenario('unchecked-rules warning box shows the warning colour in light and dark', async (page) => {
+  await page.goto(URL_PAGE);
+  await search(page, FAIL);
+  await page.waitForSelector('#not-found');
+  await page.click('#own-house');
+  await typeFact(page, 'bedrooms', 3);
+  await typeFact(page, 'yard_area_sqft', 800);
+  await toEarn(page);
+  await page.waitForSelector('#rules-not-applied');
+  const probe = () => page.evaluate(() => {
+    const box = document.querySelector('#rules-not-applied');
+    const cs = getComputedStyle(box);
+    // any CSS colour (rgb(), color(srgb ...), color-mix results) -> 8-bit rgba, by painting one pixel
+    const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    const rgb = (c) => { g.clearRect(0, 0, 1, 1); g.fillStyle = '#000'; g.fillStyle = c; g.fillRect(0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 }; };
+    // composite the (possibly translucent) fill over the page surface behind it
+    let bg = { r: 0, g: 0, b: 0 }; let el = box.parentElement;
+    const layers = [];
+    for (let e = box; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a > 0) layers.push(c); }
+    layers.reverse();
+    for (const c of layers) bg = { r: bg.r * (1 - c.a) + c.r * c.a, g: bg.g * (1 - c.a) + c.g * c.a, b: bg.b * (1 - c.a) + c.b * c.a };
+    const text = rgb(getComputedStyle(box.querySelector('strong')).color);
+    return { bg, text, border: cs.borderTopColor };
+  });
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(80);
+    const { bg } = await probe();
+    // a warning colour is clearly red: red channel well above green and blue (a grey fill has all three nearly equal)
+    const spread = bg.r - Math.max(bg.g, bg.b);
+    assert.ok(spread >= 12, `${scheme}: the warning fill must be visibly red-tinted, got rgb(${bg.r.toFixed(0)}, ${bg.g.toFixed(0)}, ${bg.b.toFixed(0)})`);
+    if (process.env.ES_SHOTS) await page.locator('#rules-not-applied').screenshot({ path: `${process.env.ES_SHOTS}/warning-box-${scheme}-${process.env.ES_TAG ?? 'x'}.png` });
+  }
+}, { width: 1280, height: 900 }, 1, /status of 503/);
 await scenario('nothing found: one sentence, empty list, owner basics still give estimates equal to core', async (page, rec) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);

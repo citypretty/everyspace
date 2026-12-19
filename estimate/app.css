@@ -517,3 +517,27 @@ main.wrap:has(> #view-earn:not([hidden])) {
 .earn-handoff h2 { font-size: 1.25rem; }
 .earn-handoff p { margin-top: .25rem; max-width: 60ch; }
 .earn-handoff .btn { flex: none; min-height: 2.75rem; text-decoration: none; }
+
+/* ---- legal net income: "Do you live here?", the second case, limits applied, the ranking ---- */
+.earn-residence fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.earn-residence legend { padding: 0; font-size: 1rem; margin-bottom: 4px; }
+.earn-residence .stack { gap: 6px; margin-top: 8px; }
+.earn-residence select { max-width: 28rem; }
+.headline-case { font-weight: 700; color: var(--ink-2); margin-top: 6px; }
+.earn-total .headline.sub strong { font-size: clamp(1.375rem, 5vw, 2rem); color: var(--ink-2); }
+.earn-total .headline.sub.none { font-size: 1rem; }
+.limits { margin-top: 8px; }
+.limits li + li, table.rank li + li { margin-top: 3px; }
+.not-permitted strong { color: var(--bad); }
+table.rank { font-size: 13px; }
+table.rank th, table.rank td { padding: 8px; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+table.rank tbody th { font-weight: 700; min-width: 9rem; }
+table.rank tbody th .chip { margin-top: 4px; white-space: normal; }
+table.rank td:nth-child(2) strong, table.rank td:nth-child(3) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_input"] th { color: var(--ink-2); }
+.rank-caption { caption-side: top; text-align: left; font-weight: 700; padding: 12px 0 6px; }
+@media (max-width: 680px) {
+  table.rank colgroup { display: none; }
+  table.rank caption { display: block; width: 100%; }
+  table.rank tbody th { min-width: 0; }
+}

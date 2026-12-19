@@ -266,7 +266,9 @@ function rankRow(o, e, scenario) {
         : f.status === 'restricted' ? 'allowed_with_limits' : 'allowed';
   const rulesText = {
     not_permitted: 'Not permitted here',
-    unknown: f.note ?? 'Local rules not on file for this place',
+    unknown: o.stay === 'mid' || o.stay === 'lease'
+      ? ((f.setAside ?? []).length ? 'Short-term rental rules do not apply (over 30 days). Rules for longer stays and leases are not on file.' : 'Local rules not on file for this place')
+      : f.note ?? 'Local rules not on file for this place',
     not_verified: 'Local rule text not verified yet: check with your city',
     allowed_with_limits: 'Allowed with the verified limits shown',
     allowed: 'Allowed under the verified rules on file',

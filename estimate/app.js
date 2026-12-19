@@ -10,7 +10,8 @@ import { createProfile } from '../core/profile.js';
 import { confidenceLabel } from '../core/provenance.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
-import { optimize, GOALS } from '../core/optimizer.js';
+import { GOALS } from '../core/optimizer.js';
+import { legalCase, withRulePlace, RULE_PLACES, primaryResidenceRule } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
 import { initLotMap } from './lot-map.js';
@@ -162,6 +163,7 @@ const S = {
   base: null, extra: {}, owner: {}, profile: null, loading: new Set(), notFound: false, hints: {},
   includeInvestments: false, overrides: {}, editInput: null,
   goal: 'max_net_income', maxUpfront: '', noStrangers: false, onlyKnownRules: false,
+  residence: null, rulePlace: '', // "Do you live here?": 'yes' | 'no' | null (not answered or skipped: both cases are shown); the place of rules an owner with no looked-up place chose
   open: new Set(), focusId: null, error: '', limiter: { lastAt: null }, keepStatus: false,
   page: 'property', // which of the two views is showing: 'property' | 'earn' (the same document; the History API links them)
   unit: null, wholeBuilding: false, ownerType: null, roofType: null, unitAsk: null, parcelApn: null, afterBack: null, // condo and building owners: the unit, "I own the whole building", what the owner says they own, the roof type, the open unit question
@@ -332,7 +334,7 @@ function resetSession() {
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
-  S.path = ''; S.countyMatched = ''; S.picked = null;
+  S.path = ''; S.countyMatched = ''; S.picked = null; S.residence = null; S.rulePlace = '';
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
 }
@@ -443,7 +445,8 @@ noteSource();
 let countedRun = -1; // one anonymous count per estimate shown, never per edit
 function compute() {
   const now = nowIso();
-  const profile = S.profile;
+  // an owner with no looked-up place (typed details themselves) may say which verified rules apply; a looked-up place always wins
+  const profile = withRulePlace(S.profile, S.rulePlace, now);
   let opps = identifyOpportunities(profile, { now, includeInvestmentIdeas: S.includeInvestments });
   if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(opps.map((o) => o.categoryKey)); }
   const view = viewNow().view;
@@ -456,23 +459,21 @@ function compute() {
   const hold = view === 'building' && !unitsSaid ? opps.filter(isUnitOption) : [];
   if (hold.length) opps = opps.filter((o) => !isUnitOption(o));
   if (view === 'building' && unitsSaid && profile.attributes.units_available_to_rent.value === 0) opps = opps.filter((o) => !isUnitOption(o));
-  /** @type {Record<string, any>} */
-  const estimates = {};
-  for (const o of opps) {
-    let inputs = defaultInputs(o, profile);
-    const ov = S.overrides[o.id];
-    if (ov && Object.keys(ov).length) {
-      try { inputs = withOverrides(inputs, ov, now); } catch (e) { S.error = 'That value could not be used. Check it and try again.'; delete S.overrides[o.id]; }
-    }
-    estimates[o.id] = estimateOpportunity(o, inputs);
-  }
   const constraints = { allowUnknownRegulatory: !S.onlyKnownRules, resourceCapacity: defaultResourceCapacity(profile) };
   if (S.noStrangers) constraints.noStrangersInHome = true;
   const mu = parseFloat(S.maxUpfront);
   if (S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0) constraints.maxUpfrontCents = Math.round(mu * 100); // dollars typed by the owner -> cents
-  const opt = optimize(opps, estimates, { goal: S.goal, scenario: 'baseline', constraints });
-  const byId = Object.fromEntries(opps.map((o) => [o.id, o]));
-  return { now, opps, estimates, opt, byId, view, hoa, hoaBlocked, hold };
+  // all numbers come from core/legal-income.js: stay lengths, "Do you live here?", the verified caps, taxes and fees, the ranking.
+  // Not answered: the page shows the "you live here" case in full and the "you do not live here" case beside it.
+  const caseOf = (residence) => legalCase(profile, opps, { now, residence, overrides: S.overrides, goal: S.goal, scenario: 'baseline', constraints });
+  const main = caseOf(S.residence === 'no' ? 'no' : 'yes');
+  for (const id of main.badOverrides) { S.error = 'That value could not be used. Check it and try again.'; delete S.overrides[id]; }
+  const residenceMatters = main.opps.some((o) => primaryResidenceRule(o));
+  const other = S.residence === null && residenceMatters ? caseOf('no') : null;
+  const byId = Object.fromEntries(main.opps.map((o) => [o.id, o]));
+  const places = [...new Set(main.opps.flatMap((o) => (o.feasibility.rules ?? []).filter((r) => r.verified && r.place).map((r) => r.place)))];
+  const placeKnown = hasValue(S.profile.attributes.jurisdiction);
+  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa, hoaBlocked, hold, other, residenceMatters, places, placeKnown };
 }
 /** The option that rents out the units of a building: it needs the owner's "how many units could you offer". */
 function isUnitOption(o) { return Boolean(o.quantityNeeded) || o.id === 'apartment_unit' || o.quantityKind === 'units'; }
@@ -928,6 +929,7 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
   const range = e.available ? `<p class="range" data-range="${esc(o.id)}">About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>` : '';
   const inner = `<div class="earn-details-body">
     <div class="chips"><span class="chip">${basis}</span> ${ruleHtml(o)}</div>
+    ${limitsHtml(o, e)}
     ${e.available ? `${scenarioTable(o, e)}<p class="why small" data-confidence="${esc(e.confidenceLabel)}">${esc(whyConfidence(o, e))}</p>` : ''}
     ${notes}
     ${assumptionsHtml(o, e)}
@@ -938,11 +940,95 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
       ${q > 1 ? `<p class="qty" data-qty="${esc(o.id)}">${esc(quantityWords(o))}</p>` : ''}
       ${range}${perUnit}${hoaCheck}
       ${suffix ? `<p class="small muted">${basis}</p>` : ''}
-      ${reason ? `<p class="small muted reason" data-rejected="${esc(o.id)}">${esc(reason)}</p>` : ''}
+      ${e.prohibited ? `<p class="small reason not-permitted" data-not-permitted="${esc(o.id)}">${/^Not permitted/.test(e.prohibited.reason) ? `<strong>${esc(e.prohibited.reason.split(':')[0])}:</strong>${esc(e.prohibited.reason.slice(e.prohibited.reason.indexOf(':') + 1))}` : `<strong>Not permitted.</strong> ${esc(e.prohibited.reason)}`} ${sourceLink(e.prohibited)}</p>`
+        : reason ? `<p class="small muted reason" data-rejected="${esc(o.id)}">${esc(reason)}</p>` : ''}
     </div>
     ${e.available ? '' : needHtml(o, e)}
     ${dKey(`det-${o.id}`, 'Details', inner, false, 'opp-details')}
   </article>`;
+}
+
+
+/** "(source)" with a link when the source has an official web address. */
+function sourceLink(x) {
+  if (!x) return '';
+  const url = x.sourceUrl && /^https?:\/\//.test(x.sourceUrl) ? x.sourceUrl : null;
+  const name = esc(x.source ?? 'source');
+  // a rule with an official page: a short "source" link (the full citation is its title and is read out); otherwise the citation itself
+  return `<span class="muted">(${url ? `<a href="${esc(url)}" rel="noopener noreferrer" title="${name}" aria-label="Source: ${name}">source</a>` : name})</span>`;
+}
+/** The verified local limits this estimate applied (night cap, occupancy tax, registration, per-night fee), each with its source. */
+function limitsHtml(o, e) {
+  const list = (e.appliedLimits ?? []).filter((l) => l.kind !== 'prohibition');
+  if (!list.length) return '';
+  const cap = list.find((l) => l.kind === 'annual_cap');
+  const b = e.scenarios?.baseline;
+  const capLine = cap && b && b.uncappedUnitsPerYear > b.unitsPerYear ? ` In the baseline that is ${nf.format(b.unitsPerYear)} of the ${nf.format(b.uncappedUnitsPerYear)} nights the planning default would sell.` : '';
+  return `<div class="limits small" data-limits="${esc(o.id)}"><strong>Local limits applied (verified rules):</strong><ul class="plain">${list.map((l) => `<li data-limit="${esc(l.kind)}">${esc(l.label)}.${l.kind === 'annual_cap' ? esc(capLine) : ''} ${sourceLink(l)}${l.quote ? ` <span class="muted tiny">Rule text: “${esc(l.quote)}”</span>` : ''}</li>`).join('')}</ul></div>`;
+}
+
+// ---- "Do you live here?" and the ranking of every option by net income ---------------------------------------------
+const RESIDENCE_CHOICES = [['yes', 'Yes, it is my primary residence'], ['no', 'No, it is an investment or a second home'], ['skip', 'Skip: show both']];
+function residenceHtml(view) {
+  const cur = S.residence ?? 'skip';
+  const radios = RESIDENCE_CHOICES.map(([v, label]) => `<label class="check" for="residence-${v}"><input type="radio" name="residence" id="residence-${v}" value="${v}" data-change="residence"${cur === v ? ' checked' : ''}>${esc(label)}</label>`).join('');
+  const place = view.placeKnown ? '' : `<label class="f" for="rules-place" style="margin-top:10px">Which local rules apply?
+      <select id="rules-place" data-change="rulePlace" aria-describedby="rules-place-help">
+        <option value=""${S.rulePlace === '' ? ' selected' : ''}>Not chosen (rules not checked)</option>
+        ${RULE_PLACES.map((p) => `<option value="${esc(p.id)}"${S.rulePlace === p.id ? ' selected' : ''}>${esc(p.label)}</option>`).join('')}
+        <option value="other"${S.rulePlace === 'other' ? ' selected' : ''}>Somewhere else (rules not on file)</option>
+      </select></label>
+      <p class="tiny muted" id="rules-place-help">We did not look up an address, so we do not know the place. Only these places have verified rules on file.</p>`;
+  return `<section class="card earn-residence" id="residence" aria-labelledby="h-residence">
+    <fieldset><legend id="h-residence"><strong>Do you live here?</strong></legend>
+      <p class="small muted" id="residence-help">This decides what is legal. Where the verified rules on file apply (City of Los Angeles: more than 6 months a year; unincorporated Los Angeles County: 275 days or more), stays of 30 days or less are allowed only in the host's own primary residence.${view.residenceMatters ? '' : ' No verified rule on file for this place depends on your answer.'}</p>
+      <div class="stack" role="radiogroup" aria-describedby="residence-help">${radios}</div>
+    </fieldset>${place}
+  </section>`;
+}
+const RULE_CHIPS = { allowed_with_limits: ['ok', 'Allowed with limits'], allowed: ['ok', 'Allowed'], not_verified: ['warn', 'Rules not verified'], unknown: ['warn', 'Rules not on file'], not_permitted: ['bad', 'Not permitted'] };
+function rankTable(rows, id, caption) {
+  const body = rows.map((r, i) => {
+    const chip = RULE_CHIPS[r.rules] ?? RULE_CHIPS.unknown;
+    const rule = `<span class="chip ${chip[0]}">${esc(chip[1])}</span>${r.rules === 'unknown' || r.rules === 'not_verified' ? `<div class="tiny muted">${esc(r.rulesText)}</div>` : ''}`;
+    let net, gross, off;
+    if (r.status === 'estimated') {
+      net = `<strong>${money(r.netCentsPerYear)}</strong><div class="tiny muted">range ${money(r.netLowCentsPerYear)} to ${money(r.netHighCentsPerYear)}</div>${r.netIfTaxOnTopCentsPerYear !== null ? `<div class="tiny" data-tax-on-top="${r.netIfTaxOnTopCentsPerYear}">or ${money(r.netIfTaxOnTopCentsPerYear)} if the occupancy tax is added on top of your price (to verify)</div>` : ''}`;
+      gross = money(r.grossCentsPerYear);
+      const items = r.deductions.map((d) => `<li data-deduction="${esc(d.kind)}">${d.subtracted ? `−${money(d.cents)}` : `<span class="muted">${money(d.cents)} paid by the guest</span>`} ${esc(d.label)}${d.planningDefault ? ' <span class="muted">(unverified planning default from the Everyspace fee table)</span>' : ` ${sourceLink(d)}`}</li>`);
+      if (r.cap) items.unshift(`<li data-deduction="cap">${esc(r.cap.label)}: ${nf.format(r.cap.nights)} of ${nf.format(r.cap.uncapped)} nights ${sourceLink(r.cap)}</li>`);
+      off = items.length ? `<ul class="plain">${items.join('')}</ul>` : '<span class="muted">Nothing counted</span>';
+    } else if (r.status === 'needs_input') {
+      net = '<span class="muted">Not available yet</span>';
+      gross = '<span class="muted">—</span>';
+      off = `<span class="muted">${r.needs.includes('priceCents') ? 'No sourced price is on file: enter what you would charge' : 'Needs your numbers'} (see What to do next)</span>`;
+    } else {
+      net = '<strong>Not permitted</strong>';
+      gross = '<span class="muted">—</span>';
+      off = `${esc(r.notPermitted?.reason ?? 'Not permitted by the local rules on file')} ${sourceLink(r.notPermitted)}`;
+    }
+    const sure = `${esc(CONF_WORDS[r.confidenceLabel] ?? r.confidenceLabel)}${r.defaults.length && r.status !== 'not_permitted' ? `<div class="tiny muted">Planning defaults: ${esc(r.defaults.join(', '))}</div>` : ''}`;
+    return `<tr data-rank-row="${esc(r.id)}" data-status="${esc(r.status)}"${r.netCentsPerYear !== null ? ` data-net-cents="${r.netCentsPerYear}"` : ''}>
+      <th scope="row">${r.status === 'estimated' ? `${i + 1}. ` : ''}${esc(r.label)}<div>${rule}</div></th>
+      <td data-label="Net a year">${net}</td><td data-label="Gross a year">${gross}</td><td data-label="Taken off, and why">${off}</td><td data-label="How sure">${sure}</td></tr>`;
+  }).join('');
+  return `<div class="tablewrap"><table class="rank stack-sm" id="${id}"><caption class="rank-caption">${esc(caption)}</caption>
+    <colgroup><col style="width:22%"><col style="width:19%"><col style="width:10%"><col style="width:33%"><col style="width:16%"></colgroup>
+    <thead><tr><th scope="col">Option</th><th scope="col">Net a year</th><th scope="col">Gross a year</th><th scope="col">Taken off, and why</th><th scope="col">How sure</th></tr></thead>
+    <tbody>${body}</tbody></table></div>`;
+}
+function rankingHtml(view) {
+  if (!view.ranking.length) return '';
+  const main = S.residence === 'no' ? 'If you do not live here (an investment or second home)' : view.residenceMatters ? 'If you live here (your primary residence)' : 'All options';
+  const tables = view.other
+    ? rankTable(view.ranking, 'rank-main', main) + rankTable(view.other.ranking, 'rank-other', 'If you do not live here (an investment or second home)')
+    : rankTable(view.ranking, 'rank-main', main);
+  return `<section class="card earn-rank" id="ranking" aria-labelledby="h-rank">
+    <h2 id="h-rank">Every option, ranked by net income</h2>
+    <p class="small muted">Baseline scenario, a year, one option at a time (some cannot run together: the best combination is above). Each row lists what was taken off and where it comes from. Costs not listed (cleaning, utilities, insurance) are not included.</p>
+    ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? '<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent is on file, so they show a figure only once you enter your rent.</p>' : ''}
+    ${tables}
+  </section>`;
 }
 
 // ---- page 2: what it could earn -------------------------------------------------------------------------------------
@@ -989,16 +1075,28 @@ function controlsHtml() {
   </details>`;
 }
 
+const CASE_WORDS = { yes: 'You live here (your primary residence)', no: 'You do not live here (an investment or second home)', both: 'If you live here (your primary residence)' };
+function rangeOf(c) {
+  if (!c.opt.selected.length) return null;
+  const lo = summarize(c.estimates, c.opt.selected, 'conservative').noiCentsPerYear;
+  const hi = summarize(c.estimates, c.opt.selected, 'optimistic').noiCentsPerYear;
+  return hi > 0 ? { lo, hi } : null;
+}
 function earnHeadline(view, hasNextSteps) {
-  const { opt, estimates, opps, hoaBlocked } = view;
-  if (opt.selected.length) {
-    const lo = summarize(estimates, opt.selected, 'conservative').noiCentsPerYear;
-    const hi = summarize(estimates, opt.selected, 'optimistic').noiCentsPerYear;
-    if (hi > 0) {
-      return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>
-        <p class="headline" id="earn-headline" data-low-cents="${lo}" data-high-cents="${hi}"><strong>${money(lo)} to ${money(hi)}</strong> a year</p>
-        <p class="small muted">After the costs we could count.</p>`;
-    }
+  const { opps, hoaBlocked } = view;
+  const caseLine = view.residenceMatters ? `<p class="small headline-case" id="earn-case">${esc(CASE_WORDS[S.residence ?? 'both'])}</p>` : '';
+  const other = view.other ? (() => {
+    const r = rangeOf(view.other);
+    return `<p class="small headline-case" id="earn-case-other">If you do not live here (an investment or second home)</p>
+      ${r ? `<p class="headline sub" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>`
+        : '<p class="headline sub none" id="earn-headline-other" data-empty="true">No legal estimate yet</p>'}`;
+  })() : '';
+  const r = rangeOf(view);
+  if (r) {
+    return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}
+        <p class="headline" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}"><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
+        ${other}
+        <p class="small muted">After the costs and local rules we could count.</p>`;
   }
   if (hoaBlocked) {
     return `<p class="headline none" id="earn-headline" data-empty="true">No options fit your HOA's rules yet.</p>
@@ -1007,19 +1105,21 @@ function earnHeadline(view, hasNextSteps) {
   const message = hasNextSteps ? 'Answer a question below or add more property details.'
     : opps.length ? 'Review what matters to you below or add more property details.'
       : 'Add a few details on your property page to check for ideas.';
-  return `<p class="headline none" id="earn-headline" data-empty="true">No estimate yet</p><p class="small muted">${message}</p>`;
+  return `${caseLine}<p class="headline none" id="earn-headline" data-empty="true">No estimate yet</p><p class="small muted">${message}</p>${other}`;
 }
 
 function earnHtml(view) {
   const { opt, estimates, byId, opps, hold } = view;
   const err = S.error ? `<div class="callout bad" role="alert" id="input-error">${esc(S.error)}</div>` : '';
   S.error = '';
-  const caution = S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
-    : 'Local rules were not checked for the uses listed here. Confirm each one with your city before you start.';
+  const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
+  const caution = verifiedLine + (S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
+    : `${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
   const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> Prices and bookings are Everyspace planning defaults unless you enter your own.</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
   const includedIds = new Set(opt.selected), investmentIds = new Set(opt.investments);
   const otherIdeas = opps.filter((o) => !includedIds.has(o.id) && !investmentIds.has(o.id));
-  const waiting = otherIdeas.filter((o) => !estimates[o.id].available);
+  const notPermitted = otherIdeas.filter((o) => estimates[o.id].prohibited);
+  const waiting = otherIdeas.filter((o) => !estimates[o.id].available && !estimates[o.id].prohibited);
   const ready = otherIdeas.filter((o) => estimates[o.id].available);
   const rejected = new Map(opt.rejected.map(({ id, reason }) => [id, reason]));
   const heldQuestions = Q.heldHtml();
@@ -1042,21 +1142,28 @@ function earnHtml(view) {
     <p class="small muted">Outside this total</p>
     ${opt.investments.map((id) => earnCard(byId[id], estimates[id], { suffix: ' before start-up costs' })).join('')}
   </section>` : '';
+  const banned = notPermitted.length ? `<section class="card earn-group" aria-labelledby="h-banned" id="not-permitted">
+    <h2 id="h-banned">Not permitted here</h2>
+    <p class="small muted">No figure is shown for these: a verified local rule does not allow them${S.residence === 'no' ? ' for a home you do not live in' : ''}.</p>
+    ${notPermitted.map((o) => earnCard(o, estimates[o.id])).join('')}
+  </section>` : '';
   const address = S.profile.attributes.address;
   const street = hasValue(address) ? String(address.value).split(',')[0] : S.address;
   return `<div class="earn-page">
     <p>${BACK_LINK}</p>
     <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>
       ${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
+    ${residenceHtml(view)}
     <section class="card earn-overview" aria-label="Summary">
       <div class="earn-total">${earnHeadline(view, Boolean(nextSteps))}</div>
       ${included}
     </section>
     ${notice}
     ${err}
+    ${rankingHtml(view)}
     <div class="earn-columns">
       ${nextSteps ? `<section class="card earn-next" id="earn-next" aria-labelledby="h-next"><h2 id="h-next" tabindex="-1">What to do next</h2>${nextSteps}</section>` : ''}
-      ${other || permits ? `<div class="earn-ideas">${other}${permits}</div>` : ''}
+      ${other || permits || banned ? `<div class="earn-ideas">${other}${permits}${banned}</div>` : ''}
       <section class="card earn-group" id="worth-adding" aria-labelledby="h-worth" hidden></section>
       ${controlsHtml()}
     </div>
@@ -1073,12 +1180,12 @@ function hostHandoffHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   if (!address) return '';
-  const spaces = view.opt.selected.map((id) => `${id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
+  const spaces = view.opt.selected.map((id) => `${view.byId[id]?.baseId ?? id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
   // every idea that has a range and needs no permit or building work, with its yearly range in cents, so the Host Console
   // can point at the ones not added yet (the figures are the ones shown on this page, from core)
   const invest = new Set(view.opt.investments);
   const ideas = view.opps.filter((o) => !invest.has(o.id) && view.estimates[o.id]?.available)
-    .map((o) => `${o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
+    .map((o) => `${o.baseId ?? o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
   const listing = listingForHandoff();
   const status = listingNow();
   const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}`;
@@ -1461,6 +1568,8 @@ document.addEventListener('change', (ev) => {
     }
     else if (kind === 'noStrangers') S.noStrangers = t.checked;
     else if (kind === 'onlyKnown') S.onlyKnownRules = t.checked;
+    else if (kind === 'residence') { S.residence = t.value === 'yes' || t.value === 'no' ? t.value : null; S.focusId = t.id; }
+    else if (kind === 'rulePlace') { S.rulePlace = t.value; S.focusId = t.id; }
     renderAll();
   }, 0);
 });

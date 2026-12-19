@@ -74,6 +74,7 @@
  * @property {number} confidence  0..1; unverified rules cap this at 0.3
  * @property {string[]} requirements  e.g. 'Home-sharing registration number'
  * @property {string} [note]
+ * @property {Array<{ruleId:string, place:string|null, source:string|null, sourceUrl:string|null}>} [setAside]  stay-length options only: the short-stay rules that do not apply
  */
 
 /**

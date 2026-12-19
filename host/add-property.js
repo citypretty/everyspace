@@ -52,7 +52,8 @@ function recogniseByHost(text) {
 
 const clean = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const dollars = (cents) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+// a figure that is not a finite number is never shown as "$0" or "$NaN"
+const dollars = (cents) => (typeof cents === 'number' && Number.isFinite(cents) ? `$${Math.round(cents / 100).toLocaleString('en-US')}` : 'not available');
 
 /** "about $1,200 to $3,400 a year", or '' unless both ends exist and differ (a range is never shown as one number). */
 function rangeText(idea) {
@@ -125,14 +126,17 @@ function cleanNet(n) {
     netIfTaxOnTopCents: Number.isFinite(n.netIfTaxOnTopCents) ? n.netIfTaxOnTopCents : null,
     deductions: (Array.isArray(n.deductions) ? n.deductions : []).filter((d) => d && Number.isFinite(d.cents)).map((d) => ({
       kind: clean(d.kind, 30), label: clean(d.label, 300), cents: d.cents, subtracted: d.subtracted !== false, toVerify: d.toVerify === true, planningDefault: d.planningDefault === true, ...src(d) })),
-    cap: n.cap && Number.isFinite(n.cap.nights) ? { nights: n.cap.nights, uncapped: Number.isFinite(n.cap.uncapped) ? n.cap.uncapped : n.cap.nights, label: clean(n.cap.label, 300), ...src(n.cap) } : null,
+    cap: n.cap && Number.isFinite(n.cap.nights) ? { nights: n.cap.nights, uncapped: Number.isFinite(n.cap.uncapped) ? n.cap.uncapped : n.cap.nights, label: clean(n.cap.label, 300), ...src(n.cap),
+      ...(Number.isInteger(n.cap.quantity) && n.cap.quantity > 1 && Number.isFinite(n.cap.perUnitNights) ? { quantity: n.cap.quantity, perUnitNights: n.cap.perUnitNights, perUnitUncapped: Number.isFinite(n.cap.perUnitUncapped) ? n.cap.perUnitUncapped : n.cap.perUnitNights } : {}) } : null,
+    notIncluded: Array.isArray(n.notIncluded) ? n.notIncluded.map((t) => clean(t, 120)).filter(Boolean) : [],
+    notAvailable: n.notAvailable ? clean(n.notAvailable, 200) : null,
     notPermitted: n.notPermitted ? { reason: clean(n.notPermitted.reason, 400), ...src(n.notPermitted) } : null,
     ifNotLiving: cleanSide(n.ifNotLiving),
   };
 }
 function cleanIncome(x) {
   if (!x || typeof x !== 'object' || x.error === true) return null;
-  return { residenceMatters: x.residenceMatters === true, askPlace: x.askPlace === true, rulesApplied: x.rulesApplied === true,
+  return { residenceMatters: x.residenceMatters === true, askPlace: x.askPlace === true, rulesApplied: x.rulesApplied === true, anyUnchecked: x.anyUnchecked === true,
     places: Array.isArray(x.places) ? x.places.map((p) => clean(p, 80)) : [],
     placeChoices: (Array.isArray(x.placeChoices) ? x.placeChoices : []).filter((c) => c && c.id && c.label).map((c) => ({ id: clean(c.id, 60), label: clean(c.label, 80) })) };
 }
@@ -143,7 +147,7 @@ function readFindings(result) {
   for (const i of Array.isArray(result?.ideas) ? result.ideas : []) {
     if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
     ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, stay: i.stay === 'mid' || i.stay === 'lease' ? i.stay : null, why: clean(i.why, 240),
-      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net) });
+      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net), rulesApplied: i.rulesApplied === true });
   }
   return { facts, ideas, income: cleanIncome(result?.income) };
 }
@@ -492,7 +496,10 @@ export function mountAddProperty(root, deps) {
       place: { address: street || null, city: city || null, state: state || null, zip: zip || null, title: street },
       about,
       spaces, links,
-      ideas: S.ideas.filter((i) => i.lowCents !== null && i.highCents !== null).map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents })),
+      // only figures the scan worked out here; each keeps whether local rules were applied to it, so the assistant can say so
+      ideas: S.ideas.filter((i) => i.lowCents !== null && i.highCents !== null && (!i.net || i.net.status === 'estimated'))
+        .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true })),
+      scanned: Boolean(S.result),
     };
   }
 
@@ -632,20 +639,26 @@ export function mountAddProperty(root, deps) {
         return out;
       }
       if (n.status === 'needs_input') {
-        out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'no-figure' }, `No figure yet: no sourced price is on file for this. ${n.rules === 'unknown' || n.rules === 'not_verified' ? rulesWords : ''}`.trim()));
+        out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'no-figure' }, n.notAvailable ? `No figure: not available. ${n.notAvailable}.`
+          : `No figure yet: no sourced price is on file for this. ${n.rules === 'unknown' || n.rules === 'not_verified' ? rulesWords : ''}`.trim()));
         return out;
       }
+      // a figure no verified local rule was applied to: said next to it, not only inside the details
+      if (!idea.rulesApplied) out.push(h('p', { class: 'ap-warn', 'data-ap': 'idea-rules-not-applied' }, `Local rules were NOT applied to this figure. ${n.rules === 'unknown' || n.rules === 'not_verified' ? rulesWords : 'The address did not say which local rules apply: choose the place above.'}`));
       const open = S.openMoney.has(idea.key);
       const list = h('ul', { class: 'ap-money' });
       if (n.grossCents !== null) list.append(h('li', {}, `Gross ${dollars(n.grossCents)} a year`));
-      if (n.cap) list.append(h('li', { 'data-ded': 'cap' }, `${n.cap.label}: ${plural(n.cap.nights, 'night')} of ${n.cap.uncapped}.`, ...sourceOf(n.cap)));
+      if (n.cap) list.append(h('li', { 'data-ded': 'cap' }, n.cap.quantity
+        ? `${n.cap.label}: ${plural(n.cap.perUnitNights, 'night')} of ${n.cap.perUnitUncapped} for each unit, ${n.cap.nights} of ${n.cap.uncapped} in all.`
+        : `${n.cap.label}: ${plural(n.cap.nights, 'night')} of ${n.cap.uncapped}.`, ...sourceOf(n.cap)));
       for (const d of n.deductions) {
         list.append(h('li', { 'data-ded': d.kind },
           d.subtracted ? `−${dollars(d.cents)} ` : `${dollars(d.cents)} paid by the guest, not taken from you: `, d.label,
           ...(d.planningDefault ? [' (unverified Everyspace planning default)'] : sourceOf(d)), d.toVerify ? ' To verify.' : ''));
       }
       if (!n.deductions.length && !n.cap) list.append(h('li', {}, 'No rule on file takes anything off.'));
-      list.append(h('li', { class: 'ap-money-net' }, h('strong', {}, `Net ${dollars(n.netCents ?? 0)} a year`), ' (the range above is the cautious to the hopeful case).'));
+      for (const t of n.notIncluded) list.append(h('li', { 'data-ded': 'not-included' }, `${t}.`));
+      list.append(h('li', { class: 'ap-money-net' }, h('strong', {}, `Net ${dollars(n.netCents)} a year`), ' (the range above is the cautious to the hopeful case).'));
       if (n.netIfTaxOnTopCents !== null) list.append(h('li', {}, `Or ${dollars(n.netIfTaxOnTopCents)} if the occupancy tax is added on top of your price (to verify).`));
       const det = h('details', { class: 'ap-moneyd', 'data-ap': 'how' },
         h('summary', {}, 'How this net is worked out'), list,
@@ -655,7 +668,7 @@ export function mountAddProperty(root, deps) {
       out.push(det);
       const alt = n.ifNotLiving;
       if (alt && alt.status === 'not_permitted') out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'if-not-living' }, h('strong', {}, 'If you do not live here: not permitted. '), String(alt.reason).replace(/^Not permitted because /i, 'Because '), ...(alt.source ? sourceOf(alt) : [])));
-      else if (alt && alt.status === 'estimated') out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'if-not-living' }, `If you do not live here: about ${dollars(alt.lowCents)} to ${dollars(alt.highCents)} a year.`));
+      else if (alt && alt.status === 'estimated') out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'if-not-living' }, `If you do not live here: about ${dollars(alt.lowCents)} to ${dollars(alt.highCents)} a year.${idea.rulesApplied ? '' : ' Local rules were NOT applied to this figure either.'}`));
       return out;
     }
     function ideaCard(idea) {
@@ -716,7 +729,7 @@ export function mountAddProperty(root, deps) {
       placeField, placeNote,
       // what the estimate carried over besides the answers above, so the figures here are explained, not silently different
       ...((Array.isArray(deps.prefill?.assumptionNotes) ? deps.prefill.assumptionNotes : []).length
-        ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-settings' }, `Carried over from your estimate: ${deps.prefill.assumptionNotes.map((t) => clean(t, 120)).join('; ')}.`)] : []));
+        ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-settings' }, `From your estimate: ${deps.prefill.assumptionNotes.map((t) => clean(t, 600)).join('; ')}.`)] : []));
     function syncIncome() {
       const inc = S.income;
       incomeBox.hidden = !inc;
@@ -727,9 +740,15 @@ export function mountAddProperty(root, deps) {
         placeSelect.replaceChildren(h('option', { value: '' }, 'Not chosen (rules not checked)'), ...inc.placeChoices.map((c) => h('option', { value: c.id }, c.label)), h('option', { value: 'other' }, 'Somewhere else (rules not on file)'));
       }
       placeSelect.value = S.rulePlace;
-      const unchecked = inc.askPlace && S.rulePlace === '';
+      // shown whenever any figure below carries no local rules: no place chosen, "somewhere else", a place with no rules on file, a lease
+      const unchosen = inc.askPlace && S.rulePlace === '';
+      const unchecked = unchosen || inc.anyUnchecked;
       placeNote.hidden = !unchecked;
-      writeText(placeNote, unchecked ? 'Local rules were NOT applied to these figures. In a place with short-term rental rules the real figure may be much lower, or not permitted. Choose the place above.' : '');
+      writeText(placeNote, !unchecked ? '' : unchosen
+        ? 'Local rules were NOT applied to these figures. In a place with short-term rental rules the real figure may be much lower, or not permitted. Choose the place above.'
+        : inc.places.length
+          ? 'Local rules were NOT applied to some figures below (each one is marked). Check the rules for those before you rely on them.'
+          : 'Local rules were NOT applied to these figures: no verified rules for this place are on file here. In a place with short-term rental rules the real figure may be much lower, or not permitted.');
     }
 
     function syncFindings() {

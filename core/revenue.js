@@ -377,7 +377,8 @@ export function quantityOf(q, who = 'quantity') {
 
 const MONEY_KEYS = /** @type {const} */ (['grossCentsPerMonth', 'platformFeeCentsPerMonth', 'cleaningCentsPerMonth', 'utilitiesCentsPerMonth', 'insuranceCentsPerMonth',
   'taxAndPermitCentsPerMonth', 'noiCentsPerMonth', 'grossCentsPerYear', 'noiCentsPerYear', 'upfrontCents',
-  'platformFeeCentsPerYear', 'occupancyTaxCentsPerYear', 'permitCentsPerYearCharged', 'perNightFeeCentsPerYear', 'guestPaysCentsPerYear', 'noiIfTaxOnTopCentsPerYear']);
+  'platformFeeCentsPerYear', 'occupancyTaxCentsPerYear', 'permitCentsPerYearCharged', 'perNightFeeCentsPerYear', 'guestPaysCentsPerYear', 'noiIfTaxOnTopCentsPerYear',
+  'cleaningCentsPerYear', 'utilitiesCentsPerYear', 'insuranceCentsPerYear']);
 /** Counts (not money) that also scale with the number of identical units. */
 const COUNT_KEYS = /** @type {const} */ (['unitsPerYear', 'uncappedUnitsPerYear']);
 
@@ -473,6 +474,9 @@ function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0, tax
       unitsPerYear: round6(units),
       uncappedUnitsPerYear: round6(rawTotal),
       platformFeeCentsPerYear: fee,
+      cleaningCentsPerYear: clean,
+      utilitiesCentsPerYear: utilities * 12,
+      insuranceCentsPerYear: insurance * 12,
       occupancyTaxCentsPerYear: tot,
       taxBorneBy: borne,
       permitCentsPerYearCharged: permitY,
@@ -525,6 +529,10 @@ export function estimateOpportunity(opportunity, inputs) {
   const canReplace = (/** @type {Sourced<any>} */ s) => s.tag === 'unavailable' || (s.tag === 'estimated' && s.source === DEFAULT_SOURCE);
   if (effects.taxRate && canReplace(used.taxRate)) used.taxRate = sourcedTax(effects.taxRate);
   if (effects.permitCentsPerYear && canReplace(used.permitCentsPerYear)) used.permitCentsPerYear = sourcedPermit(effects.permitCentsPerYear);
+  // An owner who types the very rate or fee the verified rule already sets has confirmed the rule, not replaced it: the rule's own
+  // value, source and (for the tax) who pays it stay. Otherwise the same 12% guest-paid County tax would turn into a cost to the host.
+  if (effects.taxRate && used.taxRate.tag === 'owner-confirmed' && used.taxRate.value === effects.taxRate.value) used.taxRate = sourcedTax(effects.taxRate);
+  if (effects.permitCentsPerYear && used.permitCentsPerYear.tag === 'owner-confirmed' && used.permitCentsPerYear.value === effects.permitCentsPerYear.value) used.permitCentsPerYear = sourcedPermit(effects.permitCentsPerYear);
 
   const missing = INPUT_KEYS.filter((k) => used[k].tag === 'unavailable');
   const available = !effects.prohibited && !REQUIRED_KEYS.some((k) => missing.includes(/** @type {any} */ (k)));

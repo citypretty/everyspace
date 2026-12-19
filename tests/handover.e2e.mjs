@@ -246,7 +246,7 @@ try {
     await page.waitForSelector('.ap [data-ap=heading]');
     await page.waitForFunction(() => document.querySelector('.ap [data-ap=heading]')?.textContent === "Here's what we found", null, { timeout: 20000 });
     check(await page.locator('.ap [data-ap=live-no]').isChecked(), 'host: "No, an investment or second home" is already chosen, as on the estimate');
-    check(/Carried over from your estimate: 1 option has numbers you typed in the estimate/.test(await text(page, '[data-ap=from-estimate-settings]')), 'host: says what else came from the estimate');
+    check(/From your estimate: your price for entire home \(30\+ day stays\) \(please confirm\)/.test(await text(page, '[data-ap=from-estimate-settings]')), 'host: names each number carried from the estimate, to confirm');
     const tickedKeys = await page.locator('.ap [data-ap=idea]:has(input:checked)').evaluateAll((els) => els.map((e) => e.dataset.key));
     check(JSON.stringify(tickedKeys.sort()) === JSON.stringify([...inTotal].sort()), `host: exactly the options in the estimate's total start ticked (${tickedKeys})`);
     const hostIdea = (key) => page.locator(`.ap [data-ap=idea][data-key="${key}"]`).locator('xpath=..');
@@ -313,7 +313,7 @@ try {
     const wrap = label.parentElement; const k = label.dataset.key;
     const netEl = wrap.querySelector('.ap-money-net strong');
     const status = wrap.querySelector('[data-ap=not-permitted]') ? 'not_permitted' : wrap.querySelector('[data-ap=no-figure]') ? 'needs_input' : netEl ? 'estimated' : 'none';
-    return { id: k, status, net: netEl ? netEl.textContent.trim() : null };
+    return { id: k, status, net: netEl ? netEl.textContent.trim() : null, unchecked: Boolean(wrap.querySelector('[data-ap=idea-rules-not-applied]')) };
   }));
   // what core says for the scanned profile with this place and answer (the estimator page's own call)
   const coreRows = (page, rulePlace, residence) => page.evaluate(async ([place, res]) => {
@@ -321,7 +321,7 @@ try {
     const { type, profile } = window.__scanned;
     const L = legalIncomeView(profile, { now: new Date().toISOString(), view: type, residence: res, rulePlace: place });
     const invest = new Set(L.main.opt.investments);
-    return L.main.ranking.filter((r) => !invest.has(r.id)).map((r) => ({ id: r.id, status: r.status, net: r.netCentsPerYear }));
+    return L.main.ranking.filter((r) => !invest.has(r.id)).map((r) => ({ id: r.id, status: r.status, net: r.netCentsPerYear, rulesApplied: r.rulesApplied }));
   }, [rulePlace, residence]);
   const sameFigures = (host, est, label) => {
     const byId = Object.fromEntries(host.map((r) => [r.id, r]));
@@ -352,8 +352,15 @@ try {
       if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `host-quickscan-noplace-${tag}.png`), fullPage: true });
       // (b) a place chosen
       await page.selectOption('.ap [data-ap=rules-place]', 'us-ca-los-angeles');
-      await page.waitForFunction(() => document.querySelector('.ap [data-ap=rules-not-applied]')?.hidden === true);
-      check(await page.locator('.ap [data-ap=rules-not-applied]').isHidden(), `host ${tag}: place chosen: the warning goes away`);
+      await page.waitForFunction(() => !/Choose the place/.test(document.querySelector('.ap [data-ap=rules-not-applied]')?.textContent ?? ''));
+      {
+        // the City's rules now apply to the short stays; options with no City rule on file (a pool, a lease) keep their own NOT-applied mark
+        const host = await hostRows(page), core = await coreRows(page, 'us-ca-los-angeles', 'yes');
+        const wrong = core.filter((r) => r.status === 'estimated' && host.find((x) => x.id === r.id)?.unchecked !== !r.rulesApplied).map((r) => r.id);
+        const anyUnchecked = core.some((r) => r.status === 'estimated' && !r.rulesApplied);
+        check(!wrong.length && (await page.locator('.ap [data-ap=rules-not-applied]').isVisible()) === anyUnchecked,
+          `host ${tag}: place chosen: "Choose the place" goes; each figure with no local rule on file is marked, the others are not (${wrong.join(', ') || 'all match core'})`);
+      }
       check(await page.locator('.ap [data-ded=occupancy_tax]').count() >= 1 && await page.locator('.ap [data-ap=how] a[href^="http"]').count() >= 1, `host ${tag}: place chosen: taxes and fees are taken off, with sources`);
       if (first) sameFigures(await hostRows(page), await coreRows(page, 'us-ca-los-angeles', 'yes'), 'City of Los Angeles chosen');
       await page.check('.ap [data-ap=live-no]');
@@ -370,7 +377,7 @@ try {
   // (c) the real lookup, no seam: the place is found from the address, so the question is not asked and the rules are applied at once
   {
     const { page, context } = await hostPanel({ width: 1400, height: 1000 }, 'light', { noPlace: false });
-    check(await page.locator('.ap [data-ap=rules-place-field]').isHidden() && await page.locator('.ap [data-ap=rules-not-applied]').isHidden(), 'host, real lookup: the place came from the address, so there is no place question and no unchecked-rules warning');
+    check(await page.locator('.ap [data-ap=rules-place-field]').isHidden() && !/Choose the place/.test(await page.locator('.ap [data-ap=rules-not-applied]').textContent()), 'host, real lookup: the place came from the address, so there is no place question and no "choose the place" warning');
     check(await page.locator('.ap [data-ded=occupancy_tax]').count() >= 1, 'host, real lookup: City of Los Angeles rules are applied (occupancy tax taken off)');
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'host-quickscan-realplace-desktop-light.png'), fullPage: true });
     await context.close();

@@ -101,7 +101,11 @@ function fitTitle(/** @type {(name: string) => string} */ build, /** @type {stri
   return clip(build(clip(name, 4)), MAX_TITLE);
 }
 /** @param {number} cents */
-const dollars = (cents) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+const dollars = (cents) => {
+  if (!Number.isFinite(cents)) return 'not available';
+  const d = Math.round(cents / 100) || 0; // never "-0"
+  return `${d < 0 ? '−' : ''}$${Math.abs(d).toLocaleString('en-US')}`;
+};
 /** @param {number} n @param {string} one @param {string} many */
 const plural = (n, one, many) => (n === 1 ? one : many);
 
@@ -265,12 +269,13 @@ export function advise(input, opts) {
     ideaIds.add(id); ideaCount++;
     const place = propById.get(idea.placeId);
     const pname = typeof place.title === 'string' && place.title ? place.title : 'your place';
-    const money = isNum(idea.lowCents) && isNum(idea.highCents);
+    const money = isNum(idea.lowCents) && isNum(idea.highCents) && idea.lowCents <= idea.highCents; // a range, low end first
     push({
       id, kind: 'idea-not-added', priority: 2, placeId: idea.placeId, spaceId: null,
       title: fitTitle((n) => `Add “${clip(idea.label, 30)}” at ${n}`, pname),
-      detail: `${money ? `Your estimate put it at about ${dollars(idea.lowCents)} to ${dollars(idea.highCents)} a year. ` : ''}You have not added it as a space yet.`,
-      facts: { ideaKey: idea.key, label: idea.label, ...(money ? { lowCents: idea.lowCents, highCents: idea.highCents } : {}) },
+      // a figure no verified local rule was applied to (or not known to have been) says so in the same sentence
+      detail: `${money ? `Your estimate put it at about ${dollars(idea.lowCents)} to ${dollars(idea.highCents)} a year${idea.rulesApplied === true ? '' : ', but local rules were NOT applied to that figure: check them before you rely on it'}. ` : ''}You have not added it as a space yet.`,
+      facts: { ideaKey: idea.key, label: idea.label, ...(money ? { lowCents: idea.lowCents, highCents: idea.highCents, rulesApplied: idea.rulesApplied === true } : {}) },
       action: { type: 'create-listing', placeId: idea.placeId, ideaKey: idea.key, label: `Add “${idea.label}”` },
     });
   }

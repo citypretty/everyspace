@@ -20,10 +20,10 @@ test('option ids: stay-length suffixes are accepted, anything else is not', () =
 
 test('encode/parse: round trip of what differs from the defaults; defaults encode to nothing', () => {
   assert.equal(encodeAssumptions(noAssumptions()), '');
-  const a = { rulePlace: 'us-ca-los-angeles', overrides: { 'entire_home--30plus': { priceCents: 450000 }, pool: { seasonality: Array(12).fill(1) } }, goal: 'privacy', noStrangers: true, onlyKnownRules: true, includeInvestments: true, maxUpfrontCents: 250000 };
+  const a = { rulePlace: 'us-ca-los-angeles', overrides: { 'entire_home--30plus': { priceCents: 450000 }, pool: { seasonality: Array(12).fill(1) } }, goal: 'privacy', noStrangers: true, onlyKnownRules: true, includeInvestments: true, maxUpfrontCents: 250000, ignored: [], rejected: [], hoaNo: true };
   const text = encodeAssumptions(a);
   assert.deepEqual(parseAssumptions(text), a);
-  assert.deepEqual(describeAssumptions(parseAssumptions(text)), ['2 options have numbers you typed in the estimate', 'goal: privacy', 'no strangers in your home', 'only uses with known rules', 'up-front spend limit of $2,500']);
+  assert.deepEqual(describeAssumptions(parseAssumptions(text)), ['your price for entire home (30+ day stays) (please confirm)', 'your busy and quiet months for pool (please confirm)', 'goal: privacy', 'no strangers in your home', 'only uses with known rules', 'up-front spend limit of $2,500', 'your HOA does not allow rentals']);
   assert.deepEqual(describeAssumptions(noAssumptions()), []);
 });
 
@@ -32,7 +32,10 @@ test('parse: hostile or malformed text yields the defaults, and unknown parts ar
   const t = JSON.stringify({ place: '../../etc', ov: { 'bad id': { priceCents: 1 }, pool: { priceCents: 'free', nonsense: 3, taxRate: 0.1 }, '__proto__': { priceCents: 1 } }, goal: 'make_me_rich', nostr: 'yes', maxup: -5, extra: 1 });
   const a = parseAssumptions(t);
   assert.equal(a.rulePlace, '');
-  assert.deepEqual(a.overrides, { pool: { taxRate: 0.1 } });
+  // a tax rate is never taken from a link (it would replace a verified rate); a price that is not a number is refused; both are named
+  assert.deepEqual(a.overrides, {});
+  assert.deepEqual(a.ignored, [{ id: 'pool', key: 'taxRate' }]);
+  assert.deepEqual(a.rejected, [{ id: 'pool', key: 'priceCents' }]);
   assert.equal(a.goal, 'max_net_income');
   assert.equal(a.noStrangers, false);
   assert.equal(a.maxUpfrontCents, null);

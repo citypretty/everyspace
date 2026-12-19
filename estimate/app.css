@@ -547,3 +547,5 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
 #rules-not-applied { margin: 8px 0 4px; }
 #rules-not-applied p { margin: 0 0 6px; }
 #rules-not-applied a { font-weight: 700; }
+/* a figure no verified local rule was applied to: said in the warning colour right under it */
+.card-unchecked { margin: 4px 0 0; color: var(--bad); }

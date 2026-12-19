@@ -123,13 +123,16 @@ test('idea-not-added: matching, money, limit of 3 and order', () => {
     { placeId: 'p1', key: 'rv_parking', label: 'RV parking', lowCents: 50000, highCents: 90000 },
     { placeId: 'p1', key: 'mystery', label: 'Mystery', lowCents: null, highCents: null }, // never matches
     { placeId: 'p1', key: 'workspace', label: 'Workspace', highCents: 10000 }, // only one number
-    { placeId: 'p1', key: 'adu', label: 'Backyard unit', lowCents: 1000000, highCents: 2500000 },
+    { placeId: 'p1', key: 'adu', label: 'Backyard unit', lowCents: 1000000, highCents: 2500000, rulesApplied: true },
   ];
   const out = kinds(run(base({ ideas })), 'idea-not-added');
   assert.deepEqual(out.map((s) => s.facts.ideaKey), ['adu', 'pool', 'rv_parking']);
   assert.equal(out[0].title, 'Add “Backyard unit” at Maple House');
   assert.equal(out[0].detail.startsWith('Your estimate put it at about $10,000 to $25,000 a year.'), true);
   assert.match(out[1].detail, /\$1,200 to \$3,401 a year/);
+  // a figure not known to carry the local rules says so in the same sentence; one that does, does not
+  assert.match(out[1].detail, /\$1,200 to \$3,401 a year, but local rules were NOT applied to that figure/);
+  assert.doesNotMatch(out[0].detail, /NOT applied/);
   assert.equal(out[0].action.type, 'create-listing');
   assert.equal(out[0].action.ideaKey, 'adu');
   // without both numbers, no money

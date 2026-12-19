@@ -120,11 +120,12 @@ async function tabTo(page, selector, max = 40) {
 }
 
 const FACTS = [['Home', 'House, built 1954'], ['Inside', '1,480 sq ft, 3 bedrooms'], ['Lot', '6,200 sq ft'], ['Driveway', 'about 540 sq ft'], ['Backyard', 'about 2,100 sq ft'], ['Pool', 'Seen in the photo']];
+// the fake scan's ideas carry no rule status, so each is kept as not known to have local rules applied
 const KEPT_IDEAS = [
-  { key: 'parking_spot', label: 'Driveway parking', lowCents: 120000, highCents: 345678 },
-  { key: 'pool', label: 'Pool by the hour', lowCents: 400050, highCents: 1250000 },
-  { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000 },
-  { key: 'ev_charging', label: 'Car charging', lowCents: 30000, highCents: 30000 },
+  { key: 'parking_spot', label: 'Driveway parking', lowCents: 120000, highCents: 345678, rulesApplied: false },
+  { key: 'pool', label: 'Pool by the hour', lowCents: 400050, highCents: 1250000, rulesApplied: false },
+  { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000, rulesApplied: false },
+  { key: 'ev_charging', label: 'Car charging', lowCents: 30000, highCents: 30000, rulesApplied: false },
 ];
 const KINDS = ['Whole home', 'Room', 'ADU / guest house', 'Pool', 'Backyard', 'Parking spot', 'Garage', 'Storage', 'Studio / workspace', 'Other'];
 const AIRBNB = 'https://www.airbnb.com/rooms/12345?check_in=2026-12-01';
@@ -242,6 +243,7 @@ await scenario('happy path: type, scan, ticks, tiles, ideas, links, and the exac
       { channel: 'vrbo', kind: 'calendar', url: 'https://www.vrbo.com/icalendar/abc123.ics', spaceRef: 's3' },
     ],
     ideas: KEPT_IDEAS,
+    scanned: true,
   }]);
   await add.click({ force: true }).catch(() => {});
   assert.equal((await calls(page)).done.length, 1, 'added once');
@@ -511,6 +513,7 @@ await scenario('the scan finds nothing: the same panel asks what you rent, with 
     spaces: [{ ref: 's1', type: 'entire_home', title: 'Whole home', fromIdea: null }, { ref: 's2', type: 'pool', title: 'Pool', fromIdea: null }],
     links: [{ channel: 'airbnb', kind: 'listing', url: AIRBNB, spaceRef: 's1' }],
     ideas: [],
+    scanned: false,
   }]);
 });
 
@@ -523,7 +526,7 @@ await scenario('the scan throws: still the same calm panel, and a bare address a
   assert.deepEqual([await page.getByLabel('City').inputValue(), await page.getByLabel('State').inputValue(), await page.getByLabel('ZIP').inputValue()], ['', '', '']);
   await page.locator('[data-ap="add"]').click();
   await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
-  assert.deepEqual((await calls(page)).done, [{ place: { address: '9 Hill Rd', city: null, state: null, zip: null, title: '9 Hill Rd' }, about: null, spaces: [], links: [], ideas: [] }]);
+  assert.deepEqual((await calls(page)).done, [{ place: { address: '9 Hill Rd', city: null, state: null, zip: null, title: '9 Hill Rd' }, about: null, spaces: [], links: [], ideas: [], scanned: false }]);
 });
 
 await scenario('several homes at the address: "Which one is yours?", a filter over 8, arrow keys, then a second scan', async (page) => {
@@ -600,7 +603,7 @@ await scenario('facts but no ideas: the tiles show and the owner ticks the stand
   await page.waitForFunction(() => document.querySelector('[data-ap="add"]').textContent === 'Added');
   assert.deepEqual((await calls(page)).done, [{ place: { address: '12 Oak St', city: 'Venice', state: 'CA', zip: '90291', title: '12 Oak St' },
     about: { type: 'house', bedrooms: null, lat: null, lng: null },
-    spaces: [{ ref: 's1', type: 'backyard', title: 'Backyard', fromIdea: null }], links: [], ideas: [] }]);
+    spaces: [{ ref: 's1', type: 'backyard', title: 'Backyard', fromIdea: null }], links: [], ideas: [], scanned: true }]);
 });
 
 await scenario('the page refuses the save: its message shows as plain text and the button comes back', async (page) => {
@@ -888,6 +891,17 @@ const card = (page, key) => page.locator(`[data-ap=idea][data-key="${key}"]`);
 const extra = (page, key) => page.locator(`[data-ap=idea][data-key="${key}"]`).locator('xpath=following-sibling::*[@data-ap="idea-extra"]');
 const answer = (page, text) => page.locator('label.ap-kind', { hasText: text }).click();
 
+/** Each figure on screen is marked "Local rules were NOT applied" exactly when core says no rule was applied to it; the panel note shows when any is. */
+async function marksMatchCore(page, L) {
+  const est = L.main.ranking.filter((r) => r.status === 'estimated' && !L.main.opt.investments.includes(r.id));
+  for (const r of est) {
+    if (!(await card(page, r.id).count())) continue;
+    assert.equal(await extra(page, r.id).locator('[data-ap=idea-rules-not-applied]').count(), r.rulesApplied ? 0 : 1, `${r.id}: NOT-applied mark matches core`);
+  }
+  const any = est.some((r) => !r.rulesApplied);
+  assert.equal(await page.locator('[data-ap=rules-not-applied]').isVisible(), any);
+  if (any) assert.doesNotMatch(await page.locator('[data-ap=rules-not-applied]').innerText(), /Choose the place/);
+}
 async function rulesScenario(page, shotName) {
   await open(page, 'case=maprules');
   await scanFor(page, MAP_ADDRESS);
@@ -900,7 +914,9 @@ async function rulesScenario(page, shotName) {
   assert.equal(await card(page, 'private_room').locator('.ap-idea-range').innerText(), rangeOf({ low: room.netLowCentsPerYear, high: room.netHighCentsPerYear }), 'the figure is the estimator pipeline\'s net range');
   assert.match(await extra(page, 'private_room').innerText(), /If you do not live here: not permitted/i);
   assert.equal(await page.locator('[data-ap=rules-place-field]').isVisible(), false, 'the place is known: no question about it');
-  assert.equal(await page.locator('[data-ap=rules-not-applied]').isVisible(), false);
+  // the place is known, so the note never asks for it; it shows only because some figures (a backyard, a 30+ day stay) have no local
+  // rule on file, and then each of those figures is marked, and only those (the review: a figure with no rules applied must say so)
+  await marksMatchCore(page, skip);
   // the deductions, each with its rule and source
   await extra(page, 'private_room').locator('summary').click();
   const how = await extra(page, 'private_room').locator('.ap-money').innerText();
@@ -951,7 +967,8 @@ await scenario('no place found: the figures say plainly that local rules were NO
   const withPlace = legalIncomeView(bare.profile, { now: NOW_RULES, view: 'house', rulePlace: 'us-ca-los-angeles' });
   const r1 = rowOf(withPlace, 'private_room');
   await page.waitForFunction((t) => document.querySelector('[data-ap=idea][data-key=private_room] .ap-idea-range')?.textContent === t, rangeOf({ low: r1.netLowCentsPerYear, high: r1.netHighCentsPerYear }));
-  assert.equal(await warn.isVisible(), false);
+  assert.doesNotMatch(await warn.innerText(), /Choose the place/);
+  await marksMatchCore(page, withPlace);
   assert.ok(r1.netHighCentsPerYear < r0.netHighCentsPerYear, 'the City of Los Angeles figure is lower than the unchecked one');
   if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'norules-after.png'), fullPage: true });
   await checkWords(page, 'no place');

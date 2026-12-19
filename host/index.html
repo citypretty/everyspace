@@ -603,7 +603,14 @@ const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat !== false;
 const IDEAS_KEY = 'everyspace.ideas';
 function readIdeas() { try { const o = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
 function saveIdeas(placeId, ideas) { try { const o = readIdeas(); if (ideas?.length) o[placeId] = ideas; else delete o[placeId]; localStorage.setItem(IDEAS_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ } }
-function ideasNow() { const o = readIdeas(); return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => ({ placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }))); }
+// A range is passed on only if this page's own scan worked it out (fromScan), with whether local rules were applied to it.
+function ideasNow() {
+  const o = readIdeas();
+  return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => {
+    const money = x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
+    return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true };
+  }));
+}
 // What the address scan learned about the home (kind, bedrooms, where it is), kept in this browser so the place can be compared
 // with similar listings. A place added by hand, or before this was kept, has none, and then nothing is compared.
 const ABOUT_KEY = 'everyspace.about';
@@ -650,13 +657,14 @@ const IDEA_TYPES = { entire_home: 'entire_home', adu: 'adu', private_room: 'priv
 const OPTION_ID = /^[a-z][a-z0-9_]{1,39}(--[a-z0-9]{2,12})?$/;
 const ideaType = (key) => IDEA_TYPES[String(key).replace(/--[a-z0-9]{2,12}$/, '')] ?? 'other';
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+// The ideas named in the link: their keys and names only. Any figure in the link is ignored: anyone can write a link, so a yearly
+// range is shown only when this page's own scan worked it out (with the rules of the place applied, or a warning that they were not).
 function ideasFrom(text) {
   const out = [];
   for (const part of String(text ?? '').split('|').slice(0, 24)) {
-    const [key, label, low, high] = part.split(':');
+    const [key, label] = part.split(':');
     if (!OPTION_ID.test(key ?? '') || out.some((x) => x.key === key)) continue;
-    const n = (v) => (/^\d{1,12}$/.test(v ?? '') ? Number(v) : null);
-    out.push({ key, label: clean(label, 60) || key, lowCents: n(low), highCents: n(high) });
+    out.push({ key, label: clean(label, 60) || key });
   }
   return out;
 }
@@ -692,7 +700,7 @@ function readPending() {
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
     const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && OPTION_ID.test(k)))].slice(0, 12);
-    return { address, spaces, keys, assume: assumeText(kept.assume), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24) };
+    return { address, spaces, keys, assume: assumeText(kept.assume), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24).map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key })) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -1463,10 +1471,12 @@ async function saveProperty(result, pending = null) {
       if (r.error) noCalendar.push(`the ${siteName(channel)} calendar link`); else toSync.add(space_id);
     }
   }
-  // d. the scan's ideas stay with the place in this browser, for the assistant (the estimate's own, if the scan found none)
+  // d. the scan's ideas stay with the place in this browser, for the assistant, each with whether local rules were applied to its
+  // figure. When there was no scan here (nothing found), the estimate's ideas are kept by name only: never a figure from the link,
+  // and never when this page's scan ran (its answer, e.g. "not permitted" after "Do you live here?", is the one that counts).
   const ideas = (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24)
-    .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }));
-  saveIdeas(place.id, ideas.length ? ideas : (pending?.ideas ?? []));
+    .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null, rulesApplied: x.rulesApplied === true, fromScan: true }));
+  saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
   saveAbout(place.id, result.about);
   // e. show it
   delete dlg().dataset.pending; clearPending();

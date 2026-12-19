@@ -40,14 +40,35 @@ export const RULE_PLACES = Object.freeze(JURISDICTION_DEFAULTS.map((d) => ({
 })));
 
 /**
- * The profile with the owner's chosen place of rules, when the lookup found none. Never replaces a looked-up jurisdiction.
+ * Does a looked-up jurisdiction say which local government's rules apply? It must name a city, or say the place is outside every
+ * city (unincorporated). A state and county alone do not: the city's short-term rental rules may apply or not.
+ * @param {any} j
+ */
+export function jurisdictionComplete(j) {
+  return Boolean(j) && typeof j === 'object' && ((typeof j.city === 'string' && j.city.trim() !== '') || j.unincorporated === true);
+}
+
+/** The looked-up jurisdiction, when it is complete (jurisdictionComplete); null otherwise. @param {PropertyProfile} profile */
+function lookedUpPlace(profile) {
+  const a = profile?.attributes?.jurisdiction;
+  return a && a.tag !== 'unavailable' && jurisdictionComplete(a.value) ? a.value : null;
+}
+
+/**
+ * The profile with the owner's chosen place of rules, when the lookup found none or found only part of it (a state and county, no
+ * city). Never replaces a complete looked-up jurisdiction, and never one the chosen place contradicts (another state or county).
  * @param {PropertyProfile} profile @param {string|null|undefined} placeId @param {string} now
  * @returns {PropertyProfile}
  */
 export function withRulePlace(profile, placeId, now) {
-  const has = profile?.attributes?.jurisdiction && profile.attributes.jurisdiction.tag !== 'unavailable' && profile.attributes.jurisdiction.value;
   const place = RULE_PLACES.find((p) => p.id === placeId);
-  if (has || !place) return profile;
+  if (!place || lookedUpPlace(profile)) return profile;
+  const a = profile?.attributes?.jurisdiction;
+  const part = a && a.tag !== 'unavailable' && a.value && typeof a.value === 'object' ? a.value : null;
+  if (part) {
+    const pj = /** @type {any} */ (place.jurisdiction);
+    for (const k of ['country', 'state', 'countyFips']) if (part[k] && pj[k] && String(part[k]).toUpperCase() !== String(pj[k]).toUpperCase()) return profile;
+  }
   return { ...profile, attributes: { ...profile.attributes, jurisdiction: { value: { ...place.jurisdiction }, tag: 'owner-confirmed', source: 'Owner', retrievedAt: now, confidence: 0.9 } } };
 }
 
@@ -94,10 +115,21 @@ export function withStayLengthOptions(opps) {
   /** @type {Opportunity[]} */
   const out = [];
   const ids = new Set(opps.map((o) => o.id));
+  /** every stay-length variant of an option id (itself included), so a conflict with an option is a conflict with each of its variants */
+  const family = (/** @type {string} */ id) => {
+    const o = opps.find((x) => x.id === id);
+    const nightly = o && LIVING_KEYS.includes(o.categoryKey) && o.unit === 'night' && !o.stay;
+    return nightly ? [id, ...['mid', 'lease'].map((st) => `${id}${STAY_SUFFIX[/** @type {'mid'|'lease'} */ (st)]}`).filter((v) => !ids.has(v))] : [id];
+  };
+  const widen = (/** @type {string[]} */ list) => list.flatMap(family);
   for (const o of opps) {
-    if (!LIVING_KEYS.includes(o.categoryKey) || o.unit !== 'night' || o.stay) { out.push(o); continue; }
+    if (!LIVING_KEYS.includes(o.categoryKey) || o.unit !== 'night' || o.stay) {
+      const wide = widen(o.conflictsWith ?? []);
+      out.push(wide.length === (o.conflictsWith ?? []).length ? o : { ...o, conflictsWith: [...new Set(wide)].sort() });
+      continue;
+    }
     const variants = /** @type {Array<'mid'|'lease'>} */ (['mid', 'lease']).map((stay) => `${o.id}${STAY_SUFFIX[stay]}`).filter((id) => !ids.has(id));
-    out.push({ ...o, stay: 'short', conflictsWith: [...new Set([...(o.conflictsWith ?? []), ...variants])].sort() });
+    out.push({ ...o, stay: 'short', conflictsWith: [...new Set([...widen(o.conflictsWith ?? []), ...variants])].sort() });
     for (const stay of /** @type {Array<'mid'|'lease'>} */ (['mid', 'lease'])) {
       const id = `${o.id}${STAY_SUFFIX[stay]}`;
       if (ids.has(id)) continue;
@@ -112,7 +144,7 @@ export function withStayLengthOptions(opps) {
         // furnishing is a small setup; a lease of a space that is already there is ready now. Neither needs a short-term rental permit.
         basis: o.basis === 'construction' ? 'construction' : stay === 'lease' ? 'existing' : 'setup',
         feasibility: longStayFeasibility(o.feasibility),
-        conflictsWith: [...new Set([...(o.conflictsWith ?? []), ...siblings])].sort(),
+        conflictsWith: [...new Set([...widen(o.conflictsWith ?? []), ...siblings])].sort(),
         resourceUse: { ...(o.resourceUse ?? {}) },
         notes: [...(o.notes ?? []).filter((n) => !/permit or registration/i.test(n)),
           ...(o.categoryKey === 'entire_home' ? ['Renting the whole home for a month or more means you live elsewhere for that time.'] : [])],
@@ -154,17 +186,18 @@ export function applyResidence(opps, residence) {
 
 /**
  * The shared pool of short-stay nights per residence: one resource per place whose verified cap applies, used by each capped option
- * by the nights it sells in the baseline scenario. Returns new opportunities (resourceUse added) and the capacities.
- * @param {Opportunity[]} opps @param {Record<string, OpportunityEstimate>} estimates
+ * by the nights one unit of it sells in `scenario` (the scenario being optimised: in the hopeful case more nights are sold, and the
+ * pool must hold there too). Returns new opportunities (resourceUse added) and the capacities.
+ * @param {Opportunity[]} opps @param {Record<string, OpportunityEstimate>} estimates @param {ScenarioName} [scenario]
  * @returns {{opps: Opportunity[], capacity: Record<string, number>}}
  */
-export function poolNightCaps(opps, estimates) {
+export function poolNightCaps(opps, estimates, scenario = 'baseline') {
   /** @type {Record<string, number>} */
   const capacity = {};
   const out = opps.map((o) => {
     const e = estimates[o.id];
     const cap = e?.available ? (e.appliedLimits ?? []).find((l) => l.kind === 'annual_cap') : null;
-    const nights = e?.perUnit?.baseline?.unitsPerYear;
+    const nights = e?.perUnit?.[scenario]?.unitsPerYear;
     if (!cap || typeof nights !== 'number' || typeof cap.value !== 'number') return o;
     const place = (o.feasibility?.rules ?? []).find((r) => r.ruleId === cap.ruleId)?.place ?? cap.ruleId;
     const key = `short-term nights a year (${place})`;
@@ -187,18 +220,53 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
   const estimates = {};
   /** @type {string[]} */
   const badOverrides = [];
+  /** @type {Array<{id:string, key:string}>} */
+  const badFields = [];
   for (const o of staged) {
     let inputs = defaultInputs(o, profile);
     const ov = overrides[o.id];
-    if (ov && Object.keys(ov).length) {
-      try { inputs = withOverrides(inputs, ov, now); } catch { badOverrides.push(o.id); }
+    if (ov && typeof ov === 'object' && Object.keys(ov).length) {
+      try { inputs = withOverrides(inputs, ov, now); } catch {
+        // one bad field never throws away the good ones: each is tried on its own and only the bad ones are left out (and named)
+        badOverrides.push(o.id);
+        for (const [k, v] of Object.entries(ov)) {
+          try { inputs = withOverrides(inputs, { [k]: v }, now); } catch { badFields.push({ id: o.id, key: k }); }
+        }
+      }
     }
-    estimates[o.id] = estimate(o, inputs);
+    let e = estimate(o, inputs);
+    // a figure that could not be computed (an input so large the sum overflows) is not available: never NaN, Infinity or $0
+    if (e.available && !estimateFinite(e)) {
+      badFields.push({ id: o.id, key: 'result' });
+      if (!badOverrides.includes(o.id)) badOverrides.push(o.id);
+      e = { ...e, available: false, scenarios: null, perUnit: null, confidence: 0, confidenceLabel: 'low', notAvailable: 'The numbers entered are too large to work out a figure' };
+    }
+    estimates[o.id] = e;
   }
-  const { opps, capacity } = poolNightCaps(staged, estimates);
+  const { opps, capacity } = poolNightCaps(staged, estimates, scenario);
   const resourceCapacity = { ...defaultResourceCapacity(profile), ...(constraints.resourceCapacity ?? {}), ...capacity };
   const opt = optimize(opps, estimates, { goal, scenario, constraints: { ...constraints, resourceCapacity } });
-  return { residence, opps, estimates, opt, ranking: rankOptions(opps, estimates, { scenario }), badOverrides };
+  return { residence, opps, estimates, opt, ranking: rankOptions(opps, estimates, { scenario }), badOverrides, badFields };
+}
+
+/** Every number in an estimate's scenarios is finite. @param {OpportunityEstimate} e */
+function estimateFinite(e) {
+  const ok = (/** @type {any} */ x) => (typeof x === 'number' ? Number.isFinite(x) : Array.isArray(x) ? x.every(ok) : x && typeof x === 'object' ? Object.values(x).every(ok) : true);
+  return ok(e.scenarios) && ok(e.perUnit);
+}
+
+/**
+ * Was a verified local rule applied to this option's figure? True when its rules are known (status not 'unknown') and at least one
+ * verified rule of a real place (not a generic or Everyspace planning rule) is among them. False for a place with no rules on file,
+ * for 30+ day stays and leases (no rules on file for them) and for an unverified rule. A figure for which this is false is shown with
+ * the "Local rules were NOT applied" warning.
+ * @param {Opportunity} o
+ */
+export function figureRulesApplied(o) {
+  const f = o?.feasibility;
+  if (!f || f.status === 'unknown') return false;
+  const loc = (f.rules ?? []).filter((r) => !String(r.ruleId).startsWith('generic/') && !String(r.ruleId).startsWith('everyspace/') && r.source !== 'owner');
+  return loc.length > 0 && loc.every((r) => r.verified === true);
 }
 
 /** The option that rents out the units of a building: it needs the owner's "how many units could you offer". @param {Opportunity} o */
@@ -238,9 +306,19 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
   const main = caseOf(residence === 'no' ? 'no' : 'yes');
   const residenceMatters = main.opps.some((o) => primaryResidenceRule(o));
   const other = residence === null && residenceMatters ? caseOf('no') : null;
-  const places = [...new Set(main.opps.flatMap((o) => (o.feasibility.rules ?? []).filter((r) => r.verified && r.place).map((r) => r.place)))];
-  const placeKnown = hasAttr(profile.attributes.jurisdiction);
-  return { profile: withPlace, allOpps, opps: main.opps, hoa, hoaBlocked, hold, main, other, residenceMatters, places, placeKnown };
+  const placeKnown = Boolean(lookedUpPlace(profile));
+  // the place the rules were read for: looked up in full, or chosen by the owner (not "other"). Without one no figure has local rules.
+  const placeResolved = placeKnown || RULE_PLACES.some((p) => p.id === rulePlace) && withPlace !== profile;
+  const places = placeResolved ? [...new Set(main.opps.flatMap((o) => (o.feasibility.rules ?? []).filter((r) => r.verified && r.place).map((r) => r.place)))] : [];
+  const mark = (/** @type {ReturnType<typeof legalCase>|null} */ c) => {
+    if (!c) return c;
+    const byId = new Map(c.opps.map((o) => [o.id, o]));
+    return { ...c, ranking: c.ranking.map((r) => ({ ...r, rulesApplied: placeResolved && figureRulesApplied(/** @type {Opportunity} */ (byId.get(r.id))) })) };
+  };
+  const m = /** @type {ReturnType<typeof legalCase>} */ (mark(main));
+  // true when any figure on show (an estimated row) carries no local rules: the page shows the warning next to it
+  const anyUnchecked = [m, mark(other)].some((c) => c && c.ranking.some((r) => r.status === 'estimated' && !r.rulesApplied));
+  return { profile: withPlace, allOpps, opps: m.opps, hoa, hoaBlocked, hold, main: m, other: mark(other), residenceMatters, places, placeKnown, placeResolved, anyUnchecked };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -283,7 +361,14 @@ const DEFAULT_INPUT_WORDS = Object.freeze({
  * @property {string[]} defaults        plain words for each revenue input that is a planning default
  * @property {{reason:string, source:string, sourceUrl?:string}|null} notPermitted
  * @property {string[]} needs           input keys the owner must give before a number is shown
+ * @property {string[]} notIncluded     plain words for each cost that is not in the net, and why ("Cleaning: not included (bookings unknown)")
+ * @property {string|null} notAvailable  why no figure could be worked out from the numbers given (too large), else null
+ * @property {boolean} rulesApplied     a verified local rule was applied to this figure (figureRulesApplied); false = show the warning
  */
+
+/** A rate as a percentage with up to two decimals: 0.155 -> "15.5%", 0.0004 -> "0.04%". @param {number} x */
+const pct = (x) => `${Number((x * 100).toFixed(2))}%`;
+const COST_WORDS = Object.freeze({ cleaningCentsPerBooking: 'Cleaning', utilitiesCentsPerMonth: 'Extra utilities', insuranceCentsPerMonth: 'Extra insurance' });
 
 /**
  * Every option ranked by net income a year in `scenario`: options with a number first (highest net first, ties by id), then options
@@ -320,6 +405,7 @@ function rankRow(o, e, scenario) {
     id: o.id, label: o.label, status: 'needs_input', rules: /** @type {any} */ (rulesKind), rulesText, basis: o.basis ?? null,
     grossCentsPerYear: null, netCentsPerYear: null, netLowCentsPerYear: null, netHighCentsPerYear: null, netIfTaxOnTopCentsPerYear: null,
     deductions: [], cap: null, confidenceLabel: e?.confidenceLabel ?? 'low', defaults: [], notPermitted: null, needs: [],
+    notIncluded: [], notAvailable: null, rulesApplied: figureRulesApplied(o),
   };
   if (!e) return row;
   row.defaults = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => e.inputs[/** @type {keyof typeof e.inputs} */ (k)]?.tag === 'estimated').map(([, w]) => w);
@@ -328,11 +414,19 @@ function rankRow(o, e, scenario) {
     row.notPermitted = { reason: e.prohibited.reason, source: e.prohibited.source, ...(e.prohibited.sourceUrl ? { sourceUrl: e.prohibited.sourceUrl } : {}) };
     return row;
   }
-  if (!e.available || !e.scenarios) {
+  const notAvailable = /** @type {any} */ (e).notAvailable;
+  const fin = (/** @type {any} */ x) => typeof x === 'number' && Number.isFinite(x);
+  const sc = e.scenarios;
+  if (e.available && sc && !['conservative', 'baseline', 'optimistic'].every((n) => fin(sc[/** @type {ScenarioName} */ (n)]?.noiCentsPerYear) && fin(sc[/** @type {ScenarioName} */ (n)]?.grossCentsPerYear))) {
+    row.notAvailable = 'The numbers entered are too large to work out a figure';
+    return row;
+  }
+  if (!e.available || !sc) {
+    if (typeof notAvailable === 'string') { row.notAvailable = notAvailable; return row; }
     row.needs = e.missing.filter((k) => ['priceCents', 'unitsPerMonth', 'capacityUnitsPerMonth'].includes(k));
     return row;
   }
-  const r = e.scenarios[scenario];
+  const r = sc[scenario];
   row.status = 'estimated';
   row.grossCentsPerYear = r.grossCentsPerYear;
   row.netCentsPerYear = r.noiCentsPerYear;
@@ -342,16 +436,16 @@ function rankRow(o, e, scenario) {
   const inp = e.inputs;
   const src = (/** @type {any} */ s) => ({ source: s.source, ...(s.sourceUrl ? { sourceUrl: s.sourceUrl } : {}) });
   if (inp.platformFeeRate.tag !== 'unavailable' && (r.platformFeeCentsPerYear ?? 0) > 0) {
-    row.deductions.push({ kind: 'listing_fee', label: `Listing-site fee (${Math.round(inp.platformFeeRate.value * 1000) / 10}%)`, cents: r.platformFeeCentsPerYear ?? 0, subtracted: true, ...src(inp.platformFeeRate), planningDefault: inp.platformFeeRate.tag === 'estimated' });
+    row.deductions.push({ kind: 'listing_fee', label: `Listing-site fee (${pct(inp.platformFeeRate.value)})`, cents: r.platformFeeCentsPerYear ?? 0, subtracted: true, ...src(inp.platformFeeRate), planningDefault: inp.platformFeeRate.tag === 'estimated' });
   }
   if (inp.taxRate.tag !== 'unavailable' && (r.occupancyTaxCentsPerYear ?? 0) > 0) {
     const t = lim('tax_rate');
     const borne = r.taxBorneBy;
     row.deductions.push({
       kind: 'occupancy_tax',
-      label: borne === 'guest' ? `Occupancy tax (${Math.round(inp.taxRate.value * 1000) / 10}%): paid by the guest on top of your price, not taken from your income`
-        : borne === 'to_verify' ? `Occupancy tax (${Math.round(inp.taxRate.value * 1000) / 10}%): taken from your income here; to verify whether it is added on top of your price instead`
-          : `Occupancy tax (${Math.round(inp.taxRate.value * 1000) / 10}%)`,
+      label: borne === 'guest' ? `Occupancy tax (${pct(inp.taxRate.value)}): paid by the guest on top of your price, not taken from your income`
+        : borne === 'to_verify' ? `Occupancy tax (${pct(inp.taxRate.value)}): taken from your income here; to verify whether it is added on top of your price instead`
+          : `Occupancy tax (${pct(inp.taxRate.value)})`,
       cents: r.occupancyTaxCentsPerYear ?? 0, subtracted: borne !== 'guest', ...(t ? { source: t.source, ...(t.sourceUrl ? { sourceUrl: t.sourceUrl } : {}) } : src(inp.taxRate)),
       ...(borne === 'to_verify' ? { toVerify: true } : {}),
     });
@@ -365,13 +459,23 @@ function rankRow(o, e, scenario) {
     const pn = lim('per_night_fee');
     row.deductions.push({ kind: 'per_night_fee', label: pn?.label ?? 'Per-night fee', cents: r.perNightFeeCentsPerYear ?? 0, subtracted: true, source: pn?.source ?? 'rule', ...(pn?.sourceUrl ? { sourceUrl: pn.sourceUrl } : {}) });
   }
-  for (const [kind, field, label, key] of /** @type {const} */ ([['cleaning', 'cleaningCentsPerMonth', 'Cleaning', 'cleaningCentsPerBooking'], ['utilities', 'utilitiesCentsPerMonth', 'Extra utilities', 'utilitiesCentsPerMonth'], ['insurance', 'insuranceCentsPerMonth', 'Extra insurance', 'insuranceCentsPerMonth']])) {
-    const m = r[field];
-    if (m > 0) row.deductions.push({ kind, label, cents: m * 12, subtracted: true, ...src(inp[key]) });
+  // the yearly amounts actually subtracted (summed month by month), so gross less the deductions listed is the net shown, to the cent
+  for (const [kind, field, label, key] of /** @type {const} */ ([['cleaning', 'cleaningCentsPerYear', 'Cleaning', 'cleaningCentsPerBooking'], ['utilities', 'utilitiesCentsPerYear', 'Extra utilities', 'utilitiesCentsPerMonth'], ['insurance', 'insuranceCentsPerYear', 'Extra insurance', 'insuranceCentsPerMonth']])) {
+    const y = r[field];
+    if (typeof y === 'number' && y > 0) row.deductions.push({ kind, label, cents: y, subtracted: true, ...src(inp[key]) });
+  }
+  // what is not in the net, said in words instead of a silent zero
+  for (const [key, words] of Object.entries(COST_WORDS)) {
+    const k = /** @type {keyof typeof inp} */ (key);
+    if (key === 'cleaningCentsPerBooking' && (e.notIncluded ?? []).some((n) => n.key === key)) row.notIncluded.push(`${words}: not included (bookings unknown)`);
+    else if (inp[k]?.tag === 'unavailable') row.notIncluded.push(`${words}: not included (not entered)`);
   }
   const c = lim('annual_cap');
   if (c && typeof c.value === 'number') {
-    row.cap = { nights: r.unitsPerYear ?? 0, uncapped: r.uncappedUnitsPerYear ?? 0, value: c.value, label: c.label, source: c.source, ...(c.sourceUrl ? { sourceUrl: c.sourceUrl } : {}) };
+    const q = typeof e.quantity === 'number' && e.quantity > 1 ? e.quantity : 1;
+    const one = e.perUnit?.[scenario];
+    row.cap = { nights: r.unitsPerYear ?? 0, uncapped: r.uncappedUnitsPerYear ?? 0, value: c.value, label: q > 1 ? `${c.label} per unit (${q} units)` : c.label, source: c.source, ...(c.sourceUrl ? { sourceUrl: c.sourceUrl } : {}),
+      ...(q > 1 ? { quantity: q, perUnitNights: one?.unitsPerYear ?? 0, perUnitUncapped: one?.uncappedUnitsPerYear ?? 0 } : {}) };
   }
   return row;
 }

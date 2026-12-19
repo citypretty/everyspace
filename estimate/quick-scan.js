@@ -5,6 +5,7 @@
 import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile } from './county-path.js';
 import { createProfile } from '../core/profile.js';
 import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
+import { carriedOverrides } from '../core/handover.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
@@ -151,7 +152,9 @@ async function run(address, deps, signal) {
  * @param {{type?: ScanResult['type'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
  */
 export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '', assumptions = null } = {}) {
-  const profile = { ...mergeProfile(base, {}, owner, now), geometry: base.geometry ?? null };
+  // the estimate's "my HOA does not allow rentals" answer, handed over: only that restrictive answer travels, and only for a condo
+  const hoa = assumptions?.hoaNo === true && type === 'condo' && !owner.hoa_allows_rentals ? { hoa_allows_rentals: { value: 'no', at: now } } : {};
+  const profile = { ...mergeProfile(base, {}, { ...owner, ...hoa }, now), geometry: base.geometry ?? null };
   const facts = factsOf(profile);
   const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions);
   return { profile, facts, ideas, income };
@@ -261,12 +264,13 @@ function whyOf(f) {
  * the lookup found none.
  */
 function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions = null) {
-  const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
+  const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, anyUnchecked: false, residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
   try {
     // `assumptions` = what the owner set on the estimator page and handed over (core/handover.js): typed numbers and the "What matters to you"
     // settings. Without it these are the page's defaults. The place of rules is `rulePlace` (the owner's answer here, first set from the estimate).
     const A = assumptions ?? {};
-    const L = legalIncomeView(profile, { now, view, residence, rulePlace, overrides: A.overrides ?? {}, goal: A.goal ?? 'max_net_income', includeInvestments: A.includeInvestments === true,
+    // typed numbers are checked again here: only what a link may carry (price, volume, the owner's own costs), never a tax or fee
+    const L = legalIncomeView(profile, { now, view, residence, rulePlace, overrides: carriedOverrides(A.overrides), goal: A.goal ?? 'max_net_income', includeInvestments: A.includeInvestments === true,
       onlyKnownRules: A.onlyKnownRules === true, noStrangers: A.noStrangers === true, maxUpfrontCents: typeof A.maxUpfrontCents === 'number' ? A.maxUpfrontCents : null });
     const invest = new Set(L.main.opt.investments);
     const byKey = new Map(facts.map((f) => [f.key, f]));
@@ -278,18 +282,22 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
         ?? (WHY_FALLBACK[o.baseId ?? o.id] ?? []).map((k) => byKey.get(k)).find((x) => x && whyOf(x));
       return { key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null,
         lowCents: r?.status === 'estimated' ? r.netLowCentsPerYear : null, highCents: r?.status === 'estimated' ? r.netHighCentsPerYear : null,
-        why: f ? whyOf(byKey.get(f.key)) : '', net: r ? netOf(r, otherRows?.get(o.id) ?? null) : null };
+        why: f ? whyOf(byKey.get(f.key)) : '', net: r ? netOf(r, otherRows?.get(o.id) ?? null) : null,
+        // false: no verified local rule was applied to this figure, and the page says so next to it
+        rulesApplied: r ? r.rulesApplied === true : false };
     };
     const held = L.hold.filter((o) => !PERMIT_BASES.has(o.basis));
     const out = [...L.main.opps.filter((o) => !invest.has(o.id)).map(idea),
       // the options a building owner sees waiting for "how many units could you offer" are shown without a number
-      ...held.map((o) => ({ key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null, lowCents: null, highCents: null, why: '', net: null }))];
+      ...held.map((o) => ({ key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null, lowCents: null, highCents: null, why: '', net: null, rulesApplied: false }))];
     const rank = (i) => (i.net?.status === 'not_permitted' ? 1 : 0);
     out.sort((a, b) => (a.easy !== b.easy ? (a.easy ? -1 : 1)
       : rank(a) !== rank(b) ? rank(a) - rank(b)
         : (a.highCents ?? -Infinity) !== (b.highCents ?? -Infinity) ? ((b.highCents ?? -Infinity) > (a.highCents ?? -Infinity) ? 1 : -1)
           : a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
-    Object.assign(income, { placeKnown: L.placeKnown, askPlace: !L.placeKnown, rulesApplied: L.places.length > 0, residenceMatters: L.residenceMatters, places: L.places });
+    const shown = out.filter((i) => i.net?.status === 'estimated');
+    Object.assign(income, { placeKnown: L.placeKnown, askPlace: !L.placeKnown, rulesApplied: L.places.length > 0,
+      anyUnchecked: shown.some((i) => !i.rulesApplied), residenceMatters: L.residenceMatters, places: L.places });
     return { ideas: out, income };
   } catch {
     income.error = true;
@@ -306,7 +314,9 @@ function netOf(r, other) {
     status: r.status, rules: r.rules, rulesText: r.rulesText, confidence: r.confidenceLabel, defaults: r.defaults,
     grossCents: r.grossCentsPerYear, netCents: r.netCentsPerYear, netIfTaxOnTopCents: r.netIfTaxOnTopCentsPerYear,
     deductions: r.deductions.map((d) => ({ kind: d.kind, label: d.label, cents: d.cents, subtracted: d.subtracted, source: d.source ?? '', sourceUrl: d.sourceUrl ?? null, toVerify: d.toVerify === true, planningDefault: d.planningDefault === true })),
-    cap: r.cap ? { nights: r.cap.nights, uncapped: r.cap.uncapped, value: r.cap.value, label: r.cap.label, source: r.cap.source, sourceUrl: r.cap.sourceUrl ?? null } : null,
+    cap: r.cap ? { nights: r.cap.nights, uncapped: r.cap.uncapped, value: r.cap.value, label: r.cap.label, source: r.cap.source, sourceUrl: r.cap.sourceUrl ?? null,
+      ...(r.cap.quantity ? { quantity: r.cap.quantity, perUnitNights: r.cap.perUnitNights, perUnitUncapped: r.cap.perUnitUncapped } : {}) } : null,
+    notIncluded: [...(r.notIncluded ?? [])], notAvailable: r.notAvailable ?? null,
     notPermitted: r.notPermitted ? { reason: r.notPermitted.reason, source: r.notPermitted.source, sourceUrl: r.notPermitted.sourceUrl ?? null } : null,
     ifNotLiving: side(other),
   };

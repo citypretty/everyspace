@@ -299,7 +299,8 @@ try {
     check(await card.locator('h3').count() === 3 && await card.locator('[data-act=editspace]').count() === 3, 'each space is listed with an Edit button');
     check(/Listed on Airbnb and Vrbo/.test(await page.locator(`#space-${id('entire_home')} .lstatus`).innerText()) && /Listed on Swimply/.test(await page.locator(`#space-${id('pool')} .lstatus`).innerText()) && await page.locator(`#space-${id('entire_home')} form[data-form=import] input`).first().inputValue() === ICAL, 'each space shows the sites it was added with, and the calendar link that was pasted');
     const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')));
-    check(JSON.stringify(kept) === JSON.stringify({ [placeId]: [{ key: 'entire_home', label: 'Whole home', lowCents: 2400000, highCents: 5200000 }, { key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'pool', label: 'Pool by the hour', lowCents: 400000, highCents: 1250000 }, { key: 'parking_spot', label: 'Driveway parking', lowCents: 60000, highCents: 180000 }, { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000 }] }), `the scan's ideas are kept for that place in this browser (${JSON.stringify(kept)})`);
+    check(JSON.stringify({ [placeId]: kept[placeId].map(({ key, label, lowCents, highCents }) => ({ key, label, lowCents, highCents })) }) === JSON.stringify({ [placeId]: [{ key: 'entire_home', label: 'Whole home', lowCents: 2400000, highCents: 5200000 }, { key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'pool', label: 'Pool by the hour', lowCents: 400000, highCents: 1250000 }, { key: 'parking_spot', label: 'Driveway parking', lowCents: 60000, highCents: 180000 }, { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000 }] }), `the scan's ideas are kept for that place in this browser (${JSON.stringify(kept)})`);
+    check(kept[placeId].every((x) => x.fromScan === true && typeof x.rulesApplied === 'boolean'), 'each kept idea is marked as worked out here, with whether local rules were applied to it');
     await page.evaluate(() => scrollTo(0, 0)); await shot(page, 'listings-after-add');
     await context.close();
   }
@@ -645,10 +646,14 @@ try {
     data.reservations = [{ id: 'r1', space_id: 's1', channel: 'airbnb', kind: 'booking', status: 'confirmed', starts_at: at(40), ends_at: at(42), all_day: true, guest_name: 'Sam', summary: null, payout_cents: null }];
     const b = new Backend(data); const { context, page } = await open(b);
     // ideas from this place's estimate, as the hand-over leaves them in this browser
-    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000 }] })); } catch {} });
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true },
+      // a range that came from a link (no fromScan): never shown; one worked out here with no local rule applied: shown with the warning
+      { key: 'rv_parking', label: 'RV parking', lowCents: 1234500, highCents: 6789000 }, { key: 'workspace', label: 'Workspace', lowCents: 50000, highCents: 90000, fromScan: true, rulesApplied: false }] })); } catch {} });
     await page.goto(PAGE); await page.waitForSelector('#assistant .item');
     const advice = await page.locator('#assistant .item').evaluateAll((els) => els.map((e) => [e.dataset.advice, e.querySelector('b').textContent, e.querySelector('.grow').textContent]));
-    check(advice.some(([k, t, d]) => k === 'idea-not-added' && t === 'Add “Garage storage” at Maple House' && /about \$1,200 to \$3,400 a year/.test(d)), `the assistant points at an idea from the estimate that is not a space yet, with the estimate's own range (${JSON.stringify(advice)})`);
+    check(advice.some(([k, t, d]) => k === 'idea-not-added' && t === 'Add “Garage storage” at Maple House' && /about \$1,200 to \$3,400 a year/.test(d)), `the assistant points at an idea from the estimate that is not a space yet, with the range worked out here (${JSON.stringify(advice)})`);
+    check(advice.some(([k, t, d]) => k === 'idea-not-added' && /RV parking/.test(t) && !/\$/.test(d)) && !JSON.stringify(advice).includes('12,345'), `a range that only a link carried is never shown (${JSON.stringify(advice)})`);
+    check(advice.some(([k, t, d]) => k === 'idea-not-added' && /Workspace/.test(t) && /\$500 to \$900 a year, but local rules were NOT applied to that figure/.test(d)), `a figure with no local rule applied says so (${JSON.stringify(advice)})`);
     check(!advice.some(([k, t]) => k === 'idea-not-added' && /Private room/.test(t)), 'an idea that is already a space is not suggested');
     check(advice.some(([k, t]) => k === 'mostly-open' && /^“Guest room” has 0 booked nights in the next 30\.$/.test(t)), 'it reads the calendar: how booked a connected space is');
     check(advice.every(([k]) => !['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space'].includes(k)), 'what “Finish setting up” already lists is not repeated');
@@ -784,7 +789,7 @@ try {
     check(JSON.stringify(await n.page.locator('dialog [data-ap=kinds] input:checked').evaluateAll((els) => els.map((i) => i.dataset.kind))) === JSON.stringify(['pool']), 'nothing found: the kind of space ticked in the estimate arrives ticked');
     await n.page.click('dialog [data-ap=add]'); await closed(n.page);
     const kept2 = await n.page.evaluate(() => JSON.parse(localStorage.getItem('everyspace.ideas')));
-    check(JSON.stringify(Object.values(kept2)[0]?.map((x) => [x.key, x.lowCents, x.highCents])) === JSON.stringify([['pool', 400000, 1250000], ['garage_storage', 120000, 340000]]) && posts(b2, 'spaces')[0].category === 'pool', `then the estimate's own ideas stay with the place; junk is dropped (${JSON.stringify(kept2)})`);
+    check(JSON.stringify(Object.values(kept2)[0]) === JSON.stringify([{ key: 'pool', label: 'Pool' }, { key: 'garage_storage', label: 'Garage storage' }]) && posts(b2, 'spaces')[0].category === 'pool', `then the estimate's own ideas stay with the place by name only: the figures in the link are not kept; junk is dropped (${JSON.stringify(kept2)})`);
     await n.context.close();
   }
 

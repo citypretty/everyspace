@@ -12,7 +12,7 @@ import { applyOwnerCorrection } from '../core/profile.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize } from '../core/revenue.js';
 import { optimize } from '../core/optimizer.js';
-import { legalCase } from '../core/legal-income.js';
+import { legalCase, legalIncomeView } from '../core/legal-income.js';
 import { runCountyPath, settleProfile } from '../estimate/county-path.js';
 import { overtureServer, OVERTURE_REAL } from '../core/tests/fixtures/providers/overture-mock.mjs';
 
@@ -377,6 +377,18 @@ await scenario('editing: owner correction, answers, price override and investmen
   delete ov.private_room;
   await page.waitForFunction(() => ![...document.querySelectorAll('[data-assumptions="private_room"] tr[data-input="priceCents"] .chip')].some((c) => c.textContent === 'You confirmed'));
   await assertMatchesCore(page, corePipeline(p, { overrides: ov }), 'after reset');
+  // 3b. a cleaning cost with no booking count: the monthly breakdown says it is not included and why, never "−$0" (review 2026-12-19)
+  await page.click('#ei-edit-private_room-cleaningCentsPerBooking');
+  await page.fill('#ei-private_room-cleaningCentsPerBooking', '100');
+  await page.click('#ei-save-private_room-cleaningCentsPerBooking');
+  await page.waitForSelector('[data-opp-card="private_room"] [data-not-included="cleaningCentsPerMonth"]', { state: 'attached' });
+  const cleanCells = await page.locator('[data-opp-card="private_room"] [data-not-included="cleaningCentsPerMonth"]').allTextContents();
+  assert.equal(cleanCells.length, 3, 'one cell per scenario');
+  assert.ok(cleanCells.every((t) => t.trim() === 'Not included: bookings unknown'), `cleaning cells: ${JSON.stringify(cleanCells)}`);
+  assert.ok(!/−\$0\b/.test(await page.locator('[data-opp-card="private_room"]').textContent()), 'no "−$0" in the room card');
+  await assertMatchesCore(page, corePipeline(p, { overrides: { ...ov, private_room: { cleaningCentsPerBooking: 10000 } } }), 'cleaning cost, bookings unknown');
+  await page.click('#ei-reset-private_room-cleaningCentsPerBooking');
+  await page.waitForFunction(() => !document.querySelector('[data-opp-card="private_room"] [data-not-included="cleaningCentsPerMonth"]'));
   // 4. a question: "yes" adds that idea, and the answer becomes a line in the list
   await toProperty(page);
   assert.match(await text(page, '#q-progress'), /^\d+ of \d+$/);
@@ -515,11 +527,25 @@ await scenario('nothing found: one sentence, empty list, owner basics still give
   const uncheckedHigh = Number(await page.getAttribute('#earn-headline', 'data-high-cents'));
   if (process.env.ES_SHOTS) await page.screenshot({ path: `${process.env.ES_SHOTS}/manual-not-chosen-${process.env.ES_TAG ?? 'x'}.png`, fullPage: true });
   await page.selectOption('#rules-place', 'us-ca-los-angeles');
-  await page.waitForFunction(() => !document.querySelector('#rules-not-applied'));
-  assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), null);
+  await page.waitForFunction(() => !/Choose the place/.test(document.querySelector('#rules-not-applied')?.textContent ?? 'Choose the place'));
   assert.ok(Number(await page.getAttribute('#earn-headline', 'data-high-cents')) < uncheckedHigh, 'with the City of Los Angeles chosen the figure is lower');
+  // the City's rules are applied to the room; the pool and garage in the same total have no City rule on file, and the warning names them
+  {
+    const ids = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+    const core = legalIncomeView(p, { now: new Date().toISOString(), view: 'house', residence: null, rulePlace: 'us-ca-los-angeles' });
+    const unchecked = core.main.ranking.filter((r) => ids.includes(r.id) && r.status === 'estimated' && !r.rulesApplied);
+    if (unchecked.length) {
+      assert.match(await text(page, '#rules-not-applied'), new RegExp(`NOT applied to this figure.*No local rules are on file here for part of it: .*${unchecked[0].label}`, 's'));
+      assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), 'false');
+    } else assert.equal(await page.locator('#rules-not-applied').count(), 0);
+    for (const r of core.main.ranking.filter((x) => x.status === 'estimated')) {
+      assert.equal(await page.locator(`#rank-main [data-rank-row="${r.id}"] [data-unchecked-row]`).count(), r.rulesApplied ? 0 : 1, `rank row ${r.id}: the NOT-applied mark matches core`);
+    }
+  }
+  // "Somewhere else": no rules on file for that place, so the figure carries none, and the warning says so (the review: it used to vanish)
   await page.selectOption('#rules-place', 'other');
-  assert.equal(await page.locator('#rules-not-applied').count(), 0, '"Somewhere else" is a stated choice: the old note applies, no unchecked-figure warning');
+  await page.waitForFunction(() => /No verified rules for this place are on file/.test(document.querySelector('#rules-not-applied')?.textContent ?? ''));
+  assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), 'false');
   await page.selectOption('#rules-place', '');
   await page.waitForSelector('#rules-not-applied');
   await assertMatchesCore(page, core, 'manual (back to not chosen)');
@@ -762,12 +788,11 @@ await scenario('earnings page: one button hands the property to the Host Console
   assert.ok(included.length >= 1);
   assert.deepEqual(q.get('spaces').split('|').map((x) => x.split(':')[0]), included, 'the ideas in the total, in order');
   assert.ok(q.get('spaces').split('|').every((x) => /^[a-z_]+:[^|:]+$/.test(x)), 'each idea as key:Label');
-  // every idea with a range (and no permit needed) travels too, with the yearly range shown on this page, in cents
+  // every idea with a range (and no permit needed) travels too, by key and name only: no figure rides in a link (the Host Console
+  // works each one out again with the place's rules, and never shows a figure a link carried)
   const ideas = q.get('ideas').split('|').map((x) => x.split(':'));
-  assert.ok(ideas.length >= included.length && ideas.every((x) => x.length === 4 && /^[a-z_]+$/.test(x[0]) && /^\d+$/.test(x[2]) && /^\d+$/.test(x[3]) && Number(x[2]) <= Number(x[3])), `ideas as key:Label:low:high: ${q.get('ideas')}`);
-  const first = ideas.find((x) => x[0] === included[0]);
-  const shown = (await text(page, `#combo-selected [data-opp-card="${included[0]}"] [data-range]`)).match(/\$[\d,]+/g).map((m) => Number(m.replace(/[$,]/g, '')));
-  assert.deepEqual([Math.round(Number(first[2]) / 100), Math.round(Number(first[3]) / 100)], shown, 'the range in the link is the range on the page');
+  assert.ok(ideas.length >= included.length && ideas.every((x) => x.length === 2 && /^[a-z_]+(--[a-z0-9]+)?$/.test(x[0]) && x[1].length > 0), `ideas as key:Label: ${q.get('ideas')}`);
+  assert.ok(included.every((id) => ideas.some((x) => x[0] === id)), 'every idea in the total is named');
   const permits = await page.locator('#combo-investments [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
   assert.ok(permits.every((id) => !ideas.some((x) => x[0] === id)), 'ideas that need a permit or building work are not sent');
   assert.match(await text(page, '#earn-handoff'), /It needs an account\. Nothing is added until you confirm it there\./);

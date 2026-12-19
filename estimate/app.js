@@ -11,7 +11,7 @@ import { confidenceLabel } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
-import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
+import { legalIncomeView, RULE_PLACES, figureRulesApplied } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { DEFAULT_SOURCE } from '../core/data/assumptions.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
@@ -38,9 +38,9 @@ const usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD'
 const usd2 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const pct = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
-/** Money from integer cents (formatting only). */
-const money = (cents) => usd0.format(cents / 100);
-const money2 = (cents) => usd2.format(cents / 100);
+/** Money from integer cents (formatting only). A value that is not a finite number is "not available", never "$0" or "$NaN". */
+const money = (cents) => (typeof cents === 'number' && Number.isFinite(cents) ? usd0.format(cents / 100) : 'not available');
+const money2 = (cents) => (typeof cents === 'number' && Number.isFinite(cents) ? usd2.format(cents / 100) : 'not available');
 const dateText = (iso) => {
   if (!iso) return '';
   const d = new Date(iso);
@@ -143,7 +143,7 @@ const NEEDED_KEYS = ['priceCents', 'unitsPerMonth', 'capacityUnitsPerMonth'];
 const COST_LINES = [
   ['grossCentsPerMonth', 'Gross income', []],
   ['platformFeeCentsPerMonth', 'Listing-site fees', ['platformFeeRate']],
-  ['cleaningCentsPerMonth', 'Cleaning', ['cleaningCentsPerBooking', 'bookingsPerMonth']],
+  ['cleaningCentsPerMonth', 'Cleaning', ['cleaningCentsPerBooking', 'bookingsPerMonth'], true], // needs both: a cost per booking and how many bookings
   ['utilitiesCentsPerMonth', 'Extra utilities', ['utilitiesCentsPerMonth']],
   ['insuranceCentsPerMonth', 'Extra insurance', ['insuranceCentsPerMonth']],
   ['taxAndPermitCentsPerMonth', 'Taxes and permits', ['taxRate', 'permitCentsPerYear']],
@@ -459,9 +459,15 @@ function compute() {
     maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null }); // dollars typed by the owner -> cents
   if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(L.allOpps.map((o) => o.categoryKey)); }
   const main = L.main;
-  for (const id of main.badOverrides) { S.error = 'That value could not be used. Check it and try again.'; delete S.overrides[id]; }
+  // only the value that could not be used is dropped (and said so); the owner's other numbers for that option stay
+  for (const { id, key } of main.badFields ?? []) {
+    S.error = 'That value could not be used. Check it and try again.';
+    if (key === 'result' || !S.overrides[id]) delete S.overrides[id];
+    else { delete S.overrides[id][key]; if (!Object.keys(S.overrides[id]).length) delete S.overrides[id]; }
+  }
+  S.placeResolved = L.placeResolved;
   const byId = Object.fromEntries(main.opps.map((o) => [o.id, o]));
-  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown };
+  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -784,9 +790,12 @@ function scenarioTable(o, e) {
     const c = e.scenarios[s][field];
     return `<td class="${cls}" data-opp="${esc(o.id)}" data-scenario="${s}" data-period="${period}" data-cents="${c}">${money(c)}</td>`;
   }).join('');
-  const breakdownRows = COST_LINES.map(([field, label, keys]) => {
-    const allMissing = keys.length && keys.every((k) => e.inputs[k].tag === 'unavailable');
-    const cs = SCENARIO_NAMES.map((s) => (allMissing ? '<td class="muted">Not included</td>' : `<td>${field === 'grossCentsPerMonth' ? '' : '−'}${money(e.scenarios[s][field])}</td>`)).join('');
+  const breakdownRows = COST_LINES.map(([field, label, keys, needsAll]) => {
+    const missing = keys.filter((k) => e.inputs[k].tag === 'unavailable');
+    const allMissing = keys.length && missing.length === keys.length;
+    // a line that needs every one of its inputs and lacks one is not included, and says which: never a silent "−$0"
+    const partMissing = needsAll && missing.length && !allMissing ? `Not included: ${missing.map((k) => (k === 'bookingsPerMonth' ? 'bookings' : 'cleaning cost')).join(' and ')} unknown` : '';
+    const cs = SCENARIO_NAMES.map((s) => (allMissing ? '<td class="muted">Not included</td>' : partMissing ? `<td class="muted" data-not-included="${esc(field)}">${esc(partMissing)}</td>` : `<td>${field === 'grossCentsPerMonth' ? '' : '−'}${money(e.scenarios[s][field])}</td>`)).join('');
     return `<tr><th scope="row">${label}</th>${cs}</tr>`;
   }).join('');
   const net = SCENARIO_NAMES.map((s) => `<td><strong>${money(e.scenarios[s].noiCentsPerMonth)}</strong></td>`).join('');
@@ -912,7 +921,8 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
   const perUnit = perLo !== null && perHi !== null ? `<p class="small muted per-unit" data-per-unit="${esc(o.id)}">about ${money(perLo)} to ${money(perHi)} a year each</p>` : '';
   const notes = o.notes.length ? `<ul class="plain small muted">${o.notes.map((n) => `<li>${esc(humanKeys(n))}</li>`).join('')}</ul>` : '';
   const basis = esc(BASIS_WORDS[o.basis] ?? o.basis);
-  const range = e.available ? `<p class="range" data-range="${esc(o.id)}">About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>` : '';
+  const unchecked = e.available && !(S.placeResolved && figureRulesApplied(o));
+  const range = e.available ? `<p class="range" data-range="${esc(o.id)}"${unchecked ? ' data-rules-applied="false"' : ''}>About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>${unchecked ? `<p class="small card-unchecked" data-unchecked="${esc(o.id)}"><strong>Local rules were NOT applied to this figure.</strong></p>` : ''}` : '';
   const inner = `<div class="earn-details-body">
     <div class="chips"><span class="chip">${basis}</span> ${ruleHtml(o)}</div>
     ${limitsHtml(o, e)}
@@ -976,14 +986,20 @@ const RULE_CHIPS = { allowed_with_limits: ['ok', 'Allowed with limits'], allowed
 function rankTable(rows, id, caption) {
   const body = rows.map((r, i) => {
     const chip = RULE_CHIPS[r.rules] ?? RULE_CHIPS.unknown;
-    const rule = `<span class="chip ${chip[0]}">${esc(chip[1])}</span>${r.rules === 'unknown' || r.rules === 'not_verified' ? `<div class="tiny muted">${esc(r.rulesText)}</div>` : ''}`;
+    const rule = `<span class="chip ${chip[0]}">${esc(chip[1])}</span>${r.status === 'estimated' && !r.rulesApplied ? ' <span class="chip bad" data-unchecked-row>Local rules NOT applied</span>' : ''}${r.rules === 'unknown' || r.rules === 'not_verified' ? `<div class="tiny muted">${esc(r.rulesText)}</div>` : ''}`;
     let net, gross, off;
     if (r.status === 'estimated') {
       net = `<strong>${money(r.netCentsPerYear)}</strong><div class="tiny muted">range ${money(r.netLowCentsPerYear)} to ${money(r.netHighCentsPerYear)}</div>${r.netIfTaxOnTopCentsPerYear !== null ? `<div class="tiny" data-tax-on-top="${r.netIfTaxOnTopCentsPerYear}">or ${money(r.netIfTaxOnTopCentsPerYear)} if the occupancy tax is added on top of your price (to verify)</div>` : ''}`;
       gross = money(r.grossCentsPerYear);
       const items = r.deductions.map((d) => `<li data-deduction="${esc(d.kind)}">${d.subtracted ? `−${money(d.cents)}` : `<span class="muted">${money(d.cents)} paid by the guest</span>`} ${esc(d.label)}${d.planningDefault ? ' <span class="muted">(unverified planning default from the Everyspace fee table)</span>' : ` ${sourceLink(d)}`}</li>`);
-      if (r.cap) items.unshift(`<li data-deduction="cap">${esc(r.cap.label)}: ${nf.format(r.cap.nights)} of ${nf.format(r.cap.uncapped)} nights ${sourceLink(r.cap)}</li>`);
+      if (r.cap) items.unshift(`<li data-deduction="cap">${esc(r.cap.label)}: ${r.cap.quantity ? `${nf.format(r.cap.perUnitNights)} of ${nf.format(r.cap.perUnitUncapped)} nights for each unit, ${nf.format(r.cap.nights)} of ${nf.format(r.cap.uncapped)} in all` : `${nf.format(r.cap.nights)} of ${nf.format(r.cap.uncapped)} nights`} ${sourceLink(r.cap)}</li>`);
+      // a cost the owner entered that could not be used is said here; costs never entered are covered by the note above the table
+      for (const t of (r.notIncluded ?? []).filter((x) => !/\(not entered\)$/.test(x))) items.push(`<li class="muted" data-not-included>${esc(t)}</li>`);
       off = items.length ? `<ul class="plain">${items.join('')}</ul>` : '<span class="muted">Nothing counted</span>';
+    } else if (r.status === 'needs_input' && r.notAvailable) {
+      net = '<span class="muted">Not available</span>';
+      gross = '<span class="muted">—</span>';
+      off = `<span class="muted">${esc(r.notAvailable)}</span>`;
     } else if (r.status === 'needs_input') {
       net = '<span class="muted">No figure yet</span>';
       gross = '<span class="muted">—</span>';
@@ -1011,7 +1027,7 @@ function rankingHtml(view) {
     : rankTable(view.ranking, 'rank-main', main);
   return `<section class="card earn-rank" id="ranking" aria-labelledby="h-rank">
     <h2 id="h-rank">Every option, ranked by net income</h2>
-    ${rulesNotApplied(view) ? '<p class="small" id="rank-rules-not-applied"><strong>Local rules were NOT applied to any figure in this list.</strong> Choose the place under “Which local rules apply?” first: the order and the figures can change a lot, and some options may not be permitted.</p>' : ''}
+    ${rankUncheckedHtml(view)}
     <p class="small muted">Baseline scenario, a year, one option at a time (some cannot run together: the best combination is above). Each row lists what was taken off and where it comes from. Costs not listed (cleaning, utilities, insurance) are not included.</p>
     ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? '<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent is on file, so they show a figure only once you enter your rent.</p>' : ''}
     ${tables}
@@ -1070,24 +1086,50 @@ function rangeOf(c) {
   return hi > 0 ? { lo, hi } : null;
 }
 /** True while no place of rules is known (nothing looked up, none chosen): the figures carry NO local rules. */
-const rulesNotApplied = (view) => !view.placeKnown && S.rulePlace === '';
-const NOT_APPLIED_WARNING = `<div class="callout bad" role="alert" id="rules-not-applied"><p><strong>Local rules were NOT applied to this figure.</strong> In a place with short-term rental rules (the City of Los Angeles, for example) the real figure may be much lower, or not permitted at all. Choose the place under “Which local rules apply?” to check it; until then treat this number as an upper bound that may not be legal.</p><p><a href="#rules-place" data-act="focus-rules-place">Choose a place</a></p></div>`;
+const placeUnchosen = (view) => !view.placeKnown && S.rulePlace === '';
+/** The ranked rows on show whose figure no verified local rule was applied to (core: figureRulesApplied). */
+const uncheckedRows = (view) => view.ranking.filter((r) => r.status === 'estimated' && !r.rulesApplied);
+/** True when any option in the best combination (the headline figure) carries no local rules: the warning is shown next to it. */
+const rulesNotApplied = (view) => { const ids = new Set(uncheckedRows(view).map((r) => r.id)); return placeUnchosen(view) || view.opt.selected.some((id) => ids.has(id)); };
+function notAppliedWarning(view) {
+  const why = placeUnchosen(view)
+    ? 'In a place with short-term rental rules (the City of Los Angeles, for example) the real figure may be much lower, or not permitted at all. Choose the place under “Which local rules apply?” to check it; until then treat this number as an upper bound that may not be legal.'
+    : !view.places.length
+      ? 'No verified rules for this place are on file here. In a place with short-term rental rules the real figure may be much lower, or not permitted at all. Check your local rules before you rely on it; until then treat this number as an upper bound that may not be legal.'
+      : (() => {
+        const ids = new Set(view.opt.selected);
+        const rows = uncheckedRows(view).filter((r) => ids.has(r.id));
+        const lease = rows.some((r) => /--(30plus|lease)$/.test(r.id));
+        return `No local rules are on file here for part of it: ${rows.map((r) => r.label).join(', ')}.${lease ? ' Rules for 30+ day stays and leases (rent control, eviction protection, the state rent cap) are not on file.' : ''} Check those rules before you rely on this figure.`;
+      })();
+  return `<div class="callout bad" role="alert" id="rules-not-applied"><p><strong>Local rules were NOT applied to this figure.</strong> ${why}</p>${placeUnchosen(view) ? '<p><a href="#rules-place" data-act="focus-rules-place">Choose a place</a></p>' : ''}</div>`;
+}
+function rankUncheckedHtml(view) {
+  const rows = uncheckedRows(view);
+  if (!rows.length) return '';
+  const all = rows.length === view.ranking.filter((r) => r.status === 'estimated').length;
+  return `<p class="small" id="rank-rules-not-applied"><strong>${all ? 'Local rules were NOT applied to any figure in this list.' : 'Local rules were NOT applied to the figures marked “Local rules NOT applied”.'}</strong> ${placeUnchosen(view) ? 'Choose the place under “Which local rules apply?” first: the order and the figures can change a lot, and some options may not be permitted.' : 'Check the rules for those before you rely on them.'}</p>`;
+}
 function earnHeadline(view, hasNextSteps) {
   const { opps, hoaBlocked } = view;
   const caseLine = view.residenceMatters ? `<p class="small headline-case" id="earn-case">${esc(CASE_WORDS[S.residence ?? 'both'])}</p>` : '';
   const other = view.other ? (() => {
     const r = rangeOf(view.other);
+    // the "do not live here" total carries its own NOT-applied line when any option in it has no local rule applied
+    const ids = new Set(view.other.opt.selected);
+    const off = placeUnchosen(view) ? [] : view.other.ranking.filter((x) => ids.has(x.id) && x.status === 'estimated' && !x.rulesApplied);
+    const offLine = r && (placeUnchosen(view) || off.length) ? `<p class="small card-unchecked" id="earn-other-unchecked"><strong>Local rules were NOT applied to this figure${off.length ? ` (no local rules on file here for ${esc(off.map((x) => x.label).join(', '))})` : ''}.</strong></p>` : '';
     return `<p class="small headline-case" id="earn-case-other">If you do not live here (an investment or second home)</p>
-      ${r ? `<p class="headline sub" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>`
+      ${r ? `<p class="headline sub" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${offLine ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>${offLine}`
         : '<p class="headline sub none" id="earn-headline-other" data-empty="true">No legal estimate yet</p>'}`;
   })() : '';
   const r = rangeOf(view);
   if (r) {
     const unchecked = rulesNotApplied(view);
-    return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}${unchecked ? NOT_APPLIED_WARNING : ''}
+    return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}${unchecked ? notAppliedWarning(view) : ''}
         <p class="headline${unchecked ? ' unchecked' : ''}" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${unchecked ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
         ${other}
-        <p class="small muted">${unchecked ? 'After listing-site fees only. No local night cap, tax, fee or residence rule is included.' : 'After the costs and local rules we could count.'}</p>`;
+        <p class="small muted">${unchecked && placeUnchosen(view) ? 'After listing-site fees only. No local night cap, tax, fee or residence rule is included.' : 'After the costs and local rules we could count.'}</p>`;
   }
   if (hoaBlocked) {
     return `<p class="headline none" id="earn-headline" data-empty="true">No options fit your HOA's rules yet.</p>
@@ -1176,12 +1218,14 @@ function hostHandoffHtml(view) {
   // every idea that has a range and needs no permit or building work, with its yearly range in cents, so the Host Console
   // can point at the ones not added yet (the figures are the ones shown on this page, from core)
   const invest = new Set(view.opt.investments);
+  // names only: the Host Console works every figure out again itself (with the place's rules) and never shows one from a link
   const ideas = view.opps.filter((o) => !invest.has(o.id) && view.estimates[o.id]?.available)
-    .map((o) => `${o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
+    .map((o) => `${o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
   const mu = parseFloat(S.maxUpfront);
   // what else the figures on this page depend on: the place of rules, numbers typed over the defaults, and the "What matters to you" settings
+  const hoaNo = view.view === 'condo' && hasValue(S.profile.attributes.hoa_allows_rentals) && S.profile.attributes.hoa_allows_rentals.value === 'no';
   const assume = encodeAssumptions({ rulePlace: S.rulePlace, overrides: S.overrides, goal: S.goal, noStrangers: S.noStrangers, onlyKnownRules: S.onlyKnownRules, includeInvestments: S.includeInvestments,
-    maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null });
+    maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null, hoaNo });
   const listing = listingForHandoff();
   const status = listingNow();
   const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}`;

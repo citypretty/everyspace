@@ -91,7 +91,8 @@ test('email links point at the canonical site from both production hosts, and at
 });
 
 test('the reset page uses the same public connection values as the Host Console and never logs', () => {
-  const pick = (s, name) => new RegExp(`const ${name} = '([^']+)'`).exec(s)?.[1];
+  // The hosted value is the last quoted string on the line (the Host Console may put a localhost-only stand-in before it).
+  const pick = (s, name) => { const line = new RegExp(`const ${name} = ([^\\n]+)`).exec(s)?.[1] ?? ''; return [...line.matchAll(/'([^']+)'/g)].pop()?.[1]; };
   const consoleHtml = read('host/index.html'); const reset = read('host/reset/index.html');
   for (const n of ['SUPABASE_URL', 'ANON_KEY']) assert.equal(pick(reset, n), pick(consoleHtml, n), n);
   assert.doesNotMatch(reset, /console\.(log|info|warn|error|debug)/);

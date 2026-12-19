@@ -66,6 +66,9 @@ const LOS_ANGELES = [
       permitCentsPerYear: 44100,
       permitSurchargeRate: 0.1,
       extendedPermitCentsPerYear: 88300,
+      // 'Primary residence only (...; 1 registration per person/unit)' in this verified rule's requirements: one registration per host per
+      // residence, so an entire-home listing and a room listing at the same home share one fee. (Apartment units and ADUs are separate units.)
+      registrationSharedByCategories: ['entire_home', 'private_room'],
       perNightFeeCents: 342,
       rsoEligible: false,
       ownerApprovalForTenants: true,

@@ -153,6 +153,8 @@
  * @property {'guest'|'to_verify'} [paidBy]  tax_rate only
  * @property {string} [quote]                tax_rate only: the rule text that settles who pays
  * @property {string} [quoteUrl]
+ * @property {boolean} [toVerify]           permit_fee only: the rule text does not say whether one registration covers every listing at the home
+ * @property {string} [sharedGroup]          permit_fee only: the rule id when the registration is one per residence (shared by the listings at one home)
  * @property {string} label
  * @property {number} [value]
  * @property {string} [unit]

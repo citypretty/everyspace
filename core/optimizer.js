@@ -4,7 +4,7 @@
 // higher confidence -> more preferred-category members -> fewer opportunities -> ids alphabetically.
 
 import { SCENARIO_NAMES } from './data/scenarios.js';
-import { quantityOf } from './revenue.js';
+import { quantityOf, sharedRegistrationCredit } from './revenue.js';
 
 /** @typedef {import('./types.js').Opportunity} Opportunity */
 /** @typedef {import('./types.js').OpportunityEstimate} OpportunityEstimate */
@@ -169,6 +169,7 @@ export function optimize(opportunities, estimatesById, options) {
       noi += d.noi; upfront += d.upfront; conf = Math.min(conf, d.conf); pref += d.pref; count++;
     }
     for (const res of resources) if ((used[res] ?? 0) > capacity[res]) return null;
+    noi += sharedRegistrationCredit(estimates, data.filter((d) => mask & (1 << d.i)).map((d) => d.o.id), scenario); // a registration that is one per residence is charged once
     if (c.maxUpfrontCents !== undefined && upfront > c.maxUpfrontCents) return null;
     if (!count) conf = 0;
     return { mask, noi, upfront, conf, pref, count };
@@ -233,7 +234,8 @@ export function optimize(opportunities, estimatesById, options) {
   }
 
   const chosen = data.filter((d) => selSet.has(d.o.id));
-  const noiYear = chosen.reduce((t, d) => t + d.noi, 0);
+  const sharedCredit = sharedRegistrationCredit(estimates, selected, scenario);
+  const noiYear = chosen.reduce((t, d) => t + d.noi, 0) + sharedCredit;
   const grossYear = chosen.reduce((t, d) => t + d.gross, 0);
   const upfront = chosen.reduce((t, d) => t + d.upfront, 0);
   const allUpfrontKnown = chosen.every((d) => d.upfrontKnown);

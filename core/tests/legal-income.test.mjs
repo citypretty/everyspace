@@ -6,7 +6,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { identifyOpportunities } from '../opportunities.js';
-import { defaultInputs, withOverrides, estimateOpportunity, isShortStay } from '../revenue.js';
+import { defaultInputs, withOverrides, estimateOpportunity, isShortStay, summarize, sharedRegistrationCredit } from '../revenue.js';
+import { optimize } from '../optimizer.js';
 import { legalCase, withStayLengthOptions, applyResidence, rankOptions, withRulePlace, RULE_PLACES, longStayFeasibility } from '../legal-income.js';
 
 const NOW = '2026-12-18T00:00:00Z';
@@ -190,4 +191,57 @@ test('an owner with no address chooses the place of rules; a looked-up place is 
   // the long-stay rule status keeps an owner's own HOA "no"
   const hoa = longStayFeasibility({ status: 'prohibited', confidence: 0.9, requirements: [], rules: [{ ruleId: 'owner/hoa-no-rentals', summary: 'no', effect: 'prohibit', verified: true, source: 'owner' }] });
   assert.equal(hoa.status, 'prohibited');
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Registration fee: once per residence where the verified rule says so (City of Los Angeles), per listing and "to verify" otherwise
+// ---------------------------------------------------------------------------------------------------------------------
+
+test('City of Los Angeles: two short-stay listings at one home pay the registration once ("1 registration per person/unit")', () => {
+  const c = caseFor(house(LA_CITY), 'yes');
+  const fee = (id) => c.estimates[id].scenarios.baseline.permitCentsPerYearCharged;
+  assert.equal(fee('entire_home'), 48516); assert.equal(fee('private_room'), 48516);
+  // each listing alone still carries its fee, and says one registration covers the home
+  assert.match(c.estimates.private_room.appliedLimits.find((l) => l.kind === 'permit_fee').label, /one registration per home/);
+  const both = summarize(c.estimates, ['entire_home', 'private_room'], 'baseline');
+  const sum = c.estimates.entire_home.scenarios.baseline.noiCentsPerYear + c.estimates.private_room.scenarios.baseline.noiCentsPerYear;
+  assert.equal(both.noiCentsPerYear, sum + 48516, 'the second fee is given back');
+  assert.equal(both.sharedRegistrationCreditCentsPerYear, 48516);
+  assert.ok(Math.abs(both.noiCentsByMonth.reduce((a, b) => a + b, 0) - both.noiCentsPerYear) <= 12, 'the monthly figures carry the credit too');
+  // one listing: nothing changes
+  assert.equal(summarize(c.estimates, ['entire_home'], 'baseline').noiCentsPerYear, c.estimates.entire_home.scenarios.baseline.noiCentsPerYear);
+  assert.equal(sharedRegistrationCredit(c.estimates, ['private_room'], 'baseline'), 0);
+});
+
+test('the optimizer counts the shared registration once in the best combination it picks', () => {
+  const c = caseFor(house(LA_CITY), 'yes');
+  const both = c.opps.filter((o) => ['entire_home', 'private_room'].includes(o.id)).map((o) => ({ ...o, conflictsWith: [], resourceUse: {}, basis: 'existing' }));
+  const opt = optimize(both, c.estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true } });
+  assert.deepEqual(opt.selected, ['entire_home', 'private_room']);
+  const sum = both.reduce((t, o) => t + c.estimates[o.id].scenarios.baseline.noiCentsPerYear, 0);
+  assert.equal(opt.totals.noiCentsPerYear, sum + 48516);
+  assert.equal(opt.totals.noiCentsPerYear, summarize(c.estimates, opt.selected, 'baseline').noiCentsPerYear, 'optimizer and summarize agree');
+});
+
+test('an ADU is a separate unit: its registration is not shared with the main home', () => {
+  const c = caseFor(house(LA_CITY), 'yes');
+  const adu = c.estimates.adu;
+  if (adu?.available) {
+    assert.equal((adu.appliedLimits ?? []).some((l) => l.sharedGroup), false);
+    assert.equal(sharedRegistrationCredit(c.estimates, ['entire_home', 'adu'], 'baseline'), 0);
+  }
+});
+
+test('unincorporated County: the rule text does not say whether one registration covers several listings: charged per listing, marked to verify', () => {
+  const c = caseFor(house(LA_UNINC), 'yes');
+  const room = c.estimates.private_room, home = c.estimates.entire_home;
+  const lim = room.appliedLimits.find((l) => l.kind === 'permit_fee');
+  assert.ok(lim && lim.toVerify && !lim.sharedGroup);
+  assert.match(lim.label, /to verify whether one fee covers every short-stay listing/);
+  const both = summarize(c.estimates, ['entire_home', 'private_room'], 'baseline');
+  assert.equal(both.noiCentsPerYear, home.scenarios.baseline.noiCentsPerYear + room.scenarios.baseline.noiCentsPerYear, 'maths unchanged');
+  assert.equal(both.sharedRegistrationCreditCentsPerYear, 0);
+  const row = c.ranking.find((r) => r.id === 'private_room');
+  assert.ok(row.deductions.find((d) => d.kind === 'registration').toVerify);
+  assert.match(row.deductions.find((d) => d.kind === 'registration').label, /to verify/);
 });

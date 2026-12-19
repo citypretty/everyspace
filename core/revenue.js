@@ -136,7 +136,9 @@ export function verifiedRuleEffects(opportunity) {
     }
     if (!permitCentsPerYear && typeof p.permitCentsPerYear === 'number') {
       const surcharge = typeof p.permitSurchargeRate === 'number' && p.permitSurchargeRate > 0 ? p.permitSurchargeRate : 0;
-      permitCentsPerYear = { ...base, value: roundCents(p.permitCentsPerYear * (1 + surcharge)), baseCents: p.permitCentsPerYear, surchargeRate: surcharge };
+      permitCentsPerYear = { ...base, value: roundCents(p.permitCentsPerYear * (1 + surcharge)), baseCents: p.permitCentsPerYear, surchargeRate: surcharge,
+        // one registration per host per residence (the rule's own params name the categories that share it); null = not settled by the rule text
+        sharedGroup: Array.isArray(p.registrationSharedByCategories) && p.registrationSharedByCategories.includes(opportunity.categoryKey) ? r.ruleId : null };
     }
     if (short && opportunity.unit === 'night') {
       if (!perNightFeeCents && typeof p.perNightFeeCents === 'number' && p.perNightFeeCents > 0) {
@@ -617,11 +619,14 @@ export function estimateOpportunity(opportunity, inputs) {
     }
     if (effects.permitCentsPerYear && used.permitCentsPerYear.tag !== 'owner-confirmed') {
       const p = effects.permitCentsPerYear;
+      // the rule text on file does not say whether one registration covers every short-stay listing at a home: charged once per listing here, to verify
+      const perListingToVerify = !p.sharedGroup && (opportunity.categoryKey === 'entire_home' || opportunity.categoryKey === 'private_room') && isShortStay(opportunity);
       appliedLimits.push({
-        ruleId: p.ruleId, kind: 'permit_fee', label: p.surchargeRate
+        ruleId: p.ruleId, kind: 'permit_fee', label: (p.surchargeRate
           ? `$${fmtMoney(p.value)}/year registration fee: $${fmtMoney(p.baseCents)} + ${round1(p.surchargeRate * 100)}% surcharge (${p.place})`
-          : `$${fmtMoney(p.value)}/year registration fee (${p.place})`,
+          : `$${fmtMoney(p.value)}/year registration fee (${p.place})`) + (perListingToVerify ? REGISTRATION_PER_LISTING_NOTE : p.sharedGroup ? REGISTRATION_ONCE_NOTE : ''),
         value: p.value, unit: 'cents', source: p.source, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}),
+        ...(p.sharedGroup ? { sharedGroup: p.sharedGroup } : {}), ...(perListingToVerify ? { toVerify: true } : {}),
       });
     }
     if (effects.perNightFeeCents) {
@@ -660,7 +665,32 @@ export function estimateOpportunity(opportunity, inputs) {
   };
 }
 
+export const REGISTRATION_ONCE_NOTE = ' (one registration per home: counted once when listings at one home are combined)';
+export const REGISTRATION_PER_LISTING_NOTE = ' (counted once per listing here: to verify whether one fee covers every short-stay listing at the home)';
+
 // ---------- combined totals ----------
+
+/**
+ * Registration fees that are one per residence, not one per listing: when two or more selected options at one home carry the same
+ * verified registration (the rule's params.registrationSharedByCategories names the categories that share it), the fee is charged once.
+ * Returns the cents a year to add back to the combined net (the fee of every such option except the largest), in `scenario`.
+ * @param {OpportunityEstimate[]|Record<string, OpportunityEstimate>} estimates @param {string[]} selectedIds @param {ScenarioName} scenario
+ */
+export function sharedRegistrationCredit(estimates, selectedIds, scenario) {
+  const list = Array.isArray(estimates) ? estimates : Object.values(estimates ?? {});
+  const byId = new Map(list.map((e) => [e.opportunityId, e]));
+  /** @type {Map<string, number[]>} */ const groups = new Map();
+  for (const id of new Set(selectedIds)) {
+    const e = byId.get(id);
+    const g = e?.available ? (e.appliedLimits ?? []).find((l) => l.kind === 'permit_fee' && l.sharedGroup)?.sharedGroup : null;
+    const fee = e?.scenarios?.[scenario]?.permitCentsPerYearCharged ?? 0;
+    if (g && fee > 0) groups.set(g, [...(groups.get(g) ?? []), fee]);
+  }
+  let credit = 0;
+  for (const fees of groups.values()) if (fees.length > 1) credit += fees.reduce((a, b) => a + b, 0) - Math.max(...fees);
+  return credit;
+}
+
 
 /**
  * Combined totals for a selection of estimates in one scenario.
@@ -694,6 +724,9 @@ export function summarize(estimates, selectedIds, scenario) {
     confidence = Math.min(confidence, e.confidence);
   }
   if (!included.length) confidence = 0;
+  // a registration that is one per residence is counted once (the permit is charged evenly by month, so the credit is too)
+  const credit = sharedRegistrationCredit(estimates, included, scenario);
+  if (credit) { noiYear += credit; byMonth.forEach((_, i) => { byMonth[i] += roundCents(credit / 12); }); }
   return {
     scenario,
     selected: included,
@@ -704,6 +737,7 @@ export function summarize(estimates, selectedIds, scenario) {
     noiCentsPerYear: noiYear,
     noiCentsPerMonth: roundCents(noiYear / 12),
     noiCentsByMonth: byMonth,
+    sharedRegistrationCreditCentsPerYear: credit,
     upfrontCents: upfront,
     paybackMonths: !upfrontUnknownIds.length && upfront > 0 && noiYear > 0 ? round1(upfront / (noiYear / 12)) : null,
     confidence,

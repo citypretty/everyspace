@@ -359,7 +359,7 @@ function rankRow(o, e, scenario) {
   }
   if (inp.permitCentsPerYear.tag !== 'unavailable' && (r.permitCentsPerYearCharged ?? 0) > 0) {
     const p = lim('permit_fee');
-    row.deductions.push({ kind: 'registration', label: p ? p.label.replace(/^\$[\d.,]+\/year registration fee/, 'Registration fee') : 'Permit or registration fee', cents: r.permitCentsPerYearCharged ?? 0, subtracted: true, ...(p ? { source: p.source, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}) } : src(inp.permitCentsPerYear)) });
+    row.deductions.push({ kind: 'registration', label: p ? p.label.replace(/^\$[\d.,]+\/year registration fee/, 'Registration fee') : 'Permit or registration fee', cents: r.permitCentsPerYearCharged ?? 0, subtracted: true, ...(p ? { source: p.source, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}) } : src(inp.permitCentsPerYear)), ...(p?.toVerify ? { toVerify: true } : {}) });
   }
   if ((r.perNightFeeCentsPerYear ?? 0) > 0) {
     const pn = lim('per_night_fee');

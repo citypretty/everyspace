@@ -6,6 +6,7 @@
 <title>Everyspace Host Console</title>
 <meta name="description" content="Run every rental site from one place, with no double bookings.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="./auth-urls.js"></script>
 <style>
 :root {
   --bg: #f6f8f9; --surface: #ffffff; --surface-2: #f1f5f6; --ink: #0f1720; --ink-2: #3a4652; --muted: #5b6773;
@@ -447,6 +448,8 @@ const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsI
 const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY) : null; // null when the sign-in library could not load
 // Where email links (confirm, reset) send the host back: this same page, never another origin or path.
 const pageUrl = () => (location.origin && location.origin !== 'null' ? location.origin + location.pathname : location.href.split(/[?#]/)[0]);
+// Email links go to the canonical site (host/auth-urls.js): account confirmations to the console, password resets to host/reset/.
+const AUTH_URLS = window.EverySpaceAuthUrls ? window.EverySpaceAuthUrls.authUrls(location) : { console: pageUrl(), reset: pageUrl() };
 const feedUrl = (token) => `${SUPABASE_URL}/functions/v1/calendar-feed/${token}.ics`;
 
 // ------------------------------------------------------------------ catalog
@@ -2104,7 +2107,7 @@ document.addEventListener('submit', async (e) => {
     try {
       if (f.id === 'authForm') {
         if (S.authMode === 'signup') {
-          const { data, error } = await sb.auth.signUp({ email, password: val('password'), options: { data: { full_name: val('name').trim() }, emailRedirectTo: pageUrl() } });
+          const { data, error } = await sb.auth.signUp({ email, password: val('password'), options: { data: { full_name: val('name').trim() }, emailRedirectTo: AUTH_URLS.console } });
           if (error) throw error;
           import('../core/site-counts.js').then((m) => { if (m.parkSource() && S.user) sendSource(); }).catch(() => {});
           if (!data.session) { S.authMode = 'signin'; notify('Check your email to confirm your account, then sign in here.', true); showAuth(); }
@@ -2113,7 +2116,7 @@ document.addEventListener('submit', async (e) => {
           if (error) throw error;
         }
       } else if (f.id === 'resetForm') {
-        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: pageUrl() });
+        const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: AUTH_URLS.reset });
         if (error) throw error;
         say('If that email has an account, a reset link is on its way. Open it on this device.', true);
       } else {
@@ -2240,6 +2243,8 @@ function sendSource() {
 // ------------------------------------------------------------------ start
 function start() {
   S.pending = readPending();
+  // A one-time note left by host/reset/ ("Password saved") or by a confirmation link.
+  try { const flash = sessionStorage.getItem('everyspace-auth-flash'); if (flash) { sessionStorage.removeItem('everyspace-auth-flash'); toast(flash.slice(0, 120), false, true); } } catch { /* storage off */ }
   // A link from an email can come back with an error in the address (expired or already used): say so instead of a bare sign-in form.
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('error_code') || hp.get('error')) notify(/expired|invalid/i.test(`${hp.get('error_code')} ${hp.get('error_description')}`) ? 'That email link has expired or was already used. Request a new one below.' : "That email link couldn't be used. Try again.");

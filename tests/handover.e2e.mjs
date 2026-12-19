@@ -147,8 +147,15 @@ const FX = path.join(ROOT, 'core/tests/fixtures');
 const fx = (sub, n) => JSON.parse(fs.readFileSync(path.join(FX, sub, n), 'utf8'));
 const OTHER_SOURCES = /(^|\.)(geo\.fcc\.gov|tigerweb\.geo\.census\.gov|stac\.overturemaps\.org|amazonaws\.com|imagery\.nationalmap\.gov|planetarycomputer\.microsoft\.com)$/;
 const SFR = '4321 Example Ave, Los Angeles, CA 90099';
+const world = { older: false };
 function outside(urlStr) {
   const u = new URL(urlStr); const dec = decodeURIComponent(urlStr);
+  if (world.older) {
+    if (u.hostname === 'nominatim.openstreetmap.org') { const r = fx('parcel', 'nominatim-la.json'); return r; }
+    if (u.hostname.endsWith('lacounty.gov') && dec.includes('CAMS_Locator')) return dec.includes('/suggest') ? { suggestions: [] } : { candidates: [] };
+    if (u.hostname.endsWith('lacounty.gov')) return fx('parcel', 'arcgis-la-parcel.json');
+    if (u.hostname.includes('overpass')) return fx('parcel', 'overpass-la.json');
+  }
   if (u.hostname === 'public.gis.lacounty.gov') {
     if (dec.includes('CAMS_Locator') && dec.includes('maxLocations=20')) return {};
     if (dec.includes('CAMS_Locator') && dec.includes('/suggest')) return fx('providers', 'la-cams-suggest.json');
@@ -210,7 +217,7 @@ try {
     await page.fill('#need-entire_home--30plus-priceCents', '4500');
     await page.click('#need-save-entire_home--30plus-priceCents');
     await page.waitForSelector('tr[data-rank-row="entire_home--30plus"][data-status="estimated"]');
-    const rows = await page.locator('tr[data-rank-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.rankRow, status: e.dataset.status, net: e.dataset.netCents ? Number(e.dataset.netCents) : null })));
+    const rows = await page.locator('table.rank').first().locator('tr[data-rank-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.rankRow, status: e.dataset.status, net: e.dataset.netCents ? Number(e.dataset.netCents) : null })));
     const inTotal = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
     // options that need a permit or building work are in their own group on the estimate and are not offered by the Host Console's quick scan
     const permits = await page.locator('#combo-investments [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
@@ -260,6 +267,103 @@ try {
     check(kept.includes('entire_home--30plus'), `host: the estimate's ideas kept for the place include the stay-length key (${kept})`);
     const spaces = b.log.filter((l) => l.method === 'POST' && l.path === '/rest/v1/spaces').flatMap((l) => JSON.parse(l.body));
     check(spaces.some((x) => x.category === 'entire_home'), `host: the 30+ day whole home became an entire_home space (${spaces.map((x) => x.category)})`);
+    await context.close();
+  }
+
+  // ---------------------------------------------------------------- the Host Console's own quick scan, end to end, with and without a place of rules
+  // The real lookup and the real quick scan run on recorded county data. Every real lookup names a state, so the place is always found; to
+  // see the "no place found" state the test page's seam calls the real quick scan and then drops the jurisdiction from the profile (as a
+  // lookup that could not place the address would). Figures are compared with core/legal-income.js called directly on that same profile:
+  // the call the estimator page makes.
+  const NOPLACE_SEAM = () => {
+    window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), scanProperty: async (address, opts = {}) => {
+      const Q = await import('/estimate/quick-scan.js');
+      const r = await Q.scanProperty(address, opts);
+      if (!r.ok || !r.profile) return r;
+      const attributes = { ...r.profile.attributes }; delete attributes.jurisdiction;
+      const profile = { ...r.profile, attributes };
+      window.__scanned = { profile, type: r.type };
+      return { ...r, profile, ...Q.summarizeScanProfile(profile, { type: r.type, residence: opts.residence ?? null, rulePlace: opts.rulePlace ?? '', assumptions: opts.assumptions ?? null }) };
+    } };
+  };
+  const hostPanel = async (viewport, colorScheme, { noPlace = true } = {}) => {
+    const b = new Backend(empty());
+    const context = await browser.newContext({ viewport, colorScheme });
+    await wire(context, b, seen);
+    await context.addInitScript((x) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', x); } catch {} }, session);
+    if (noPlace) await context.addInitScript(NOPLACE_SEAM);
+    const page = await context.newPage(); watch(page, errors, (m) => /status of 404/.test(m.text()));
+    await page.goto(`${base}/host/`); await page.waitForSelector('.tabs');
+    await page.click('button[data-tab="places"]');
+    await page.waitForSelector('[data-add-slot] .ap input[name=address]');
+    await page.fill('[data-add-slot] input[name=address]', SFR); await page.click('.ap [data-ap=scan]');
+    await page.waitForFunction(() => document.querySelector('.ap [data-ap=heading]')?.textContent === "Here's what we found", null, { timeout: 20000 });
+    return { page, context, b };
+  };
+  const hostRows = (page) => page.locator('.ap [data-ap=idea]').evaluateAll((els) => els.map((label) => {
+    const wrap = label.parentElement; const k = label.dataset.key;
+    const netEl = wrap.querySelector('.ap-money-net strong');
+    const status = wrap.querySelector('[data-ap=not-permitted]') ? 'not_permitted' : wrap.querySelector('[data-ap=no-figure]') ? 'needs_input' : netEl ? 'estimated' : 'none';
+    return { id: k, status, net: netEl ? netEl.textContent.trim() : null };
+  }));
+  // what core says for the scanned profile with this place and answer (the estimator page's own call)
+  const coreRows = (page, rulePlace, residence) => page.evaluate(async ([place, res]) => {
+    const { legalIncomeView } = await import('/core/legal-income.js');
+    const { type, profile } = window.__scanned;
+    const L = legalIncomeView(profile, { now: new Date().toISOString(), view: type, residence: res, rulePlace: place });
+    const invest = new Set(L.main.opt.investments);
+    return L.main.ranking.filter((r) => !invest.has(r.id)).map((r) => ({ id: r.id, status: r.status, net: r.netCentsPerYear }));
+  }, [rulePlace, residence]);
+  const sameFigures = (host, est, label) => {
+    const byId = Object.fromEntries(host.map((r) => [r.id, r]));
+    let ok = est.length >= 5 && host.length === est.length;
+    const bad = [];
+    for (const r of est) {
+      const h = byId[r.id];
+      const want = r.status === 'estimated' ? `Net ${dollars(r.net)} a year` : null;
+      if (!h || h.status !== r.status || h.net !== want) { ok = false; bad.push(`${r.id}: core ${r.status} ${r.net} / host ${h?.status} ${h?.net}`); }
+    }
+    check(ok, `${label}: ${est.length} options, same status and net as core${bad.length ? ` (${bad.join('; ')})` : ''}`);
+  };
+  const SIZES = [[{ width: 1400, height: 1000 }, 'desktop'], [{ width: 390, height: 844 }, 'phone']];
+  for (const [viewport, vname] of SIZES) {
+    for (const scheme of ['light', 'dark']) {
+      const { page, context, b } = await hostPanel(viewport, scheme);
+      const tag = `${vname}-${scheme}`;
+      const first = vname === 'desktop' && scheme === 'light';
+      // (a) no place chosen
+      check(await page.locator('.ap [data-ap=rules-place-field]').isVisible(), `host ${tag}: the lookup found no place, so "Which local rules apply?" is asked`);
+      check(await page.locator('.ap [data-ap=rules-not-applied]').isVisible() && /NOT applied/.test(await text(page, '.ap [data-ap=rules-not-applied]')), `host ${tag}: no place chosen: the warning says rules were NOT applied`);
+      check(await page.locator('.ap [data-ap=live-skip]').isChecked(), `host ${tag}: "Do you live here?" starts on Skip`);
+      if (first) sameFigures(await hostRows(page), await coreRows(page, '', 'yes'), 'no place chosen');
+      check(await page.locator('.ap [data-ded=occupancy_tax]').count() === 0, `host ${tag}: no place chosen: no tax or fee is taken off (nothing is applied)`);
+      const warnColour = await page.locator('.ap [data-ap=rules-not-applied]').evaluate((e) => getComputedStyle(e).color);
+      const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check(over <= 0, `host ${tag}: no sideways scrolling with no place chosen (${over}px over; warning text colour ${warnColour})`);
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `host-quickscan-noplace-${tag}.png`), fullPage: true });
+      // (b) a place chosen
+      await page.selectOption('.ap [data-ap=rules-place]', 'us-ca-los-angeles');
+      await page.waitForFunction(() => document.querySelector('.ap [data-ap=rules-not-applied]')?.hidden === true);
+      check(await page.locator('.ap [data-ap=rules-not-applied]').isHidden(), `host ${tag}: place chosen: the warning goes away`);
+      check(await page.locator('.ap [data-ded=occupancy_tax]').count() >= 1 && await page.locator('.ap [data-ap=how] a[href^="http"]').count() >= 1, `host ${tag}: place chosen: taxes and fees are taken off, with sources`);
+      if (first) sameFigures(await hostRows(page), await coreRows(page, 'us-ca-los-angeles', 'yes'), 'City of Los Angeles chosen');
+      await page.check('.ap [data-ap=live-no]');
+      await page.waitForFunction(() => document.querySelector('.ap [data-ap=not-permitted]'));
+      if (first) sameFigures(await hostRows(page), await coreRows(page, 'us-ca-los-angeles', 'no'), 'City of Los Angeles chosen, "I do not live here"');
+      check(await page.locator('.ap [data-ap=not-permitted]').count() >= 1, `host ${tag}: "do not live here": short stays show Not permitted`);
+      const over2 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check(over2 <= 0, `host ${tag}: no sideways scrolling with a place chosen (${over2}px over)`);
+      if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `host-quickscan-place-${tag}.png`), fullPage: true });
+      check(b.log.filter((l) => l.method === 'POST' && l.path === '/rest/v1/properties').length === 0, `host ${tag}: scanning saves nothing`);
+      await context.close();
+    }
+  }
+  // (c) the real lookup, no seam: the place is found from the address, so the question is not asked and the rules are applied at once
+  {
+    const { page, context } = await hostPanel({ width: 1400, height: 1000 }, 'light', { noPlace: false });
+    check(await page.locator('.ap [data-ap=rules-place-field]').isHidden() && await page.locator('.ap [data-ap=rules-not-applied]').isHidden(), 'host, real lookup: the place came from the address, so there is no place question and no unchecked-rules warning');
+    check(await page.locator('.ap [data-ded=occupancy_tax]').count() >= 1, 'host, real lookup: City of Los Angeles rules are applied (occupancy tax taken off)');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'host-quickscan-realplace-desktop-light.png'), fullPage: true });
     await context.close();
   }
 } finally { await browser.close(); server.close(); }

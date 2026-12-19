@@ -2,6 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+// Sign-in email links (confirm account, reset password) land here when the sign-in service falls back to its Site URL.
+// Pass them, with ?query and #hash unchanged, to the Host Console page that can use them. Fixed same-site destinations
+// only, and only for the sign-in service's own parameters, so this cannot be used to send anyone elsewhere. Kept in step
+// with the copies in index.html, estimate/index.html and 404.html by core/tests/auth-forward.test.mjs.
+(function () {
+  try {
+    var q = new URLSearchParams(location.search), h = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
+    var g = function (k) { return h.get(k) || q.get(k) || ''; };
+    var type = g('type'), hash = g('token_hash'), code = q.get('code') || '';
+    var pkce = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(code);
+    var tokens = !!(g('access_token') && g('refresh_token'));
+    var known = /^(recovery|signup|invite|magiclink|email_change|email)$/.test(type);
+    if (!(known || hash || pkce || tokens || g('error_code'))) return;
+    if (/\/host\/(reset\/)?(index\.html)?$/.test(location.pathname)) return; // already there (a missing page must not loop)
+    var base = '../';
+    // Password links, one-time codes and errors (expired or used links) go to the reset page, which handles every form;
+    // account confirmations that carry a session go to the Host Console, which signs the host in.
+    var toReset = type === 'recovery' || type === 'invite' || !!hash || pkce || !!g('error_code');
+    location.replace(base + (toReset ? 'host/reset/' : 'host/') + location.search + location.hash);
+  } catch (e) { /* stay on this page */ }
+})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Everyspace income estimator</title>
 <meta name="description" content="Free planning estimate of what your property could earn from rentable space. No sign-up. Nothing you enter is saved.">

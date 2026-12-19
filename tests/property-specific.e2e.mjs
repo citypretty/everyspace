@@ -1,0 +1,221 @@
+// Property-specific estimates e2e (Chromium via Playwright): the feasibility switch (?feasible=1), the switches kept in the address bar,
+// the parcel-number hand-in (?parcel=), "outside the area on file" questions, one unit versus a whole building.
+// The lookup is a test double (synthetic records shaped like what the LA County services returned for the baseline addresses on
+// 2026-12-19: a house, a 3-unit and a 4-unit lot in Los Angeles, a 34-unit building in Pasadena); the real core does everything else.
+// Every external host is mocked or ABORTED (an aborted request fails the run).
+// Run: node tests/property-specific.e2e.mjs
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { launchBrowser } from './support/browser.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// ---- the lookup double: synthetic records (no raw service response is stored) ------------------------------------------------
+const PP_STUB = `export * from './property-profile.js?real';
+const src = { source: 'Test records', confidence: 0.8, retrieved_at: '2026-12-19T00:00:00.000Z' };
+const m = (value) => ({ value, tag: 'measured', ...src });
+const e = (value) => ({ value, tag: 'estimated', ...src, confidence: 0.4 });
+const rect = (lng, lat) => ({ type: 'Polygon', coordinates: [[[lng, lat], [lng + 0.0006, lat], [lng + 0.0006, lat + 0.0004], [lng, lat + 0.0004], [lng, lat]]] });
+const LA = { country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County', city: 'Los Angeles' };
+const PLACES = [
+  { match: '200 sample', address: '200 Sample Ave, Los Angeles, CA 90066', lat: 34.01, lng: -118.43, apn: '9990001001', j: LA,
+    f: { property_type: e('single_family'), units: m(1), beds: m(3), baths: m(2), house_sqft: m(1577), lot_sqft: m(7332), front_yard_sqft: e(1600), back_yard_sqft: e(2111), side_yard_sqft: e(692), driveway_area_sqft: e(187), building_footprint_sqft: m(1899), year_built: m(1950) } },
+  { match: '400 n example', address: '400 N Example Ave, Los Angeles, CA 90027', lat: 34.09, lng: -118.30, apn: '9990002002', j: LA,
+    f: { property_type: e('multi_family'), units: m(3), beds: m(4), baths: m(3), house_sqft: m(2090), lot_sqft: m(6791), front_yard_sqft: e(1500), back_yard_sqft: e(1978), side_yard_sqft: e(599), building_footprint_sqft: m(1429), year_built: m(1922) } },
+  { match: '500 w sample', address: '500 W Sample Blvd, Los Angeles, CA 90018', lat: 34.03, lng: -118.32, apn: '9990003003', j: LA,
+    f: { property_type: e('multi_family'), units: m(4), beds: m(12), baths: m(4), house_sqft: m(5460), lot_sqft: m(6036), front_yard_sqft: e(900), back_yard_sqft: e(1632), side_yard_sqft: e(337), building_footprint_sqft: m(1621), year_built: m(1910) } },
+  { match: '600 s example', address: '600 S Example Ave, Pasadena, CA 91106', lat: 34.14, lng: -118.13, apn: '9990004004', j: { ...LA, city: 'Pasadena' },
+    f: { property_type: e('multi_family'), units: m(34), beds: m(40), baths: m(54), house_sqft: m(31850), lot_sqft: m(26412), front_yard_sqft: e(3000), back_yard_sqft: e(2840), side_yard_sqft: e(3118), driveway_area_sqft: e(2312), building_footprint_sqft: m(14882), year_built: m(1965) } },
+  // a geocoder answer in a different city from the one typed (the baseline saw Santa Ana resolve to South Gate)
+  { match: '100 w example', address: '100 Example Ave, South Gate, CA 90280', lat: 33.95, lng: -118.21, apn: '9990005005', j: { ...LA, city: 'South Gate' },
+    f: { property_type: e('single_family'), units: m(1), beds: m(2), baths: m(1), house_sqft: m(900), lot_sqft: m(5000), year_built: m(1940) } },
+];
+export async function buildPropertyProfile(query, ctx) {
+  const q = typeof query === 'string' ? { address: query } : query;
+  (window.__psCalls ??= []).push(JSON.parse(JSON.stringify(q)));
+  // a parcel number given with the query opens exactly that parcel, as the LA County assessor provider does
+  const ain = String(q.apn ?? '').replace(/-/g, '');
+  const p = ain ? PLACES.find((x) => x.apn === ain) : PLACES.find((x) => String(q.address ?? '').toLowerCase().startsWith(x.match));
+  if (!p) return { fields: { address: { value: null, tag: 'unavailable', ...src } }, details: {} };
+  const owner = q.ownerPropertyType ?? null;
+  const fields = { address: m(p.address), lat: m(p.lat), lng: m(p.lng), apn: m(p.apn), ...p.f, ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}) };
+  const out = { fields, details: { parcel_boundary: rect(p.lng - 0.0003, p.lat - 0.0002), jurisdiction: p.j, buildings: [], parcel: { apn: p.apn, situs: p.address.toUpperCase().replace(/,/g, '') } } };
+  try { ctx.onPartial?.(out, { stage: 'address' }); ctx.onPartial?.(out, { stage: 'final' }); } catch {}
+  return out;
+}
+`;
+const STUBS = { '/core/property-profile.js': PP_STUB };
+
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let file = path.join(ROOT, p);
+  if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  if (!fs.existsSync(file)) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+
+const browser = await launchBrowser();
+const failures = [];
+let passed = 0;
+async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = {}) {
+  const ctx = await browser.newContext({ viewport });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(20000);
+  const rec = { external: [], pageErrors: [], consoleErrors: [] };
+  page.on('pageerror', (e) => rec.pageErrors.push(String(e)));
+  page.on('console', (m) => { if (m.type() === 'error') rec.consoleErrors.push(m.text()); });
+  await ctx.route('**/*', (route) => {
+    const url = route.request().url();
+    if (url.startsWith(ORIGIN)) {
+      const u = new URL(url);
+      if (STUBS[u.pathname] && !u.search) return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: STUBS[u.pathname] });
+      return route.continue();
+    }
+    if (url.startsWith('data:')) return route.continue();
+    const h = new URL(url).hostname;
+    // pictures and map extras are optional: an empty answer keeps the page quiet
+    if (h === 'imagery.nationalmap.gov') return route.fulfill({ status: 404, body: '' });
+    if (/(^|\.)(overpass-api\.de|overpass\.kumi\.systems)$/.test(h)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"elements":[]}' });
+    rec.external.push(url);
+    return route.abort('failed');
+  });
+  try {
+    await fn(page);
+    assert.deepEqual(rec.pageErrors, [], 'uncaught page errors');
+    assert.deepEqual(rec.consoleErrors.filter((m) => !/status of 404|Failed to load resource/.test(m)), [], 'console errors');
+    assert.deepEqual(rec.external, [], 'unmocked external requests');
+    passed++;
+    console.log(`  ok   ${name}`);
+  } catch (e) {
+    failures.push(`${name}: ${e.stack ?? e}`);
+    console.log(`  FAIL ${name}\n       ${String(e.message).split('\n')[0]}`);
+  } finally { await ctx.close(); }
+}
+
+const PL = {
+  house: { address: '200 Sample Ave, Los Angeles, CA 90066', lat: 34.01, lng: -118.43 },
+  triplex: { address: '400 N Example Ave, Los Angeles, CA 90027', lat: 34.09, lng: -118.30 },
+  fourplex: { address: '500 W Sample Blvd, Los Angeles, CA 90018', lat: 34.03, lng: -118.32 },
+  bldg34: { address: '600 S Example Ave, Pasadena, CA 91106', lat: 34.14, lng: -118.13 },
+};
+const entry = (p, search = '', extra = '') => `${ORIGIN}/estimate/${search}#address=${encodeURIComponent(p.address)}&lat=${p.lat}&lng=${p.lng}&precision=rooftop&source=Photon${extra}`;
+const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && document.getElementById('facts'), null, { timeout: 15000 });
+async function toEarn(page) { await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); }
+const rows = (page) => page.locator('[data-feas-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.feasRow, feasible: e.dataset.feasible, legal: e.dataset.legal, physical: e.dataset.physical })));
+const headline = (page) => page.locator('#earn-headline').innerText().then((t) => t.replace(/\s+/g, ' ').trim());
+
+console.log('property-specific e2e');
+
+await scenario('switch off: the default page is unchanged (no feasibility section, no realistic net)', async (page) => {
+  await page.goto(entry(PL.house));
+  await toEarn(page);
+  assert.equal(await page.locator('#feasibility, #earn-feasible-net').count(), 0);
+  assert.match(await headline(page), /^\$[\d,]+ to \$[\d,]+ a year$/);
+});
+
+await scenario('switch on, house: realistic net from feasible options only, gross shown apart, upper estimate kept, summary JSON', async (page) => {
+  await page.goto(entry(PL.house, '?feasible=1'));
+  await toEarn(page);
+  const net = (await page.locator('#earn-feasible-net').innerText()).replace(/\s+/g, ' ');
+  assert.match(net, /^\$[\d,]+ to \$[\d,]+ a year, net$/, net);
+  assert.match(await page.locator('#earn-gross-potential').innerText(), /Gross potential: .* Not income to count on/);
+  assert.ok(await page.locator('#h-upper').count(), 'the earlier upper estimate stays, labelled');
+  const r = await rows(page);
+  const pr = r.find((x) => x.id === 'private_room');
+  assert.deepEqual([pr.feasible, pr.legal, pr.physical], ['yes', 'allowed', 'fits'], '3 bedrooms, City of LA rules on file');
+  assert.equal(r.find((x) => x.id === 'parking_spot')?.physical, 'fits', 'a 187 sq ft driveway holds the assumed 153 sq ft stall');
+  for (const x of r.filter((y) => y.feasible !== 'yes')) assert.ok(await page.locator(`[data-feas-row="${x.id}"] h3 + ul li`).count() >= 1, `${x.id} says why it is left out`);
+  const json = JSON.parse(await page.locator('#feas-summary-json').textContent());
+  assert.equal(json.schema, 'everyspace.property-summary/1');
+  assert.equal(json.parcelId, '9990001001');
+  assert.equal(json.ownership, 'house');
+  assert.ok(json.options.every((o) => 'feasible' in o && 'legal' in o && 'assumptions' in o && 'confidence' in o));
+  assert.doesNotMatch(JSON.stringify(json), /@|listing_url|host_name/);
+});
+
+for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
+  await scenario(`switch on, ${units}-unit lot: no "entire home", rooms and yard not assumed to be the owner's`, async (page) => {
+    await page.goto(entry(PL[key], '?feasible=1'));
+    await toEarn(page);
+    assert.match(await page.locator('#feas-removed').innerText(), new RegExp(`${units} homes on it`));
+    const r = await rows(page);
+    assert.equal(r.some((x) => x.id === 'entire_home'), false);
+    assert.equal(r.find((x) => x.id === 'private_room')?.physical, 'not_known');
+    assert.equal(r.find((x) => x.id === 'backyard')?.physical, 'not_known');
+    assert.equal(await page.locator('[data-card="entire_home"], #card-entire_home').count(), 0);
+  });
+}
+
+await scenario('switch on, 34-unit building in Pasadena: whole building vs one unit give different analyses; building totals never shown as the unit', async (page) => {
+  await page.goto(entry(PL.bldg34, '?feasible=1'));
+  await toEarn(page);
+  assert.match(await page.locator('#earn-feasible-net').innerText(), /No option is confirmed feasible yet/);
+  const building = await rows(page);
+  assert.equal(building.find((x) => x.id === 'apartment_unit')?.physical, 'not_known');
+  assert.ok(building.every((x) => x.legal === 'not_on_file'), 'no Pasadena rules on file');
+  await page.click('#back-property');
+  await page.click('#own-condo');
+  await settled(page);
+  await page.waitForFunction(() => document.getElementById('f-bedrooms')?.value === '');
+  assert.equal(await page.locator('#f-living_area_sqft').inputValue(), '');
+  await page.fill('#f-bedrooms', '2'); await page.press('#f-bedrooms', 'Enter');
+  await page.click('#next-earn'); await page.waitForSelector('#feas-table');
+  const unit = await rows(page);
+  assert.equal(unit.find((x) => x.id === 'entire_home')?.physical, 'fits', 'their own unit, rented whole');
+  assert.equal(unit.find((x) => x.id === 'private_room')?.physical, 'fits', '2 bedrooms said by the owner');
+  assert.notDeepEqual(unit.map((x) => x.id).sort(), building.map((x) => x.id).sort());
+});
+
+await scenario('safe switches stay in the address bar after the address loads; money-affecting ones are dropped', async (page) => {
+  await page.goto(entry(PL.house, '?listed=insideairbnb&price=99&feasible=1'));
+  await settled(page);
+  assert.equal(new URL(page.url()).search, '?listed=insideairbnb&feasible=1');
+});
+
+await scenario('parcel hand-in: the same parcel as the address opens with no question', async (page) => {
+  await page.goto(entry(PL.house, '?feasible=1', '&parcel=9990-001-001'));
+  await settled(page);
+  assert.equal(await page.locator('#h-confirm').count(), 0);
+  assert.equal(new URL(page.url()).search, '?feasible=1', 'the parcel number is not kept in the address bar');
+  assert.equal(JSON.parse(await (await toEarn(page), page.locator('#feas-summary-json').textContent())).parcelId, '9990001001');
+});
+
+await scenario('parcel hand-in: a parcel that is not at the address asks first and never swaps silently', async (page) => {
+  await page.goto(entry(PL.house, '?feasible=1', '&parcel=9990002002'));
+  await page.waitForSelector('#outside-area');
+  assert.match(await page.locator('#outside-area').innerText(), /parcel number handed over \(9990002002\) is at 400 N EXAMPLE AVE/);
+  assert.equal(await page.locator('#facts').count(), 0, 'no property shown until the owner answers');
+  await page.click('#confirm-no');
+  assert.equal(await page.locator('#h-confirm').count(), 0);
+  assert.equal(await page.locator('#facts').count(), 0);
+});
+
+await scenario('a match in another city is never accepted silently: "Outside the area on file", then the owner decides', async (page) => {
+  await page.goto(entry({ address: '100 W Example Ave, Santa Ana, CA 92704', lat: 33.74, lng: -117.91 }, '?feasible=1'));
+  await page.waitForSelector('#outside-area');
+  assert.match(await page.locator('#outside-area').innerText(), /^Outside the area on file/);
+  assert.match(await page.locator('#matched-address').innerText(), /South Gate/);
+  assert.equal(await page.locator('#facts').count(), 0);
+  await page.click('#confirm-yes');
+  await page.waitForSelector('#facts');
+});
+
+await scenario('390 px phone, switch on: the feasibility cards fit with no sideways scroll', async (page) => {
+  await page.goto(entry(PL.house, '?feasible=1'));
+  await toEarn(page);
+  await page.waitForSelector('#feas-table');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scroll');
+}, { viewport: { width: 390, height: 844 } });
+
+await browser.close();
+server.close();
+console.log(`\n${passed} scenario(s) passed, ${failures.length} failure(s)`);
+if (failures.length) { console.error(failures.join('\n\n')); process.exit(1); }

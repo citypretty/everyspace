@@ -13,8 +13,16 @@ import { parseCsv, parsePrice, PRICE_MIN, PRICE_MAX } from './airbnb-amenities.j
 export const MIN_CELL = 10;
 export const ROOM_KEYS = Object.freeze({ 'Entire home/apt': 'entire', 'Private room': 'private', 'Shared room': 'shared' });
 /** Columns read from the file; everything else is never even kept in memory. */
-export const ASKING_COLUMNS = Object.freeze(['room_type', 'bedrooms', 'price', 'neighbourhood_cleansed', 'availability_365', 'number_of_reviews_ltm', 'minimum_nights']);
+export const ASKING_COLUMNS = Object.freeze(['room_type', 'property_type', 'bedrooms', 'price', 'neighbourhood_cleansed', 'availability_365', 'number_of_reviews_ltm', 'minimum_nights']);
 export const MAX_MIN_NIGHTS = 29;
+/**
+ * Inside Airbnb has NO "ADU" field. The nearest thing is the property type the HOST picked: "Entire guesthouse" and "Entire guest suite".
+ * Those listings are also published as their own group ('guesthouse') so an ADU is compared with them, with that caveat; they are not
+ * known to be permitted ADUs (checked 2026-12-19 on the LA snapshot: 2,919 "Entire guesthouse" and 1,131 "Entire guest suite" of 43,781).
+ */
+export const GUESTHOUSE_TYPES = Object.freeze(['Entire guesthouse', 'Entire guest suite']);
+/** Two separate markets, never mixed: stays under 30 nights ('short') and listings whose minimum stay is 30 nights or more ('monthly'). */
+export const STAYS = Object.freeze(['short', 'monthly']);
 
 /** The rule for each row dropped, in the order they are applied. */
 export const EXCLUSION_RULES = Object.freeze([
@@ -23,7 +31,8 @@ export const EXCLUSION_RULES = Object.freeze([
   ['price_out_of_range', `Price outside $${PRICE_MIN} to $${PRICE_MAX} a night (mostly test or placeholder prices).`],
   ['bedrooms', 'Bedroom count blank, negative or above 8: the listing cannot be placed in a bedroom group.'],
   ['neighbourhood', 'Neighbourhood blank.'],
-  ['long_stay', `Minimum stay above ${MAX_MIN_NIGHTS} nights: the price is a long-stay or monthly price, not a nightly asking price.`],
+  ['long_stay', `Minimum stay above ${MAX_MIN_NIGHTS} nights: a monthly-stay listing, published in the separate monthly-stay table (short-stay table only).`],
+  ['short_stay', `Minimum stay ${MAX_MIN_NIGHTS} nights or less: a short-stay listing (monthly-stay table only).`],
   ['inactive', 'No review in the last 12 months (number_of_reviews_ltm = 0, or blank): not shown to be active.'],
 ]);
 
@@ -43,9 +52,10 @@ function stats(xs) {
 /**
  * @param {string} csvText the unpacked listings.csv @param {string} snapshot YYYY-MM-DD
  */
-export function askingFromCsv(csvText, snapshot) {
+export function askingFromCsv(csvText, snapshot, { stay = 'short' } = {}) {
+  if (!STAYS.includes(stay)) throw new Error(`askingFromCsv: stay must be one of ${STAYS.join(', ')}`);
   const rows = parseCsv(csvText, [...ASKING_COLUMNS]);
-  /** @type {Record<string, number>} */ const dropped = Object.fromEntries(EXCLUSION_RULES.map(([k]) => [k, 0]));
+  /** @type {Record<string, number>} */ const dropped = Object.fromEntries(EXCLUSION_RULES.filter(([k]) => k !== (stay === 'short' ? 'short_stay' : 'long_stay')).map(([k]) => [k, 0]));
   /** @type {Map<string, Array<{price:number, reviews:number, avail:number|null}>>} */ const groups = new Map();
   let kept = 0;
   const add = (hood, room, beds, rec) => {
@@ -63,13 +73,16 @@ export function askingFromCsv(csvText, snapshot) {
     const hood = String(r.neighbourhood_cleansed ?? '').trim();
     if (!hood) { dropped.neighbourhood++; continue; }
     const minN = num(r.minimum_nights);
-    if (minN != null && minN > MAX_MIN_NIGHTS) { dropped.long_stay++; continue; }
+    const longMin = minN != null && minN > MAX_MIN_NIGHTS;
+    if (stay === 'short' && longMin) { dropped.long_stay++; continue; }
+    if (stay === 'monthly' && !longMin) { dropped.short_stay++; continue; }
     const rev = num(r.number_of_reviews_ltm);
     if (rev == null || rev <= 0) { dropped.inactive++; continue; }
     const avail = num(r.availability_365);
     const beds = b >= 5 ? '5+' : String(b);
     const rec = { price, reviews: rev, avail: avail != null && avail >= 0 && avail <= 365 ? avail : null };
     add(hood, room, beds, rec); add('*', room, beds, rec);
+    if (room === 'entire' && GUESTHOUSE_TYPES.includes(String(r.property_type ?? '').trim())) { add(hood, 'guesthouse', beds, rec); add('*', 'guesthouse', beds, rec); }
     kept++;
   }
   /** @type {Record<string, Record<string, Record<string, number[]>>>} */ const cells = {};
@@ -90,14 +103,16 @@ export function askingFromCsv(csvText, snapshot) {
     licence: 'CC BY 4.0',
     area: 'Los Angeles',
     snapshot,
-    priceKind: 'listed asking price, not earnings',
+    stay,
+    priceKind: stay === 'monthly' ? 'listed nightly asking price of listings with a minimum stay of 30 nights or more, not earnings and not a monthly rent paid' : 'listed asking price, not earnings',
+    guesthouseTypes: [...GUESTHOUSE_TYPES],
     activityProxy: 'Reviews in the last 12 months and days still open on the calendar: a proxy for how active a listing is. NOT occupancy.',
     cellFields: ['listings', 'p25', 'median', 'p75', 'medianReviewsLast12Months', 'medianDaysOpenOn365'],
     minCell: MIN_CELL,
     rowsRead: rows.length,
     rowsKept: kept,
     excluded: dropped,
-    exclusionRules: Object.fromEntries(EXCLUSION_RULES),
+    exclusionRules: Object.fromEntries(EXCLUSION_RULES.filter(([k]) => k in dropped)),
     cellsPublished: published,
     cellsSuppressed: suppressed,
     cells,
@@ -110,20 +125,25 @@ export function askingFromCsv(csvText, snapshot) {
 export const ACCOMMODATION = Object.freeze({
   entire_home: { room: 'entire', bedrooms: 'property', what: 'entire homes' },
   apartment_unit: { room: 'entire', bedrooms: 'property', what: 'entire homes and apartments' },
-  adu: { room: 'entire', bedrooms: 1, what: 'entire places' },
+  // no ADU field in the data: compared with listings whose HOST called them a guesthouse or guest suite (GUESTHOUSE_TYPES), with ADU_CAVEAT
+  adu: { room: 'guesthouse', bedrooms: 1, what: 'listings called "Entire guesthouse" or "Entire guest suite" by their hosts' },
   private_room: { room: 'private', bedrooms: 1, what: 'private rooms' },
 });
 export const NEIGHBOURHOOD_REACH_KM = 5;
 export const ATTRIBUTION = 'Source: Inside Airbnb (insideairbnb.com), Los Angeles, snapshot {snapshot}, licensed CC BY 4.0. Summaries made by Everyspace from the downloadable data; Inside Airbnb does not endorse them.';
+export const ADU_CAVEAT = 'Inside Airbnb has no ADU field. These are listings whose hosts chose "Entire guesthouse" or "Entire guest suite"; some are not permitted ADUs and some ADUs are listed under other types.';
+export const MONTHLY_CAVEAT = 'Monthly-stay listings (minimum stay 30 nights or more): the nightly price hosts ask. Monthly discounts, utilities and what was actually paid are not in this data.';
 export const NOT_EARNINGS = 'These are prices hosts ask on Airbnb, not what guests paid and not what you would earn. How often a place is booked is not known from this data: the occupancy figure on this page is your assumption.';
 
 /**
  * The listed asking-price summary for one option at one place, or null (no figure: never a guess).
- * @param {{categoryKey: string, bedrooms?: number | null, lat?: number | null, lng?: number | null}} q
+ * @param {{categoryKey: string, bedrooms?: number | null, lat?: number | null, lng?: number | null, stay?: 'short'|'monthly'}} q
  * @param {any} table ASKING_PRICES_LA @param {Record<string, {lat: number, lng: number}>} centres neighbourhood middles (no listing coordinates)
  * @param {(a: {lat:number,lng:number}, b: {lat:number,lng:number}) => number} distanceM
  */
 export function askingFor(q, table, centres, distanceM) {
+  // a 30+ night table answers only 30+ night questions and the other way round: the two markets are never mixed
+  if ((table?.stay ?? 'short') !== (q.stay === 'monthly' ? 'monthly' : 'short')) return null;
   const rule = Object.hasOwn(ACCOMMODATION, q.categoryKey) ? ACCOMMODATION[/** @type {keyof typeof ACCOMMODATION} */ (q.categoryKey)] : null;
   if (!rule || !table?.cells) return null;
   const { lat, lng } = q;
@@ -151,5 +171,8 @@ export function askingFor(q, table, centres, distanceM) {
     label: `Listed asking price from Inside Airbnb, snapshot ${table.snapshot}`,
     attribution: ATTRIBUTION.replace('{snapshot}', table.snapshot),
     caveat: NOT_EARNINGS,
+    stay: table.stay ?? 'short',
+    ...(q.categoryKey === 'adu' ? { aduCaveat: ADU_CAVEAT } : {}),
+    ...(table.stay === 'monthly' ? { monthlyCaveat: MONTHLY_CAVEAT } : {}),
   };
 }

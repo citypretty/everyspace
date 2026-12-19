@@ -243,6 +243,10 @@ export function attachAddressSuggest(input, opts = {}) {
   input.setAttribute('aria-haspopup', 'listbox');
 
   let items = [], active = -1, timer = null, ctl = null, seq = 0;
+  // Keys pressed before the suggestions for the latest text have arrived (or while an older list is still showing, marked stale): the
+  // owner's ArrowDown highlights the first fresh suggestion when it arrives, and their Enter picks it. A stale suggestion (for text
+  // they have since changed) is never picked: it may be a different place.
+  let want = { active: false, choose: false };
 
   const close = () => {
     list.hidden = true; list.textContent = ''; items = []; active = -1; list.classList.remove('stale');
@@ -277,11 +281,19 @@ export function attachAddressSuggest(input, opts = {}) {
     live.textContent = `${found.length} address suggestion${found.length === 1 ? '' : 's'}. Use the up and down arrow keys, then Enter.`;
   };
   const show = (found, text) => {
-    if (found && found.length && document.activeElement === input) open(found.slice(0, maxItems), text); else close();
+    const w = want; want = { active: false, choose: false };
+    if (found && found.length && document.activeElement === input) {
+      open(found.slice(0, maxItems), text);
+      if (w.choose) choose(0); else if (w.active) setActive(0);
+    } else {
+      close();
+      if (w.choose) input.form?.requestSubmit(); // Enter was pressed and there is nothing to pick: do what Enter does in a plain field
+    }
   };
 
   input.addEventListener('input', () => {
     cancel();
+    want = { active: false, choose: false };
     // the suggestions are asked for the address without its unit ("123 Main St Apt 4" asks for "123 Main St"); a chosen address stays chosen when only a unit is added
     const pu = parseUnit(input.value);
     if (!(picked && pu.unit && sameAddress(pu.base, picked.text))) picked = null;
@@ -302,15 +314,18 @@ export function attachAddressSuggest(input, opts = {}) {
     }, debounceMs);
   });
   input.addEventListener('keydown', (e) => {
-    const isOpen = !list.hidden && items.length > 0;
+    const waiting = timer !== null || ctl !== null; // suggestions for the latest text are on their way
+    const isOpen = !list.hidden && items.length > 0 && !(waiting && list.classList.contains('stale'));
+    if (waiting && !isOpen && e.key === 'ArrowDown') { e.preventDefault(); want.active = true; return; }
+    if (waiting && !isOpen && e.key === 'Enter' && want.active) { e.preventDefault(); want.choose = true; return; }
     if (e.key === 'ArrowDown' && isOpen) { e.preventDefault(); setActive((active + 1) % items.length); }
     else if (e.key === 'ArrowUp' && isOpen) { e.preventDefault(); setActive(active <= 0 ? items.length - 1 : active - 1); }
     else if (e.key === 'Enter' && isOpen && active >= 0) { e.preventDefault(); choose(active); } // only fills the field; a second Enter submits
     else if (e.key === 'Tab' && isOpen && active >= 0 && !e.shiftKey) choose(active); // fill, and let focus move on
     else if (e.key === 'Escape' && isOpen) { e.preventDefault(); e.stopPropagation(); cancel(); close(); }
-    else if (e.key === 'Escape') cancel();
+    else if (e.key === 'Escape') { cancel(); want = { active: false, choose: false }; }
   });
-  input.addEventListener('blur', () => { cancel(); close(); });
+  input.addEventListener('blur', () => { cancel(); close(); want = { active: false, choose: false }; });
   input.form?.addEventListener('submit', () => { cancel(); close(); });
   return { close, destroy() { cancel(); close(); list.remove(); live.remove(); delete input.dataset.suggest; } };
 }

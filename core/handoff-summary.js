@@ -1,0 +1,94 @@
+// @ts-check
+// The estimator's hand-off out (docs/HANDOFF.md): one small JSON summary of what this property could earn, option by option, that
+// another app (City Pretty first) can read. It carries the property's address and parcel number, and per option: feasible or not and
+// why, the legal status, the gross and net yearly ranges, the assumptions behind them, their sources and a confidence label.
+// It carries NO personal data: no name, no e-mail, no account, no listing link, no guest or host data. Pure: no I/O, no clock.
+
+export const SUMMARY_SCHEMA = 'everyspace.property-summary/1';
+/** Longest summary a link may carry (characters of the encoded text). */
+export const MAX_SUMMARY_CHARS = 16000;
+
+/** @param {any} a */
+const val = (a) => (a && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined ? a.value : null);
+/** @param {any} a */
+const fact = (a) => (val(a) === null ? null : { value: a.value, tag: a.tag, source: a.source ?? null });
+const range = (/** @type {number|null|undefined} */ lo, /** @type {number|null|undefined} */ hi) => (typeof lo === 'number' && typeof hi === 'number' ? { low: lo, high: hi } : null);
+
+/**
+ * @param {{profile:any, address:string, residence:'yes'|'no', feasibility:any, ranking:any[], opps:any[], now:string, netLo?:number|null, netHi?:number|null,
+ *   grossLo?:number|null, grossHi?:number|null}} input
+ */
+export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null }) {
+  const at = profile?.attributes ?? {};
+  const rows = new Map((ranking ?? []).map((r) => [r.id, r]));
+  const byId = new Map((opps ?? []).map((o) => [o.id, o]));
+  /** @type {Set<string>} */
+  const all = new Set();
+  const options = (feasibility?.assessments ?? []).map((/** @type {any} */ a) => {
+    const r = rows.get(a.id);
+    const o = byId.get(a.id);
+    const sources = [...new Set([
+      ...((o?.feasibility?.rules ?? []).filter((/** @type {any} */ x) => x.verified && x.sourceUrl).map((/** @type {any} */ x) => x.sourceUrl)),
+      ...((r?.deductions ?? []).filter((/** @type {any} */ d) => d.sourceUrl).map((/** @type {any} */ d) => d.sourceUrl)),
+      ...(r?.cap?.sourceUrl ? [r.cap.sourceUrl] : []),
+      ...(r?.notPermitted?.sourceUrl ? [r.notPermitted.sourceUrl] : []),
+    ])].sort();
+    sources.forEach((s) => all.add(s));
+    if (a.figure?.priceRange) all.add('https://insideairbnb.com/get-the-data/');
+    return {
+      id: a.id, label: a.label, feasible: a.feasible, excludedBecause: a.excludedBecause,
+      legal: { status: a.legal.status, text: a.legal.text },
+      physical: { status: a.physical.status, text: a.physical.text },
+      grossCentsPerYear: a.figure ? range(a.figure.grossLo, a.figure.grossHi) : null,
+      netCentsPerYear: a.figure ? range(a.figure.netLo, a.figure.netHi) : null,
+      assumptions: a.assumptions.map((/** @type {any} */ x) => ({ key: x.key, label: x.label, value: x.value, unit: x.unit, assumed: x.assumed, source: x.source })),
+      costsNotIncluded: a.costs.notIncluded,
+      conflictsWith: a.conflicts.map((/** @type {any} */ c) => c.id),
+      // the stay market the option belongs to: 'short' (under 30 nights), 'mid' (30+ day stay), 'lease' (12-month lease), null otherwise
+      stay: a.stay ?? null,
+      // when the price came from listed asking prices (Inside Airbnb): the middle half of those prices and the gross at its two ends
+      priceRange: a.figure?.priceRange ? { lowCents: a.figure.priceRange.loCents, highCents: a.figure.priceRange.hiCents, per: a.figure.priceRange.unit,
+        grossCentsPerYear: range(a.figure.priceRange.grossAtLowPrice, a.figure.priceRange.grossAtHighPrice), adjustments: a.figure.priceRange.adjustments, caveats: a.figure.priceRange.caveats } : null,
+      sources: [...sources, ...(a.figure?.priceRange ? ['https://insideairbnb.com/get-the-data/'] : [])], confidence: a.confidence,
+    };
+  });
+  return {
+    schema: SUMMARY_SCHEMA,
+    generatedAt: now,
+    address: String(address ?? '').slice(0, 300),
+    parcelId: val(at.apn) ?? val(at.parcel_id) ?? null,
+    property: {
+      useType: fact(at.property_type), units: fact(at.units), bedrooms: fact(at.bedrooms), livingAreaSqft: fact(at.living_area_sqft), lotAreaSqft: fact(at.lot_area_sqft),
+      backYardSqft: fact(at.usable_back_yard_sqft) ?? fact(at.back_yard_sqft), drivewaySqft: fact(at.driveway_area_sqft), garage: fact(at.garage_present), pool: fact(at.pool_present),
+    },
+    // what the owner said they own here: 'house', 'condo' (one unit in a building), 'building' (the whole building), 'land', or null (not said)
+    ownership: ownership ?? null,
+    case: residence === 'no' ? 'owner_does_not_live_here' : 'owner_lives_here',
+    realisticNet: { centsPerYear: range(netLo, netHi), optionIds: feasibility?.selected ?? [], note: 'Feasible options only: allowed by a verified local rule, physically fits, has a figure. Costs not on file are not taken off.' },
+    grossPotential: { centsPerYear: range(grossLo, grossHi), note: 'Before costs, every option with a figure, feasible or not. Not income to count on.' },
+    options,
+    sources: [...all].sort(),
+    caveats: ['Occupancy is a planning assumption unless the owner entered their own. Prices are planning defaults unless an option has a priceRange (listed asking prices) or the owner entered their own.', 'Listed asking prices (Inside Airbnb, CC BY 4.0) are what hosts ask, not earnings or occupancy.'],
+  };
+}
+
+/** The summary as URL-safe text (base64url of UTF-8 JSON), for a link fragment. @param {any} summary */
+export function encodeSummary(summary) {
+  const bytes = new TextEncoder().encode(JSON.stringify(summary));
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/**
+ * Read a summary back from encodeSummary's text, strictly: wrong schema, too long or not JSON gives null.
+ * @param {string} text
+ */
+export function decodeSummary(text) {
+  if (typeof text !== 'string' || !text || text.length > MAX_SUMMARY_CHARS || !/^[A-Za-z0-9_-]+$/.test(text)) return null;
+  try {
+    const bin = atob(text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4));
+    const obj = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+    return obj && obj.schema === SUMMARY_SCHEMA && Array.isArray(obj.options) ? obj : null;
+  } catch { return null; }
+}

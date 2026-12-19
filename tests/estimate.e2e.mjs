@@ -938,12 +938,26 @@ await scenario('what comparable listings ask: a Los Angeles County house with be
   assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
 }));
 
+/** Screenshots only when SHOT_DIR is set (desktop, then 390x844): the page from the top and the card itself. */
+async function shoot(page, tag) {
+  const dir = process.env.SHOT_DIR; if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [name, vp] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+    await page.setViewportSize(vp); await page.waitForTimeout(300);
+    const box = page.locator('#asking-prices');
+    if (tag === 'on') { await box.scrollIntoViewIfNeeded(); await box.screenshot({ path: `${dir}/switch-${tag}-card-${name}.png` }); }
+    else { await page.locator('#worth-adding').scrollIntoViewIfNeeded(); }
+    await page.screenshot({ path: `${dir}/switch-${tag}-view-${name}.png` });
+  }
+}
+
 await scenario('listed asking prices: switch OFF (the default) shows nothing and asks nothing', withCounty({}, async (page, rec) => {
   await countyPage(page);
   await toEarn(page);
   await page.waitForSelector('#worth-adding:not([hidden])');
   assert.equal(await page.locator('#asking-prices').isHidden(), true);
   assert.doesNotMatch(await text(page, 'main'), /Inside Airbnb asking|Listed asking price/);
+  await shoot(page, 'off');
 }));
 
 await scenario('listed asking prices: switch ON shows a labelled listed price for accommodation only, with attribution, no earnings claim, occupancy as an assumption', withCounty({}, async (page, rec) => {
@@ -967,6 +981,7 @@ await scenario('listed asking prices: switch ON shows a labelled listed price fo
   assert.doesNotMatch(t, /will earn|you could earn|per year|a year\b(?!.*still open)/i);
   assert.equal(await box.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
   assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
+  await shoot(page, 'on');
 }));
 
 await scenario('what comparable listings ask: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {

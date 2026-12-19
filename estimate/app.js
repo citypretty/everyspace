@@ -1341,7 +1341,7 @@ async function fillAskingPrices(view) {
       return `<li class="worth-item" data-asking="${esc(r.id)}" data-level="${esc(a.level)}">
         <div><strong>${esc(r.label)}</strong></div>
         <div data-asking-headline>${esc(a.label)}: median ${d$(a.median)} a night, middle half ${d$(a.p25)} to ${d$(a.p75)}</div>
-        <div class="tiny muted">${esc(a.place)}${a.level === 'area' ? ' (area-wide: no neighbourhood group with 10 or more listings)' : ''}; ${esc(a.group)}; ${a.listings.toLocaleString('en-US')} listings.</div>
+        <div class="tiny muted">${esc(a.place)}${a.level === 'area' ? ' (area-wide: no nearby neighbourhood has 10 or more listings like this)' : ''}; ${esc(a.group)}; ${a.listings.toLocaleString('en-US')} listings.</div>
         ${r.rules === 'allowed' || r.rules === 'allowed_with_limits' ? '' : `<div class="tiny" data-asking-rules>Local rules for this option: ${esc((RULE_CHIPS[r.rules] ?? RULE_CHIPS.unknown)[1].toLowerCase())}. Confirm with your city before relying on it.</div>`}
         <div class="tiny" data-asking-proxy>${esc(proxy)}</div>
         <div class="tiny" data-asking-occupancy>${occ}</div></li>`;

@@ -52,11 +52,19 @@ window.supabase = { createClient(url, key) {
         if (j.access_token) { write(j); emit('SIGNED_IN', j); return { data: { session: j, user: j.user }, error: null }; } return { data: { session: null, user: j.user ?? j }, error: null }; },
       async resetPasswordForEmail(email, o) { const { ok, j, status } = await post('/auth/v1/recover?redirect_to=' + encodeURIComponent(o?.redirectTo ?? ''), { email }); return ok ? { data: {}, error: null } : { data: null, error: authFail(j, status) }; },
       async updateUser(attrs) { const { ok, j, status } = await post('/auth/v1/user', attrs, 'PUT'); if (!ok) return { data: { user: null }, error: authFail(j, status) }; emit('USER_UPDATED', read()); return { data: { user: j }, error: null }; },
+      async setSession({ access_token, refresh_token }) { try { const r = await fetch(url + '/auth/v1/user', { headers: H({ authorization: 'Bearer ' + access_token }) }); const j = await r.json().catch(() => ({}));
+          if (!r.ok) return { data: { session: null, user: null }, error: authFail(j, r.status) }; const s = { access_token, refresh_token, user: j }; write(s); emit('SIGNED_IN', s); return { data: { session: s, user: j }, error: null }; }
+        catch { return { data: { session: null, user: null }, error: authFail({ message: 'Failed to fetch' }, 0) }; } },
+      async verifyOtp(params) { const { ok, j, status } = await post('/auth/v1/verify', params); if (!ok) return { data: { session: null, user: null }, error: authFail(j, status) };
+        write(j); emit('SIGNED_IN', j); return { data: { session: j, user: j.user }, error: null }; },
+      async exchangeCodeForSession(code) { const [v, redirectType] = (localStorage.getItem(KEY + '-code-verifier') ?? '').split('/'); localStorage.removeItem(KEY + '-code-verifier');
+        const { ok, j, status } = await post('/auth/v1/token?grant_type=pkce', { auth_code: code, code_verifier: v }); if (!ok) return { data: { session: null, user: null, redirectType: null }, error: authFail(j, status) };
+        write(j); emit('SIGNED_IN', j); return { data: { session: j, user: j.user, redirectType: redirectType ?? null }, error: null }; },
       async signOut(o) { if (o?.scope !== 'local') { const r = await post('/auth/v1/logout', {}); if (r.status === 0) return { error: authFail(r.j, 0) }; } write(null); emit('SIGNED_OUT', null); return { error: null }; },
       onAuthStateChange(f) { listeners.push(f);
         const h = new URLSearchParams(location.hash.slice(1));
-        if (h.get('access_token') && h.get('type') === 'recovery') { const s = { access_token: h.get('access_token'), refresh_token: 'r', user: { id: '${U}', email: '${EMAIL}' } }; write(s); history.replaceState(null, '', location.pathname + location.search);
-          Promise.resolve().then(() => f('INITIAL_SESSION', s)); setTimeout(() => f('PASSWORD_RECOVERY', s), 0); }
+        if (h.get('access_token')) { const s = { access_token: h.get('access_token'), refresh_token: 'r', user: { id: '${U}', email: '${EMAIL}' } }; write(s); history.replaceState(null, '', location.pathname + location.search);
+          Promise.resolve().then(() => f('INITIAL_SESSION', s)); setTimeout(() => f(h.get('type') === 'recovery' ? 'PASSWORD_RECOVERY' : 'SIGNED_IN', s), 0); }
         else Promise.resolve().then(() => f('INITIAL_SESSION', read()));
         return { data: { subscription: { unsubscribe() {} } } }; } } };
 } };`;
@@ -78,6 +86,7 @@ class Backend {
     // ---- auth
     if (p.startsWith('/auth/v1/')) {
       const body = req.postDataJSON?.() ?? {};
+      if (p === '/auth/v1/token' && u.searchParams.get('grant_type') === 'pkce') return body.code_verifier === 'good-verifier' ? json(200, this.session()) : json(400, { error_code: 'bad_code_verifier', msg: 'code challenge does not match previously saved code verifier' });
       if (p === '/auth/v1/token') {
         if (this.users[body.email] !== body.password) return json(400, { error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
         if (this.unconfirmed.has(body.email)) return json(400, { error_code: 'email_not_confirmed', msg: 'Email not confirmed' });
@@ -85,6 +94,10 @@ class Backend {
       }
       if (p === '/auth/v1/signup') return json(200, { id: 'new-user', email: body.email }); // email confirmation is on: a user and no session; the same for an address that already exists
       if (p === '/auth/v1/recover') return json(200, {});
+      if (p === '/auth/v1/user' && method === 'GET') { const tok = (req.headers().authorization ?? '').replace(/^Bearer /, ''); this.bearers = [...(this.bearers ?? []), tok];
+        return ['rec-token', 'mock-token'].includes(tok) ? json(200, { id: U, email: EMAIL }) : json(403, { error_code: 'bad_jwt', msg: 'invalid JWT: unable to parse or verify signature, token has invalid claims: token is expired' }); }
+      if (p === '/auth/v1/verify') return body.token_hash === 'good-hash' ? json(200, this.session()) : json(403, { error_code: 'otp_expired', msg: 'Email link is invalid or has expired' });
+      if (p === '/auth/v1/user' && method === 'PUT' && body.password === 'password1234') return json(422, { error_code: 'weak_password', msg: 'Password is known to be weak and easy to guess, please choose a different one.', weak_password: { reasons: ['pwned'] } });
       if (p === '/auth/v1/user' && method === 'PUT') { this.users[EMAIL] = body.password; return json(200, { id: U, email: EMAIL }); }
       if (p === '/auth/v1/logout') return json(204, {});
     }
@@ -237,7 +250,7 @@ try {
     check(b.count('POST', '/auth/v1/signup') === 1, 'double-clicking Create account sends one request');
     const su = b.log.find((l) => l.path === '/auth/v1/signup'); const suBody = JSON.parse(su.body);
     check(suBody.data?.full_name === 'New Host' && suBody.email === 'new@example.test', 'sign-up sends the name and email');
-    check(decodeURIComponent(su.query.split('redirect_to=')[1]) === PAGE, `confirmation link returns to this same page (${decodeURIComponent(su.query.split('redirect_to=')[1])})`);
+    check(decodeURIComponent(su.query.split('redirect_to=')[1]) === PAGE, `confirmation link returns to the Host Console on this site (${decodeURIComponent(su.query.split('redirect_to=')[1])})`);
     check((await text(page, 'h1')) === 'Sign in' && /check your email/i.test(await text(page, '#authMsg')), 'after sign-up the page says to check email and shows Sign in');
     await page.click('a[data-act=authmode]:not([data-mode])');
     check((await text(page, 'h1')) === 'Create your host account', 'the "Create an account" link still works after a sign-up message');
@@ -257,7 +270,7 @@ try {
     check(reply.known === reply.unknown && /if that email has an account/i.test(reply.known), `reset confirmation is identical for known and unknown emails ("${reply.known}")`);
     check(b.count('POST', '/auth/v1/recover') === 2, 'both reset requests were sent');
     const rc = b.log.find((l) => l.path === '/auth/v1/recover');
-    check(decodeURIComponent(rc.query.split('redirect_to=')[1]) === PAGE, 'reset link returns to this same page');
+    check(decodeURIComponent(rc.query.split('redirect_to=')[1]) === PAGE + 'reset/', `reset link goes to the dedicated reset page (${decodeURIComponent(rc.query.split('redirect_to=')[1])})`);
     await page.fill('#resetForm input[name=email]', ''); await page.click('#resetForm button[type=submit]');
     check(/enter your email/i.test(await text(page, '#authMsg')) && b.count('POST', '/auth/v1/recover') === 2, 'reset with an empty email is rejected locally');
     await context.close();
@@ -345,6 +358,112 @@ try {
     await c3.page.waitForSelector('#resetForm');
     check(/expired or was already used/i.test(await text(c3.page, '#authMsg')), 'an expired email link explains itself and offers a new one');
     await c3.context.close();
+  }
+
+  // ---------------------------------------------------------------- 11. the dedicated reset page (host/reset/) and stray links forwarded to it
+  {
+    const RESET = PAGE + 'reset/';
+    const SHOTS = process.env.ES_AUTH_SHOTS; // folder for screenshots of each state; off unless set
+    const shot = async (page, name) => { if (!SHOTS) return; fs.mkdirSync(SHOTS, { recursive: true }); for (const [tag, vp] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) { await page.setViewportSize(vp); await page.screenshot({ path: path.join(SHOTS, `${name}-${tag}.png`), fullPage: true }); } await page.setViewportSize({ width: 1280, height: 900 }); };
+    const REC = '#access_token=rec-token&expires_at=9999999999&expires_in=3600&refresh_token=r&token_type=bearer&type=recovery';
+    const noCodes = (page) => !/access_token|refresh_token|token_hash|code=|error_code/.test(page.url());
+    const heading = (page) => page.locator('h1').innerText();
+
+    // a. the usual link (tokens in the hash) opens "Choose a new password", with the codes gone from the address
+    const b = new Backend(baseData()); const { context, page } = await fresh(b);
+    await page.goto(RESET + REC); await page.waitForSelector('#newPwForm');
+    check(await heading(page) === 'Choose a new password', 'reset page: a recovery link opens "Choose a new password"');
+    check(noCodes(page) && page.url() === RESET, `reset page: the codes are removed from the address (${page.url()})`);
+    check(await page.evaluate(() => window.__esAuthReturn === undefined && !document.body.innerHTML.includes('rec-token')), 'reset page: the codes are not kept on the page or shown');
+    check((b.bearers ?? []).includes('rec-token'), 'reset page: the link\'s session is checked with the sign-in service');
+    check(await page.locator('label[for=pw1] input#pw1').count() === 1 && await page.locator('label[for=pw2] input#pw2').count() === 1, 'reset page: both password fields have labels');
+    check(await page.evaluate(() => document.activeElement?.id) === 'pw1', 'reset page: the first field has focus');
+    await shot(page, '1-choose-password');
+    await page.click('#newPwForm button[type=submit]');
+    check(/enter a new password/i.test(await text(page, '#msg')), 'reset page: an empty form says what to do');
+    await page.fill('#pw1', 'short'); await page.fill('#pw2', 'short'); await page.click('#newPwForm button[type=submit]');
+    check(/at least 8/i.test(await text(page, '#msg')) && await page.getAttribute('#pw1', 'aria-invalid') === 'true', 'reset page: a too-short password is rejected and the field marked');
+    await page.fill('#pw1', 'brand-new-pass1'); await page.fill('#pw2', 'different-pass1'); await page.click('#newPwForm button[type=submit]');
+    check(/don.t match/i.test(await text(page, '#msg')), 'reset page: mismatched passwords are rejected');
+    await shot(page, '2-mismatch');
+    check(b.count('PUT', '/auth/v1/user') === 0, 'reset page: rejected passwords are never sent');
+    await page.click('#showPw');
+    check(await page.getAttribute('#pw1', 'type') === 'text' && await page.getAttribute('#pw2', 'type') === 'text' && await page.getAttribute('#showPw', 'aria-pressed') === 'true', 'reset page: "Show passwords" shows both fields');
+    await page.click('#showPw');
+    check(await page.getAttribute('#pw1', 'type') === 'password', 'reset page: "Hide passwords" hides them again');
+    await page.fill('#pw1', 'password1234'); await page.fill('#pw2', 'password1234'); await page.click('#newPwForm button[type=submit]');
+    await page.waitForFunction(() => /easy to guess/i.test(document.querySelector('#msg')?.textContent ?? ''));
+    check(true, 'reset page: a password the service calls weak gets a plain explanation');
+    await shot(page, '3-weak');
+    expected(/status of 422/);
+    await page.reload(); await page.waitForSelector('#newPwForm');
+    check(true, 'reset page: a reload after a proven link keeps the form');
+    await page.fill('#pw1', 'brand-new-pass1'); await page.fill('#pw2', 'brand-new-pass1');
+    b.delay = 200; await page.click('#newPwForm button[type=submit]'); await page.click('#newPwForm button[type=submit]', { force: true, timeout: 400 }).catch(() => {}); b.delay = 0;
+    await page.waitForURL(PAGE); check(await dashboard(page) === 1, 'reset page: saving the new password opens the Host Console, signed in');
+    check(/password saved/i.test(await page.locator('.toast').innerText().catch(() => '')), 'Host Console: says the password was saved');
+    await shot(page, '4-console-after-save');
+    check(b.count('PUT', '/auth/v1/user') === 2 && JSON.parse(b.log.filter((l) => l.method === 'PUT').at(-1).body).password === 'brand-new-pass1', 'reset page: the new password was sent once (after the weak one)');
+    await context.close();
+
+    // b. one-time code links (custom templates with {{ .TokenHash }}): a good one opens the form, a used one explains and offers a new link
+    { const bb = new Backend(baseData()); const c = await fresh(bb);
+      await c.page.goto(RESET + '?token_hash=good-hash&type=recovery'); await c.page.waitForSelector('#newPwForm');
+      check(noCodes(c.page) && JSON.parse(bb.log.find((l) => l.path === '/auth/v1/verify').body).type === 'recovery', 'reset page: a token_hash link is verified as a recovery and removed from the address');
+      await c.page.goto(RESET + '?token_hash=used-hash&type=recovery'); await c.page.waitForSelector('#resetForm');
+      check(await heading(c.page) === 'This link no longer works' && /expired or was already used/i.test(await text(c.page, '#linkProblem')), 'reset page: a used token_hash link explains itself');
+      check(noCodes(c.page), 'reset page: a failed code is removed from the address too');
+      await shot(c.page, '5-expired');
+      await c.page.fill('#email', EMAIL); await c.page.click('#resetForm button[type=submit]');
+      await c.page.waitForFunction(() => /new link is on its way/i.test(document.querySelector('#msg')?.textContent ?? ''));
+      const rc = bb.log.find((l) => l.path === '/auth/v1/recover');
+      check(decodeURIComponent(rc.query.split('redirect_to=')[1]) === RESET, 'reset page: "Send a new link" asks for a link back to this page');
+      await shot(c.page, '6-new-link-sent');
+      await c.context.close(); }
+
+    // c. PKCE code links: without this browser's verifier they explain; with it they open the form
+    { const bb = new Backend(baseData()); const c = await fresh(bb);
+      await c.page.goto(RESET + '?code=0b7e5a2c-1d2e-4f3a-9b8c-7d6e5f4a3b2c'); await c.page.waitForSelector('#resetForm');
+      check(/different browser/i.test(await text(c.page, '#linkProblem')) && noCodes(c.page), 'reset page: a code opened in another browser explains why it failed');
+      await c.page.evaluate(() => localStorage.setItem('mock-sb-session-code-verifier', 'good-verifier/PASSWORD_RECOVERY'));
+      await c.page.goto(RESET + '?code=0b7e5a2c-1d2e-4f3a-9b8c-7d6e5f4a3b2c'); await c.page.waitForSelector('#newPwForm');
+      check(noCodes(c.page), 'reset page: a code from this browser opens the form'); await c.context.close(); }
+    expected(/status of 400/);
+
+    // d. errors and expired sessions in the link
+    { const bb = new Backend(baseData()); const c = await fresh(bb);
+      await c.page.goto(RESET + '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired'); await c.page.waitForSelector('#resetForm');
+      check(/expired or was already used/i.test(await text(c.page, '#linkProblem')) && noCodes(c.page), 'reset page: an otp_expired link explains itself and offers a new link');
+      await c.page.goto(RESET + '#access_token=expired-token&refresh_token=r&type=recovery'); await c.page.waitForSelector('#resetForm');
+      check(/expired or was already used/i.test(await text(c.page, '#linkProblem')), 'reset page: a link whose session is refused explains itself');
+      await c.page.goto(RESET); await c.page.waitForSelector('#resetForm');
+      check(await heading(c.page) === 'Reset your password' && await c.page.locator('#linkProblem').count() === 0, 'reset page: with no link it offers to send one');
+      await shot(c.page, '7-request');
+      expected(/status of 403/);
+      await c.context.close(); }
+
+    // e. stray links on the site root and the estimator are forwarded on the same site; nothing else is
+    const sideSeen = { supabase: 0, other: [], blockCdn: false }; const sideErrors = [];
+    const side = async (bb) => { const context = await browser.newContext({ viewport: { width: 1280, height: 900 } }); await wire(context, bb, sideSeen); const page = await context.newPage(); watch(page, sideErrors); return { context, page }; };
+    for (const [from, label] of [[`${base}/everyspace/`, 'site root'], [`${base}/everyspace/estimate/`, 'estimator']]) {
+      const bb = new Backend(baseData()); const c = await side(bb);
+      await c.page.goto(from + REC); await c.page.waitForSelector('#newPwForm');
+      check(c.page.url() === RESET, `${label}: a recovery link is forwarded to the reset page (${c.page.url()})`);
+      check((bb.bearers ?? []).includes('rec-token'), `${label}: the forwarded link still carries its session`);
+      await c.context.close();
+    }
+    { const bb = new Backend(baseData()); const c = await side(bb);
+      await c.page.goto(`${base}/everyspace/` + '#access_token=mock-token&expires_in=3600&refresh_token=r&token_type=bearer&type=signup');
+      await c.page.waitForURL(PAGE); check(await dashboard(c.page) === 1 && noCodes(c.page), 'site root: an account confirmation is forwarded to the Host Console and signs in');
+      await c.page.goto(`${base}/everyspace/` + '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired'); await c.page.waitForSelector('#resetForm');
+      check(c.page.url() === RESET, 'site root: an expired-link error is forwarded to the reset page');
+      for (const suffix of ['#earn', '?code=ABC123', '?listed=insideairbnb', '#redirect_to=https://evil.example/']) {
+        await c.page.goto(`${base}/everyspace/` + suffix); await c.page.waitForTimeout(300);
+        check(new URL(c.page.url()).pathname === '/everyspace/', `site root: "${suffix}" is not a sign-in link and stays put`);
+      }
+      await c.page.goto(`${base}/everyspace/?type=recovery&redirect_to=https%3A%2F%2Fevil.example%2F`); await c.page.waitForSelector('#resetForm, #newPwForm');
+      check(new URL(c.page.url()).origin === base, 'site root: a crafted link cannot send anyone to another site');
+      await c.context.close(); }
   }
 
   // ---------------------------------------------------------------- 10. the sign-in library cannot load

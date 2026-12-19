@@ -562,6 +562,10 @@ await scenario('several homes at the address: "Which one is yours?", a filter ov
   await page.getByRole('button', { name: 'Unit 105' }).click();
   await headingIs(page, "Here's what we found");
   assert.deepEqual((await calls(page)).scans.map((s) => [s.address, s.unit, s.ownerType]), [['500 Main St, Santa Monica', null, null], ['500 Main St, Santa Monica', '105', null]]);
+  // regression: the chosen unit stays in the saved address (it used to be saved as the building's street alone)
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]')?.textContent === 'Added');
+  assert.match((await calls(page)).done[0].place.address, /\bUnit 105$/);
 });
 
 await scenario('"I own the whole building" scans again as the whole building; 8 homes or fewer show no filter', async (page) => {

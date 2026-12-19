@@ -120,7 +120,7 @@ test('idea-not-added: matching, money, limit of 3 and order', () => {
   const ideas = [
     { placeId: 'p1', key: 'private_room', label: 'Private room', lowCents: 100000, highCents: 200000 }, // already a space
     { placeId: 'p1', key: 'pool', label: 'Pool', lowCents: 120000, highCents: 340050 },
-    { placeId: 'p1', key: 'rv_parking', label: 'RV parking', lowCents: 50000, highCents: 90000 },
+    { placeId: 'p1', key: 'rv_parking', label: 'RV parking', lowCents: 50000, highCents: 90000, rulesApplied: false, rulesCoverage: 'no_rule_on_file' },
     { placeId: 'p1', key: 'mystery', label: 'Mystery', lowCents: null, highCents: null }, // never matches
     { placeId: 'p1', key: 'workspace', label: 'Workspace', highCents: 10000 }, // only one number
     { placeId: 'p1', key: 'adu', label: 'Backyard unit', lowCents: 1000000, highCents: 2500000, rulesApplied: true },
@@ -133,6 +133,9 @@ test('idea-not-added: matching, money, limit of 3 and order', () => {
   // a figure not known to carry the local rules says so in the same sentence; one that does, does not
   assert.match(out[1].detail, /\$1,200 to \$3,401 a year, but local rules were NOT applied to that figure/);
   assert.doesNotMatch(out[0].detail, /NOT applied/);
+  // partly checked: the place's rules are on file but none covers this use: amber wording, not the red "NOT applied"
+  assert.match(out[2].detail, /\$500 to \$900 a year; no local rule is on file for this use: check before renting/);
+  assert.doesNotMatch(out[2].detail, /NOT applied/);
   assert.equal(out[0].action.type, 'create-listing');
   assert.equal(out[0].action.ideaKey, 'adu');
   // without both numbers, no money

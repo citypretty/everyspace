@@ -122,10 +122,10 @@ async function tabTo(page, selector, max = 40) {
 const FACTS = [['Home', 'House, built 1954'], ['Inside', '1,480 sq ft, 3 bedrooms'], ['Lot', '6,200 sq ft'], ['Driveway', 'about 540 sq ft'], ['Backyard', 'about 2,100 sq ft'], ['Pool', 'Seen in the photo']];
 // the fake scan's ideas carry no rule status, so each is kept as not known to have local rules applied
 const KEPT_IDEAS = [
-  { key: 'parking_spot', label: 'Driveway parking', lowCents: 120000, highCents: 345678, rulesApplied: false },
-  { key: 'pool', label: 'Pool by the hour', lowCents: 400050, highCents: 1250000, rulesApplied: false },
-  { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000, rulesApplied: false },
-  { key: 'ev_charging', label: 'Car charging', lowCents: 30000, highCents: 30000, rulesApplied: false },
+  { key: 'parking_spot', label: 'Driveway parking', lowCents: 120000, highCents: 345678, rulesApplied: false, rulesCoverage: 'none' },
+  { key: 'pool', label: 'Pool by the hour', lowCents: 400050, highCents: 1250000, rulesApplied: false, rulesCoverage: 'none' },
+  { key: 'adu', label: 'Guest house', lowCents: 1800000, highCents: 3600000, rulesApplied: false, rulesCoverage: 'none' },
+  { key: 'ev_charging', label: 'Car charging', lowCents: 30000, highCents: 30000, rulesApplied: false, rulesCoverage: 'none' },
 ];
 const KINDS = ['Whole home', 'Room', 'ADU / guest house', 'Pool', 'Backyard', 'Parking spot', 'Garage', 'Storage', 'Studio / workspace', 'Other'];
 const AIRBNB = 'https://www.airbnb.com/rooms/12345?check_in=2026-12-01';
@@ -896,11 +896,19 @@ async function marksMatchCore(page, L) {
   const est = L.main.ranking.filter((r) => r.status === 'estimated' && !L.main.opt.investments.includes(r.id));
   for (const r of est) {
     if (!(await card(page, r.id).count())) continue;
-    assert.equal(await extra(page, r.id).locator('[data-ap=idea-rules-not-applied]').count(), r.rulesApplied ? 0 : 1, `${r.id}: NOT-applied mark matches core`);
+    // three states: red "NOT applied" when not checked or a lease; amber "no local rule on file" for a use the place's rules do not cover
+    const amber = !r.rulesApplied && r.uncheckedReason === 'no_rule_on_file';
+    assert.equal(await extra(page, r.id).locator('[data-ap=idea-rules-not-applied]').count(), !r.rulesApplied && !amber ? 1 : 0, `${r.id}: NOT-applied mark matches core`);
+    assert.equal(await extra(page, r.id).locator('[data-ap=idea-no-rule-on-file]').count(), amber ? 1 : 0, `${r.id}: "no rule on file" mark matches core`);
   }
   const any = est.some((r) => !r.rulesApplied);
-  assert.equal(await page.locator('[data-ap=rules-not-applied]').isVisible(), any);
-  if (any) assert.doesNotMatch(await page.locator('[data-ap=rules-not-applied]').innerText(), /Choose the place/);
+  const note = page.locator('[data-ap=rules-not-applied]');
+  assert.equal(await note.isVisible(), any);
+  if (any) assert.doesNotMatch(await note.innerText(), /Choose the place/);
+  if (any && est.some((r) => r.rulesApplied)) {
+    assert.equal(await note.getAttribute('data-coverage'), 'partial');
+    assert.match(await note.innerText(), /^Short-term rental rules for City of Los Angeles are applied\. No local rule is on file for: .+ — check before renting\.$/);
+  }
 }
 async function rulesScenario(page, shotName) {
   await open(page, 'case=maprules');

@@ -659,6 +659,11 @@ try {
     check(advice.every(([k]) => !['sync-error', 'no-calendar', 'feed-not-read', 'no-site', 'no-space'].includes(k)), 'what “Finish setting up” already lists is not repeated');
     check(await page.locator('#ask').count() === 1 && await page.locator('#suggest [data-act=suggest]').count() === 1, 'the question box and “Suggest next steps” are there');
     await shot(page, 'assistant');
+    // partly checked (the garage idea is kept for the steps below): a use the place's verified rules do not cover says "no local rule on file", not the red "NOT applied"
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true }, { key: 'pool', label: 'Pool', lowCents: 70000, highCents: 80000, fromScan: true, rulesApplied: false, rulesCoverage: 'no_rule_on_file' }] })); } catch {} });
+    await page.goto(PAGE); await page.waitForSelector('#assistant .item');
+    const advice2 = await page.locator('#assistant .item').evaluateAll((els) => els.map((e) => [e.dataset.advice, e.querySelector('b').textContent, e.querySelector('.grow').textContent]));
+    check(advice2.some(([k, t, d]) => k === 'idea-not-added' && /Pool/.test(t) && /\$700 to \$800 a year; no local rule is on file for this use: check before renting/.test(d) && !/NOT applied/.test(d)), `a use the place's rules do not cover says "no local rule on file", not "NOT applied" (${JSON.stringify(advice2)})`);
     // act on the idea: the space is added and its listing opens
     await page.locator('#assistant .item', { hasText: 'Garage storage' }).locator('button').click();
     await page.waitForSelector('dialog[open] form[data-form=listing]');

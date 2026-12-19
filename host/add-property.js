@@ -137,6 +137,8 @@ function cleanNet(n) {
 function cleanIncome(x) {
   if (!x || typeof x !== 'object' || x.error === true) return null;
   return { residenceMatters: x.residenceMatters === true, askPlace: x.askPlace === true, rulesApplied: x.rulesApplied === true, anyUnchecked: x.anyUnchecked === true,
+    rulesCoverage: ['full', 'partial'].includes(x.rulesCoverage) ? x.rulesCoverage : 'none',
+    uncovered: (Array.isArray(x.uncovered) ? x.uncovered : []).filter((u) => u && u.label).map((u) => ({ label: clean(u.label, 80), reason: clean(u.reason, 30) })),
     places: Array.isArray(x.places) ? x.places.map((p) => clean(p, 80)) : [],
     placeChoices: (Array.isArray(x.placeChoices) ? x.placeChoices : []).filter((c) => c && c.id && c.label).map((c) => ({ id: clean(c.id, 60), label: clean(c.label, 80) })) };
 }
@@ -147,7 +149,8 @@ function readFindings(result) {
   for (const i of Array.isArray(result?.ideas) ? result.ideas : []) {
     if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
     ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, stay: i.stay === 'mid' || i.stay === 'lease' ? i.stay : null, why: clean(i.why, 240),
-      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net), rulesApplied: i.rulesApplied === true });
+      lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net), rulesApplied: i.rulesApplied === true,
+      uncheckedReason: i.rulesApplied === true ? null : ['long_stay', 'no_rule_on_file'].includes(i.uncheckedReason) ? i.uncheckedReason : 'not_checked' });
   }
   return { facts, ideas, income: cleanIncome(result?.income) };
 }
@@ -498,7 +501,8 @@ export function mountAddProperty(root, deps) {
       spaces, links,
       // only figures the scan worked out here; each keeps whether local rules were applied to it, so the assistant can say so
       ideas: S.ideas.filter((i) => i.lowCents !== null && i.highCents !== null && (!i.net || i.net.status === 'estimated'))
-        .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true })),
+        .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true,
+          rulesCoverage: i.rulesApplied === true ? 'full' : i.uncheckedReason === 'no_rule_on_file' ? 'no_rule_on_file' : 'none' })),
       scanned: Boolean(S.result),
     };
   }
@@ -644,7 +648,9 @@ export function mountAddProperty(root, deps) {
         return out;
       }
       // a figure no verified local rule was applied to: said next to it, not only inside the details
-      if (!idea.rulesApplied) out.push(h('p', { class: 'ap-warn', 'data-ap': 'idea-rules-not-applied' }, `Local rules were NOT applied to this figure. ${n.rules === 'unknown' || n.rules === 'not_verified' ? rulesWords : 'The address did not say which local rules apply: choose the place above.'}`));
+      // a use the place's verified rules do not cover (a pool, a backyard) is not a failed check: an amber note, not the red warning
+      if (!idea.rulesApplied && idea.uncheckedReason === 'no_rule_on_file') out.push(h('p', { class: 'ap-warn ap-warn-amber', 'data-ap': 'idea-no-rule-on-file' }, 'No local rule is on file for this use here: check before renting.'));
+      else if (!idea.rulesApplied) out.push(h('p', { class: 'ap-warn', 'data-ap': 'idea-rules-not-applied' }, `Local rules were NOT applied to this figure. ${n.rules === 'unknown' || n.rules === 'not_verified' ? rulesWords : 'The address did not say which local rules apply: choose the place above.'}`));
       const open = S.openMoney.has(idea.key);
       const list = h('ul', { class: 'ap-money' });
       if (n.grossCents !== null) list.append(h('li', {}, `Gross ${dollars(n.grossCents)} a year`));
@@ -741,14 +747,20 @@ export function mountAddProperty(root, deps) {
       }
       placeSelect.value = S.rulePlace;
       // shown whenever any figure below carries no local rules: no place chosen, "somewhere else", a place with no rules on file, a lease
+      // three states: not checked (red), partly checked (amber: the place's rules applied, the uses they do not cover named), fully checked (none)
       const unchosen = inc.askPlace && S.rulePlace === '';
-      const unchecked = unchosen || inc.anyUnchecked;
-      placeNote.hidden = !unchecked;
-      writeText(placeNote, !unchecked ? '' : unchosen
+      const state = unchosen ? 'none' : inc.rulesCoverage === 'partial' ? 'partial' : inc.rulesCoverage === 'full' || !inc.anyUnchecked ? 'full' : 'none';
+      placeNote.hidden = state === 'full';
+      placeNote.dataset.coverage = state;
+      placeNote.classList.toggle('ap-warn-amber', state === 'partial');
+      const list = (xs) => xs.map((u) => u.label).join(', ');
+      writeText(placeNote, state === 'full' ? '' : unchosen
         ? 'Local rules were NOT applied to these figures. In a place with short-term rental rules the real figure may be much lower, or not permitted. Choose the place above.'
-        : inc.places.length
-          ? 'Local rules were NOT applied to some figures below (each one is marked). Check the rules for those before you rely on them.'
-          : 'Local rules were NOT applied to these figures: no verified rules for this place are on file here. In a place with short-term rental rules the real figure may be much lower, or not permitted.');
+        : state === 'partial'
+          ? `Short-term rental rules for ${inc.places.join(' and ')} are applied. No local rule is on file for: ${list(inc.uncovered)} — check before renting.`
+          : inc.places.length
+            ? `Local rules were NOT applied to these figures: no local rule is on file for ${list(inc.uncovered)}. Check before renting.`
+            : 'Local rules were NOT applied to these figures: no verified rules for this place are on file here. In a place with short-term rental rules the real figure may be much lower, or not permitted.');
     }
 
     function syncFindings() {

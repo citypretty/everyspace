@@ -313,7 +313,7 @@ try {
     const wrap = label.parentElement; const k = label.dataset.key;
     const netEl = wrap.querySelector('.ap-money-net strong');
     const status = wrap.querySelector('[data-ap=not-permitted]') ? 'not_permitted' : wrap.querySelector('[data-ap=no-figure]') ? 'needs_input' : netEl ? 'estimated' : 'none';
-    return { id: k, status, net: netEl ? netEl.textContent.trim() : null, unchecked: Boolean(wrap.querySelector('[data-ap=idea-rules-not-applied]')) };
+    return { id: k, status, net: netEl ? netEl.textContent.trim() : null, unchecked: Boolean(wrap.querySelector('[data-ap=idea-rules-not-applied], [data-ap=idea-no-rule-on-file]')), noRule: Boolean(wrap.querySelector('[data-ap=idea-no-rule-on-file]')) };
   }));
   // what core says for the scanned profile with this place and answer (the estimator page's own call)
   const coreRows = (page, rulePlace, residence) => page.evaluate(async ([place, res]) => {
@@ -321,7 +321,7 @@ try {
     const { type, profile } = window.__scanned;
     const L = legalIncomeView(profile, { now: new Date().toISOString(), view: type, residence: res, rulePlace: place });
     const invest = new Set(L.main.opt.investments);
-    return L.main.ranking.filter((r) => !invest.has(r.id)).map((r) => ({ id: r.id, status: r.status, net: r.netCentsPerYear, rulesApplied: r.rulesApplied }));
+    return L.main.ranking.filter((r) => !invest.has(r.id)).map((r) => ({ id: r.id, status: r.status, net: r.netCentsPerYear, rulesApplied: r.rulesApplied, uncheckedReason: r.uncheckedReason }));
   }, [rulePlace, residence]);
   const sameFigures = (host, est, label) => {
     const byId = Object.fromEntries(host.map((r) => [r.id, r]));
@@ -356,7 +356,16 @@ try {
       {
         // the City's rules now apply to the short stays; options with no City rule on file (a pool, a lease) keep their own NOT-applied mark
         const host = await hostRows(page), core = await coreRows(page, 'us-ca-los-angeles', 'yes');
-        const wrong = core.filter((r) => r.status === 'estimated' && host.find((x) => x.id === r.id)?.unchecked !== !r.rulesApplied).map((r) => r.id);
+        const wrong = core.filter((r) => r.status === 'estimated' && (host.find((x) => x.id === r.id)?.unchecked !== !r.rulesApplied || host.find((x) => x.id === r.id)?.noRule !== (r.uncheckedReason === 'no_rule_on_file'))).map((r) => r.id);
+        // three states: a known place whose rules cover some figures and not others is PARTLY CHECKED: an amber note naming the rest
+        if (core.some((r) => r.status === 'estimated' && r.rulesApplied) && core.some((r) => r.status === 'estimated' && !r.rulesApplied)) {
+          const note = page.locator('.ap [data-ap=rules-not-applied]');
+          check(await note.getAttribute('data-coverage') === 'partial' && /^Short-term rental rules for City of Los Angeles are applied\. No local rule is on file for: .+ — check before renting\.$/.test(await note.innerText()) && !/NOT applied/.test(await note.innerText()),
+            `host ${tag}: place chosen: the panel note is the amber "partly checked" note (${await note.innerText()})`);
+          const edge = await note.evaluate((e) => getComputedStyle(e).borderTopColor);
+          const warnVar = await note.evaluate((e) => { const t = document.createElement('span'); t.style.color = 'var(--warn)'; e.appendChild(t); const c = getComputedStyle(t).color; t.remove(); return c; });
+          check(edge === warnVar, `host ${tag}: the partly checked note uses the amber warning colour (${edge} vs ${warnVar})`);
+        }
         const anyUnchecked = core.some((r) => r.status === 'estimated' && !r.rulesApplied);
         check(!wrong.length && (await page.locator('.ap [data-ap=rules-not-applied]').isVisible()) === anyUnchecked,
           `host ${tag}: place chosen: "Choose the place" goes; each figure with no local rule on file is marked, the others are not (${wrong.join(', ') || 'all match core'})`);

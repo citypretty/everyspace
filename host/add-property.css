@@ -234,3 +234,5 @@
 .ap-income h3 { margin: 0 0 .25rem; }
 .ap-radio { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
 .ap-warn { margin: .5rem 0 0; padding: .625rem .75rem; border: 1px solid var(--bad); border-radius: 10px; font-weight: 650; color: var(--bad); }
+/* partly checked: the place's verified rules are applied; a use they do not cover is named in amber, not the red "NOT applied" */
+.ap-warn.ap-warn-amber { border-color: var(--warn); color: var(--warn); }

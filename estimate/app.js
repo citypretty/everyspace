@@ -11,7 +11,7 @@ import { confidenceLabel } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
-import { legalIncomeView, RULE_PLACES, figureRulesApplied } from '../core/legal-income.js';
+import { legalIncomeView, RULE_PLACES, figureRulesApplied, uncheckedReason } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { DEFAULT_SOURCE } from '../core/data/assumptions.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
@@ -466,8 +466,9 @@ function compute() {
     else { delete S.overrides[id][key]; if (!Object.keys(S.overrides[id]).length) delete S.overrides[id]; }
   }
   S.placeResolved = L.placeResolved;
+  S.rulePlaces = L.places;
   const byId = Object.fromEntries(main.opps.map((o) => [o.id, o]));
-  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved };
+  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved, coverage: main.coverage };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -922,7 +923,12 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
   const notes = o.notes.length ? `<ul class="plain small muted">${o.notes.map((n) => `<li>${esc(humanKeys(n))}</li>`).join('')}</ul>` : '';
   const basis = esc(BASIS_WORDS[o.basis] ?? o.basis);
   const unchecked = e.available && !(S.placeResolved && figureRulesApplied(o));
-  const range = e.available ? `<p class="range" data-range="${esc(o.id)}"${unchecked ? ' data-rules-applied="false"' : ''}>About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>${unchecked ? `<p class="small card-unchecked" data-unchecked="${esc(o.id)}"><strong>Local rules were NOT applied to this figure.</strong></p>` : ''}` : '';
+  // a use the place's verified rules do not reach (a pool, a backyard) is amber "no rule on file", not the red "NOT applied"
+  const noRule = unchecked && uncheckedReason(o, S.placeResolved, S.rulePlaces ?? []) === 'no_rule_on_file';
+  const cardNote = !unchecked ? '' : noRule
+    ? `<p class="small card-no-rule" data-no-rule="${esc(o.id)}"><strong>No local rule is on file for this use: check before renting.</strong></p>`
+    : `<p class="small card-unchecked" data-unchecked="${esc(o.id)}"><strong>Local rules were NOT applied to this figure.</strong></p>`;
+  const range = e.available ? `<p class="range" data-range="${esc(o.id)}"${unchecked ? ' data-rules-applied="false"' : ''}>About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>${cardNote}` : '';
   const inner = `<div class="earn-details-body">
     <div class="chips"><span class="chip">${basis}</span> ${ruleHtml(o)}</div>
     ${limitsHtml(o, e)}
@@ -986,7 +992,9 @@ const RULE_CHIPS = { allowed_with_limits: ['ok', 'Allowed with limits'], allowed
 function rankTable(rows, id, caption) {
   const body = rows.map((r, i) => {
     const chip = RULE_CHIPS[r.rules] ?? RULE_CHIPS.unknown;
-    const rule = `<span class="chip ${chip[0]}">${esc(chip[1])}</span>${r.status === 'estimated' && !r.rulesApplied ? ' <span class="chip bad" data-unchecked-row>Local rules NOT applied</span>' : ''}${r.rules === 'unknown' || r.rules === 'not_verified' ? `<div class="tiny muted">${esc(r.rulesText)}</div>` : ''}`;
+    // a use the place's rules do not cover: one amber "No rule on file" chip in place of the rule chip (never two saying the same)
+    const noRule = r.status === 'estimated' && !r.rulesApplied && r.uncheckedReason === 'no_rule_on_file';
+    const rule = `${noRule ? '<span class="chip warn" data-no-rule-row>No rule on file</span>' : `<span class="chip ${chip[0]}">${esc(chip[1])}</span>`}${r.status === 'estimated' && !r.rulesApplied && !noRule ? (r.uncheckedReason === 'long_stay' ? ' <span class="chip bad" data-unchecked-row>Lease rules not on file</span>' : ' <span class="chip bad" data-unchecked-row>Local rules NOT applied</span>') : ''}${r.rules === 'unknown' || r.rules === 'not_verified' ? `<div class="tiny muted">${esc(r.rulesText)}</div>` : ''}`;
     let net, gross, off;
     if (r.status === 'estimated') {
       net = `<strong>${money(r.netCentsPerYear)}</strong><div class="tiny muted">range ${money(r.netLowCentsPerYear)} to ${money(r.netHighCentsPerYear)}</div>${r.netIfTaxOnTopCentsPerYear !== null ? `<div class="tiny" data-tax-on-top="${r.netIfTaxOnTopCentsPerYear}">or ${money(r.netIfTaxOnTopCentsPerYear)} if the occupancy tax is added on top of your price (to verify)</div>` : ''}`;
@@ -1087,27 +1095,37 @@ function rangeOf(c) {
 }
 /** True while no place of rules is known (nothing looked up, none chosen): the figures carry NO local rules. */
 const placeUnchosen = (view) => !view.placeKnown && S.rulePlace === '';
-/** The ranked rows on show whose figure no verified local rule was applied to (core: figureRulesApplied). */
-const uncheckedRows = (view) => view.ranking.filter((r) => r.status === 'estimated' && !r.rulesApplied);
-/** True when any option in the best combination (the headline figure) carries no local rules: the warning is shown next to it. */
-const rulesNotApplied = (view) => { const ids = new Set(uncheckedRows(view).map((r) => r.id)); return placeUnchosen(view) || view.opt.selected.some((id) => ids.has(id)); };
+/**
+ * Three states for a figure made of several options (core: coverageOf). 'none' (NOT CHECKED): no place known, no verified rules for the
+ * place, or no option in it had a local rule applied: the red callout and the struck-through figure. 'partial' (PARTLY CHECKED): the
+ * place's verified rules were applied to the parts they cover; the parts with no rule on file are named in an amber note, not struck.
+ * 'full': no warning.
+ */
+const coverageState = (view, c = view.coverage) => (placeUnchosen(view) ? 'none' : c?.rulesCoverage ?? 'none');
+const listWords = (xs) => xs.map((u) => u.label).join(', ');
+const LEASE_WORDS = 'Rules for 30+ day stays and leases (rent control, eviction protection, the state rent cap) are not on file.';
 function notAppliedWarning(view) {
+  const unc = view.coverage?.uncovered ?? [];
   const why = placeUnchosen(view)
     ? 'In a place with short-term rental rules (the City of Los Angeles, for example) the real figure may be much lower, or not permitted at all. Choose the place under “Which local rules apply?” to check it; until then treat this number as an upper bound that may not be legal.'
     : !view.places.length
       ? 'No verified rules for this place are on file here. In a place with short-term rental rules the real figure may be much lower, or not permitted at all. Check your local rules before you rely on it; until then treat this number as an upper bound that may not be legal.'
-      : (() => {
-        const ids = new Set(view.opt.selected);
-        const rows = uncheckedRows(view).filter((r) => ids.has(r.id));
-        const lease = rows.some((r) => /--(30plus|lease)$/.test(r.id));
-        return `No local rules are on file here for part of it: ${rows.map((r) => r.label).join(', ')}.${lease ? ' Rules for 30+ day stays and leases (rent control, eviction protection, the state rent cap) are not on file.' : ''} Check those rules before you rely on this figure.`;
-      })();
+      : `No local rule is on file for any part of it: ${esc(listWords(unc))}.${unc.some((u) => u.reason === 'long_stay') ? ` ${LEASE_WORDS}` : ''} Check those rules before you rely on this figure.`;
   return `<div class="callout bad" role="alert" id="rules-not-applied"><p><strong>Local rules were NOT applied to this figure.</strong> ${why}</p>${placeUnchosen(view) ? '<p><a href="#rules-place" data-act="focus-rules-place">Choose a place</a></p>' : ''}</div>`;
 }
+/** The amber note directly under a partly checked figure. */
+function partlyCheckedNote(view, c, id) {
+  const unc = c?.uncovered ?? [];
+  const place = (c?.places?.length ? c.places : view.places).join(' and ');
+  return `<p class="small rules-partial" id="${id}" data-coverage="partial">Short-term rental rules for ${esc(place)} are applied. No local rule is on file for: ${esc(listWords(unc))} — check before renting.${unc.some((u) => u.reason === 'long_stay') ? ` ${LEASE_WORDS}` : ''}</p>`;
+}
 function rankUncheckedHtml(view) {
-  const rows = uncheckedRows(view);
+  const rows = view.ranking.filter((r) => r.status === 'estimated' && !r.rulesApplied);
   if (!rows.length) return '';
   const all = rows.length === view.ranking.filter((r) => r.status === 'estimated').length;
+  if (!placeUnchosen(view) && view.places.length && !all) {
+    return `<p class="small rules-partial" id="rank-rules-not-applied" data-coverage="partial">Short-term rental rules for ${esc(view.places.join(' and '))} are applied to the other rows. Rows marked ${[rows.some((r) => r.uncheckedReason === 'no_rule_on_file') ? '“No rule on file”' : '', rows.some((r) => r.uncheckedReason === 'long_stay') ? '“Lease rules not on file”' : '', rows.some((r) => !['no_rule_on_file', 'long_stay'].includes(r.uncheckedReason)) ? '“Local rules NOT applied”' : ''].filter(Boolean).join(' or ')} have no local rule on file here: check before renting.</p>`;
+  }
   return `<p class="small" id="rank-rules-not-applied"><strong>${all ? 'Local rules were NOT applied to any figure in this list.' : 'Local rules were NOT applied to the figures marked “Local rules NOT applied”.'}</strong> ${placeUnchosen(view) ? 'Choose the place under “Which local rules apply?” first: the order and the figures can change a lot, and some options may not be permitted.' : 'Check the rules for those before you rely on them.'}</p>`;
 }
 function earnHeadline(view, hasNextSteps) {
@@ -1116,18 +1134,20 @@ function earnHeadline(view, hasNextSteps) {
   const other = view.other ? (() => {
     const r = rangeOf(view.other);
     // the "do not live here" total carries its own NOT-applied line when any option in it has no local rule applied
-    const ids = new Set(view.other.opt.selected);
-    const off = placeUnchosen(view) ? [] : view.other.ranking.filter((x) => ids.has(x.id) && x.status === 'estimated' && !x.rulesApplied);
-    const offLine = r && (placeUnchosen(view) || off.length) ? `<p class="small card-unchecked" id="earn-other-unchecked"><strong>Local rules were NOT applied to this figure${off.length ? ` (no local rules on file here for ${esc(off.map((x) => x.label).join(', '))})` : ''}.</strong></p>` : '';
+    const oc = view.other.coverage, st = coverageState(view, oc);
+    const off = oc?.uncovered ?? [];
+    const offLine = !r || st === 'full' ? '' : st === 'partial' ? partlyCheckedNote(view, oc, 'earn-other-partial')
+      : `<p class="small card-unchecked" id="earn-other-unchecked"><strong>Local rules were NOT applied to this figure${!placeUnchosen(view) && off.length ? ` (no local rules on file here for ${esc(listWords(off))})` : ''}.</strong></p>`;
     return `<p class="small headline-case" id="earn-case-other">If you do not live here (an investment or second home)</p>
-      ${r ? `<p class="headline sub" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${offLine ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>${offLine}`
+      ${r ? `<p class="headline sub" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${offLine ? ` data-rules-applied="false" data-coverage="${st}"` : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>${offLine}`
         : '<p class="headline sub none" id="earn-headline-other" data-empty="true">No legal estimate yet</p>'}`;
   })() : '';
   const r = rangeOf(view);
   if (r) {
-    const unchecked = rulesNotApplied(view);
+    const st = coverageState(view), unchecked = st === 'none';
     return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}${unchecked ? notAppliedWarning(view) : ''}
-        <p class="headline${unchecked ? ' unchecked' : ''}" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${unchecked ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
+        <p class="headline${unchecked ? ' unchecked' : ''}" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}" data-coverage="${st}"${st !== 'full' ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
+        ${st === 'partial' ? partlyCheckedNote(view, view.coverage, 'earn-rules-partial') : ''}
         ${other}
         <p class="small muted">${unchecked && placeUnchosen(view) ? 'After listing-site fees only. No local night cap, tax, fee or residence rule is included.' : 'After the costs and local rules we could count.'}</p>`;
   }

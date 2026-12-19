@@ -549,3 +549,6 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
 #rules-not-applied a { font-weight: 700; }
 /* a figure no verified local rule was applied to: said in the warning colour right under it */
 .card-unchecked { margin: 4px 0 0; color: var(--bad); }
+/* partly checked: the place's verified rules applied, some parts have no rule on file (amber, never struck through) */
+.rules-partial, .card-no-rule { margin: 6px 0 0; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--ink); border-radius: 6px; }
+.card-no-rule { color: var(--warn); background: none; padding: 0 0 0 8px; }

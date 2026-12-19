@@ -274,8 +274,8 @@ export function advise(input, opts) {
       id, kind: 'idea-not-added', priority: 2, placeId: idea.placeId, spaceId: null,
       title: fitTitle((n) => `Add “${clip(idea.label, 30)}” at ${n}`, pname),
       // a figure no verified local rule was applied to (or not known to have been) says so in the same sentence
-      detail: `${money ? `Your estimate put it at about ${dollars(idea.lowCents)} to ${dollars(idea.highCents)} a year${idea.rulesApplied === true ? '' : ', but local rules were NOT applied to that figure: check them before you rely on it'}. ` : ''}You have not added it as a space yet.`,
-      facts: { ideaKey: idea.key, label: idea.label, ...(money ? { lowCents: idea.lowCents, highCents: idea.highCents, rulesApplied: idea.rulesApplied === true } : {}) },
+      detail: `${money ? `Your estimate put it at about ${dollars(idea.lowCents)} to ${dollars(idea.highCents)} a year${idea.rulesApplied === true ? '' : idea.rulesCoverage === 'no_rule_on_file' ? '; no local rule is on file for this use: check before renting' : ', but local rules were NOT applied to that figure: check them before you rely on it'}. ` : ''}You have not added it as a space yet.`,
+      facts: { ideaKey: idea.key, label: idea.label, ...(money ? { lowCents: idea.lowCents, highCents: idea.highCents, rulesApplied: idea.rulesApplied === true, rulesCoverage: idea.rulesApplied === true ? 'full' : idea.rulesCoverage === 'no_rule_on_file' ? 'no_rule_on_file' : 'none' } : {}) },
       action: { type: 'create-listing', placeId: idea.placeId, ideaKey: idea.key, label: `Add “${idea.label}”` },
     });
   }

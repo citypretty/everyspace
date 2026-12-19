@@ -249,6 +249,36 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
   return { residence, opps, estimates, opt, ranking: rankOptions(opps, estimates, { scenario }), badOverrides, badFields };
 }
 
+/**
+ * Why no local rule was applied to one option's figure. 'not_checked': no place of rules is known, or the place has no verified rules
+ * on file at all (the figure is an upper bound that may not be legal). 'long_stay': a 30+ day stay or a lease, whose rules (rent
+ * control, eviction protection) are not on file. 'no_rule_on_file': the place's verified rules are on file and were applied where they
+ * reach, but none covers this use (a pool, a backyard): to check, not a failed check.
+ * @param {Opportunity|undefined} o @param {boolean} placeResolved @param {string[]} places
+ * @returns {'not_checked'|'long_stay'|'no_rule_on_file'}
+ */
+export function uncheckedReason(o, placeResolved, places) {
+  if (!placeResolved || !places.length) return 'not_checked';
+  if (o?.stay === 'mid' || o?.stay === 'lease') return 'long_stay';
+  return 'no_rule_on_file';
+}
+
+/**
+ * How far local rules reach into a figure made of several options (a best combination): 'full' when a verified local rule was applied
+ * to every option in it, 'none' when to none of them (or no place is known), 'partial' otherwise. `rulesApplied` on each row stays
+ * strict; this is the separate, combined answer, with the parts not covered named, so partial is never read as full.
+ * @param {Array<{id:string, label:string, status:string, rulesApplied?:boolean, uncheckedReason?:string|null}>} ranking
+ * @param {string[]} ids @param {string[]} places
+ * @returns {{rulesCoverage:'none'|'partial'|'full', uncovered:Array<{id:string, label:string, reason:string}>, places:string[]}}
+ */
+export function coverageOf(ranking, ids, places) {
+  const set = new Set(ids);
+  const rows = ranking.filter((r) => set.has(r.id) && r.status === 'estimated');
+  const uncovered = rows.filter((r) => !r.rulesApplied).map((r) => ({ id: r.id, label: r.label, reason: r.uncheckedReason ?? 'not_checked' }));
+  const rulesCoverage = !rows.length || uncovered.length === rows.length ? 'none' : uncovered.length ? 'partial' : 'full';
+  return { rulesCoverage, uncovered: rulesCoverage === 'full' ? [] : uncovered, places: [...places] };
+}
+
 /** Every number in an estimate's scenarios is finite. @param {OpportunityEstimate} e */
 function estimateFinite(e) {
   const ok = (/** @type {any} */ x) => (typeof x === 'number' ? Number.isFinite(x) : Array.isArray(x) ? x.every(ok) : x && typeof x === 'object' ? Object.values(x).every(ok) : true);
@@ -313,7 +343,13 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
   const mark = (/** @type {ReturnType<typeof legalCase>|null} */ c) => {
     if (!c) return c;
     const byId = new Map(c.opps.map((o) => [o.id, o]));
-    return { ...c, ranking: c.ranking.map((r) => ({ ...r, rulesApplied: placeResolved && figureRulesApplied(/** @type {Opportunity} */ (byId.get(r.id))) })) };
+    const ranking = c.ranking.map((r) => {
+      const o = /** @type {Opportunity} */ (byId.get(r.id));
+      const applied = placeResolved && figureRulesApplied(o);
+      return { ...r, rulesApplied: applied, rulesCoverage: /** @type {'full'|'none'} */ (applied ? 'full' : 'none'),
+        uncheckedReason: applied ? null : uncheckedReason(o, placeResolved, places) };
+    });
+    return { ...c, ranking, coverage: coverageOf(ranking, c.opt.selected, places) };
   };
   const m = /** @type {ReturnType<typeof legalCase>} */ (mark(main));
   // true when any figure on show (an estimated row) carries no local rules: the page shows the warning next to it

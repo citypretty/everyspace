@@ -264,7 +264,7 @@ function whyOf(f) {
  * the lookup found none.
  */
 function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions = null) {
-  const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, anyUnchecked: false, residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
+  const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, anyUnchecked: false, rulesCoverage: 'none', uncovered: [], residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
   try {
     // `assumptions` = what the owner set on the estimator page and handed over (core/handover.js): typed numbers and the "What matters to you"
     // settings. Without it these are the page's defaults. The place of rules is `rulePlace` (the owner's answer here, first set from the estimate).
@@ -284,12 +284,14 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
         lowCents: r?.status === 'estimated' ? r.netLowCentsPerYear : null, highCents: r?.status === 'estimated' ? r.netHighCentsPerYear : null,
         why: f ? whyOf(byKey.get(f.key)) : '', net: r ? netOf(r, otherRows?.get(o.id) ?? null) : null,
         // false: no verified local rule was applied to this figure, and the page says so next to it
-        rulesApplied: r ? r.rulesApplied === true : false };
+        rulesApplied: r ? r.rulesApplied === true : false,
+        // 'full' | 'none' for this one figure, and why none: 'not_checked' | 'long_stay' | 'no_rule_on_file' (core: uncheckedReason)
+        rulesCoverage: r?.rulesApplied === true ? 'full' : 'none', uncheckedReason: r && r.rulesApplied !== true ? (r.uncheckedReason ?? 'not_checked') : null };
     };
     const held = L.hold.filter((o) => !PERMIT_BASES.has(o.basis));
     const out = [...L.main.opps.filter((o) => !invest.has(o.id)).map(idea),
       // the options a building owner sees waiting for "how many units could you offer" are shown without a number
-      ...held.map((o) => ({ key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null, lowCents: null, highCents: null, why: '', net: null, rulesApplied: false }))];
+      ...held.map((o) => ({ key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null, lowCents: null, highCents: null, why: '', net: null, rulesApplied: false, rulesCoverage: 'none', uncheckedReason: 'not_checked' }))];
     const rank = (i) => (i.net?.status === 'not_permitted' ? 1 : 0);
     out.sort((a, b) => (a.easy !== b.easy ? (a.easy ? -1 : 1)
       : rank(a) !== rank(b) ? rank(a) - rank(b)
@@ -297,7 +299,12 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
           : a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
     const shown = out.filter((i) => i.net?.status === 'estimated');
     Object.assign(income, { placeKnown: L.placeKnown, askPlace: !L.placeKnown, rulesApplied: L.places.length > 0,
-      anyUnchecked: shown.some((i) => !i.rulesApplied), residenceMatters: L.residenceMatters, places: L.places });
+      anyUnchecked: shown.some((i) => !i.rulesApplied),
+      // over every figure on show: 'full' (rules applied to all), 'partial' (a known place's rules applied to some; the others named),
+      // 'none' (to none of them, or no place known)
+      rulesCoverage: !shown.length ? 'none' : shown.every((i) => i.rulesApplied) ? 'full' : shown.some((i) => i.rulesApplied) ? 'partial' : 'none',
+      uncovered: shown.filter((i) => !i.rulesApplied).map((i) => ({ key: i.key, label: i.label, reason: i.uncheckedReason })),
+      residenceMatters: L.residenceMatters, places: L.places });
     return { ideas: out, income };
   } catch {
     income.error = true;

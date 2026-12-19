@@ -491,6 +491,44 @@ await scenario('unchecked-rules warning box shows the warning colour in light an
     if (process.env.ES_SHOTS) await page.locator('#rules-not-applied').screenshot({ path: `${process.env.ES_SHOTS}/warning-box-${scheme}-${process.env.ES_TAG ?? 'x'}.png` });
   }
 }, { width: 1280, height: 900 }, 1, /status of 503/);
+await scenario('partly checked (City of Los Angeles, a backyard with no rule on file): amber note, readable, not struck, in light and dark', async (page) => {
+  await page.goto(URL_PAGE);
+  await search(page, FAIL);
+  await page.waitForSelector('#not-found');
+  await page.click('#own-house');
+  await typeFact(page, 'bedrooms', 3);
+  await typeFact(page, 'yard_area_sqft', 800);
+  await toEarn(page);
+  await page.waitForSelector('#rules-place');
+  await page.selectOption('#rules-place', 'us-ca-los-angeles');
+  await page.waitForSelector('#earn-rules-partial');
+  assert.equal(await page.getAttribute('#earn-headline', 'data-coverage'), 'partial');
+  assert.equal(await page.locator('#rules-not-applied').count(), 0);
+  assert.match(await text(page, '#earn-rules-partial'), /Short-term rental rules for City of Los Angeles are applied\. No local rule is on file for: Backyard — check before renting\./);
+  assert.equal(await page.locator('#rank-main [data-rank-row="backyard"] [data-no-rule-row]').innerText(), 'No rule on file');
+  const probe = () => page.evaluate(() => {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 1;
+    const g = cv.getContext('2d', { willReadFrequently: true });
+    const rgb = (c) => { g.clearRect(0, 0, 1, 1); g.fillStyle = '#000'; g.fillStyle = c; g.fillRect(0, 0, 1, 1); const d = g.getImageData(0, 0, 1, 1).data; return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 }; };
+    const note = document.querySelector('#earn-rules-partial');
+    let bg = { r: 0, g: 0, b: 0 }; const layers = [];
+    for (let e = note; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.a > 0) layers.push(c); }
+    layers.reverse();
+    for (const c of layers) bg = { r: bg.r * (1 - c.a) + c.r * c.a, g: bg.g * (1 - c.a) + c.g * c.a, b: bg.b * (1 - c.a) + c.b * c.a };
+    const lum = ({ r, g: gg, b }) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(gg) + 0.0722 * f(b); };
+    const fg = rgb(getComputedStyle(note).color), edge = rgb(getComputedStyle(note).borderLeftColor);
+    const [a, b] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+    return { contrast: (a + 0.05) / (b + 0.05), edge, struck: getComputedStyle(document.querySelector('#earn-headline strong')).textDecorationLine };
+  });
+  for (const scheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.waitForTimeout(80);
+    const { contrast, edge, struck } = await probe();
+    assert.ok(contrast >= 4.5, `${scheme}: the amber note text must be readable, contrast ${contrast.toFixed(2)}`);
+    assert.ok(edge.r - edge.b >= 80 && edge.g - edge.b >= 30, `${scheme}: the note edge must be amber, got rgb(${edge.r}, ${edge.g}, ${edge.b})`);
+    assert.doesNotMatch(struck, /line-through/, `${scheme}: a partly checked figure is not struck through`);
+  }
+}, { width: 1280, height: 900 }, 1, /status of 503/);
 await scenario('nothing found: one sentence, empty list, owner basics still give estimates equal to core', async (page, rec) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);
@@ -527,19 +565,35 @@ await scenario('nothing found: one sentence, empty list, owner basics still give
   const uncheckedHigh = Number(await page.getAttribute('#earn-headline', 'data-high-cents'));
   if (process.env.ES_SHOTS) await page.screenshot({ path: `${process.env.ES_SHOTS}/manual-not-chosen-${process.env.ES_TAG ?? 'x'}.png`, fullPage: true });
   await page.selectOption('#rules-place', 'us-ca-los-angeles');
-  await page.waitForFunction(() => !/Choose the place/.test(document.querySelector('#rules-not-applied')?.textContent ?? 'Choose the place'));
+  await page.waitForFunction(() => document.querySelector('#earn-headline')?.dataset.coverage !== 'none' || !/Choose the place/.test(document.querySelector('#rules-not-applied')?.textContent ?? 'Choose the place'));
   assert.ok(Number(await page.getAttribute('#earn-headline', 'data-high-cents')) < uncheckedHigh, 'with the City of Los Angeles chosen the figure is lower');
-  // the City's rules are applied to the room; the pool and garage in the same total have no City rule on file, and the warning names them
+  // three states (core rulesCoverage). The City's rules are applied to the room; a use in the same total with no City rule on file
+  // (the backyard) makes it PARTLY CHECKED: an amber note naming it, no strike-through, no red "NOT applied" callout
   {
-    const ids = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
     const core = legalIncomeView(p, { now: new Date().toISOString(), view: 'house', residence: null, rulePlace: 'us-ca-los-angeles' });
-    const unchecked = core.main.ranking.filter((r) => ids.includes(r.id) && r.status === 'estimated' && !r.rulesApplied);
-    if (unchecked.length) {
-      assert.match(await text(page, '#rules-not-applied'), new RegExp(`NOT applied to this figure.*No local rules are on file here for part of it: .*${unchecked[0].label}`, 's'));
-      assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), 'false');
-    } else assert.equal(await page.locator('#rules-not-applied').count(), 0);
+    const cov = core.main.coverage;
+    assert.equal(await page.getAttribute('#earn-headline', 'data-coverage'), cov.rulesCoverage, 'headline state matches core');
+    const struck = await page.locator('#earn-headline strong').evaluate((e) => getComputedStyle(e).textDecorationLine);
+    if (cov.rulesCoverage === 'partial') {
+      assert.equal(await page.locator('#rules-not-applied').count(), 0, 'partly checked: no red callout');
+      assert.doesNotMatch(struck, /line-through/, 'partly checked: the figure is not struck through');
+      const note = await text(page, '#earn-rules-partial');
+      assert.match(note, /^Short-term rental rules for City of Los Angeles are applied\. No local rule is on file for: .+ — check before renting\./);
+      for (const u of cov.uncovered) assert.match(note, new RegExp(u.label));
+      assert.doesNotMatch(note, /NOT applied/);
+      assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), 'false', 'rulesApplied stays strict');
+    } else if (cov.rulesCoverage === 'full') {
+      assert.equal(await page.locator('#rules-not-applied, #earn-rules-partial').count(), 0);
+    } else {
+      assert.match(struck, /line-through/);
+      assert.equal(await page.locator('#rules-not-applied').count(), 1);
+    }
     for (const r of core.main.ranking.filter((x) => x.status === 'estimated')) {
-      assert.equal(await page.locator(`#rank-main [data-rank-row="${r.id}"] [data-unchecked-row]`).count(), r.rulesApplied ? 0 : 1, `rank row ${r.id}: the NOT-applied mark matches core`);
+      const row = page.locator(`#rank-main [data-rank-row="${r.id}"]`);
+      if (!(await row.count())) continue;
+      assert.equal(await row.locator('[data-no-rule-row]').count(), r.uncheckedReason === 'no_rule_on_file' ? 1 : 0, `rank row ${r.id}: amber "No rule on file" matches core`);
+      assert.equal(await row.locator('[data-unchecked-row]').count(), !r.rulesApplied && r.uncheckedReason !== 'no_rule_on_file' ? 1 : 0, `rank row ${r.id}: red mark matches core`);
+      if (r.uncheckedReason === 'long_stay') assert.match(await row.locator('[data-unchecked-row]').innerText(), /Lease rules not on file/);
     }
   }
   // "Somewhere else": no rules on file for that place, so the figure carries none, and the warning says so (the review: it used to vanish)

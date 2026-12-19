@@ -603,12 +603,14 @@ const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat !== false;
 const IDEAS_KEY = 'everyspace.ideas';
 function readIdeas() { try { const o = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
 function saveIdeas(placeId, ideas) { try { const o = readIdeas(); if (ideas?.length) o[placeId] = ideas; else delete o[placeId]; localStorage.setItem(IDEAS_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ } }
+// 'full' only with rulesApplied; 'no_rule_on_file' = the place's rules are on file but none covers this use; anything else 'none'
+const coverageWord = (x) => (x?.rulesApplied === true ? 'full' : x?.rulesCoverage === 'no_rule_on_file' ? 'no_rule_on_file' : 'none');
 // A range is passed on only if this page's own scan worked it out (fromScan), with whether local rules were applied to it.
 function ideasNow() {
   const o = readIdeas();
   return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => {
     const money = x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
-    return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true };
+    return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x) };
   }));
 }
 // What the address scan learned about the home (kind, bedrooms, where it is), kept in this browser so the place can be compared
@@ -1475,7 +1477,7 @@ async function saveProperty(result, pending = null) {
   // figure. When there was no scan here (nothing found), the estimate's ideas are kept by name only: never a figure from the link,
   // and never when this page's scan ran (its answer, e.g. "not permitted" after "Do you live here?", is the one that counts).
   const ideas = (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24)
-    .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null, rulesApplied: x.rulesApplied === true, fromScan: true }));
+    .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x), fromScan: true }));
   saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
   saveAbout(place.id, result.about);
   // e. show it

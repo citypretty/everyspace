@@ -238,11 +238,16 @@ function makeRest(db) {
   }
   async function rpc(fn, body) {
     if (!IDENT.test(fn)) throw apiError(404, 'PGRST202', 'No such function');
-    const r = await db.query(`select p.proretset, pg_get_function_result(p.oid) as result, p.proargnames from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn]);
+    const r = await db.query(`select p.proretset, pg_get_function_result(p.oid) as result, p.proargnames,
+        (select array_agg(format_type(t, null) order by i) from unnest(p.proargtypes::oid[]) with ordinality as a(t, i)) as argtypes
+      from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = $1`, [fn]);
     if (!r.rows.length) throw apiError(404, 'PGRST202', `Could not find the function public.${fn}`);
     const keys = Object.keys(body ?? {}).filter((k) => IDENT.test(k));
+    const typeOf = (k) => { const i = (r.rows[0].proargnames ?? []).indexOf(k); return i >= 0 ? (r.rows[0].argtypes ?? [])[i] : null; };
     const args = keys.map((k) => { const v = body[k]; return v !== null && typeof v === 'object' ? JSON.stringify(v) : v; });
-    const call = `public.${q(fn)}(${keys.map((k, i) => `${q(k)} => $${i + 1}`).join(', ')})`;
+    // a JSON array for a Postgres array argument (text[], uuid[]) is turned into that array, as PostgREST does
+    const ph = (k, i) => { const t = typeOf(k); return t && t.endsWith('[]') && Array.isArray(body[k]) ? `array(select jsonb_array_elements_text($${i + 1}::jsonb))::${t}` : `$${i + 1}`; };
+    const call = `public.${q(fn)}(${keys.map((k, i) => `${q(k)} => ${ph(k, i)}`).join(', ')})`;
     const p = r.rows[0];
     if (p.proretset || /^TABLE\(/.test(p.result)) return (await db.query(`select coalesce(json_agg(x), '[]'::json) as v from ${call} x`, args)).rows[0].v;
     if (p.result === 'void') { await db.query(`select ${call}`, args); return null; }

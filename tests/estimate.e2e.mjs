@@ -938,6 +938,37 @@ await scenario('what comparable listings ask: a Los Angeles County house with be
   assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
 }));
 
+await scenario('listed asking prices: switch OFF (the default) shows nothing and asks nothing', withCounty({}, async (page, rec) => {
+  await countyPage(page);
+  await toEarn(page);
+  await page.waitForSelector('#worth-adding:not([hidden])');
+  assert.equal(await page.locator('#asking-prices').isHidden(), true);
+  assert.doesNotMatch(await text(page, 'main'), /Inside Airbnb asking|Listed asking price/);
+}));
+
+await scenario('listed asking prices: switch ON shows a labelled listed price for accommodation only, with attribution, no earnings claim, occupancy as an assumption', withCounty({}, async (page, rec) => {
+  await page.goto(`${URL_PAGE}?listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
+  const before = rec.mocked.length;
+  await toEarn(page);
+  await page.waitForSelector('#asking-prices:not([hidden])');
+  const box = page.locator('#asking-prices');
+  const t = (await box.innerText()).replace(/\s+/g, ' ');
+  assert.equal(await box.locator('h2').innerText(), 'Listed asking prices nearby');
+  const items = await box.locator('[data-asking]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.asking, head: e.querySelector('[data-asking-headline]').textContent })));
+  assert.ok(items.length >= 1, 'at least one accommodation option has a figure');
+  for (const it of items) {
+    assert.ok(['entire_home', 'apartment_unit', 'adu', 'private_room'].includes(it.id), it.id);
+    assert.match(it.head, /^Listed asking price from Inside Airbnb, snapshot \d{4}-\d{2}-\d{2}: median \$[\d,]+ a night, middle half \$[\d,]+ to \$[\d,]+$/);
+  }
+  assert.match(t, /not what guests paid and not what you would earn/);
+  assert.match(t, /Occupancy is your assumption, not known from this data/);
+  assert.match(t, /licensed CC BY 4\.0/);
+  assert.match(t, /not occupancy/);
+  assert.doesNotMatch(t, /will earn|you could earn|per year|a year\b(?!.*still open)/i);
+  assert.equal(await box.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
+  assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
+}));
+
 await scenario('what comparable listings ask: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {
   await happy(page, rec); // the older, non-county path
   await toEarn(page);

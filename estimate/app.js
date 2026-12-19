@@ -1218,6 +1218,7 @@ function earnHtml(view) {
       ${nextSteps ? `<section class="card earn-next" id="earn-next" aria-labelledby="h-next"><h2 id="h-next" tabindex="-1">What to do next</h2>${nextSteps}</section>` : ''}
       ${other || permits || banned ? `<div class="earn-ideas">${other}${permits}${banned}</div>` : ''}
       <section class="card earn-group" id="worth-adding" aria-labelledby="h-worth" hidden></section>
+      <section class="card earn-group" id="asking-prices" aria-labelledby="h-asking" hidden></section>
       ${controlsHtml()}
     </div>
     ${hostHandoffHtml(view)}
@@ -1280,6 +1281,7 @@ function renderEarn() {
   S.view = view;
   els.earn.innerHTML = earnHtml(view);
   fillWorthAdding(view);
+  fillAskingPrices(view);
   for (const [id, value] of drafts) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -1310,6 +1312,49 @@ const TITLE_PROPERTY = document.title;
 // Los Angeles County addresses only, houses and condos with a known number of bedrooms; anything else shows nothing rather than a
 // guess. A card is a percentage; dollars appear only with a typical asking rate from a neighbourhood near the address. There is no
 // yearly figure here: that needs the host's own booked nights, which this page does not have. Nothing is sent anywhere.
+// "Listed asking prices": for the accommodation options only (entire home, apartment, ADU, private room), the median and middle half of
+// what Los Angeles Airbnb listings ASK a night, from the aggregate table (core/asking-prices.js, Inside Airbnb, CC BY 4.0). Behind a
+// switch that is OFF unless the address has ?listed=insideairbnb, so the page is unchanged without it. A listed price is not earnings;
+// occupancy is not known and stays the owner's own assumption. Options a verified rule does not allow get nothing here.
+const listedPricesOn = () => new URLSearchParams(location.search).get('listed') === 'insideairbnb';
+async function fillAskingPrices(view) {
+  const slot = $('#asking-prices', els.earn);
+  if (!slot || !listedPricesOn() || S.path !== 'county') return;
+  const at = S.profile?.attributes ?? {};
+  const here = hasValue(at.location) ? at.location.value : null;
+  const beds = hasValue(at.bedrooms) ? Number(at.bedrooms.value) : null;
+  const rows = view.ranking.filter((r) => r.status !== 'not_permitted' && !String(r.id).includes('--'));
+  let ap, table, centres;
+  try {
+    const [m, d, f, g] = await Promise.all([import('../core/asking-prices.js'), import('../core/data/asking-prices-la.js'), import('../core/data/feature-values-la.js'), import('../core/geometry.js')]);
+    ap = m; table = d.ASKING_PRICES_LA; centres = f.FEATURE_VALUES_LA.neighbourhoods;
+    const found = rows.map((r) => ({ r, a: ap.askingFor({ categoryKey: r.id, bedrooms: Number.isFinite(beds) ? beds : null, lat: here?.lat, lng: here?.lng }, table, centres, g.distanceM) })).filter((x) => x.a);
+    if (!found.length || S.view !== view || !slot.isConnected) return;
+    const d$ = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
+    const items = found.map(({ r, a }) => {
+      const est = view.estimates[r.id];
+      const u = est?.inputs?.unitsPerMonth, cap = est?.inputs?.capacityUnitsPerMonth;
+      const nights = u && u.tag !== 'unavailable' && Number.isFinite(u.value) ? Math.round(u.value) : null;
+      const own = u?.tag === 'owner-confirmed';
+      const occ = nights !== null ? `Occupancy is your assumption, not known from this data: the estimate uses ${nights} nights booked a month${cap?.value ? ` of about ${Math.round(cap.value)}` : ''} (${own ? 'your number' : 'default assumption, not from local data'}). <button class="btn sm" type="button" data-act="edit-input" data-oid="${esc(r.id)}" data-key="unitsPerMonth">Change it</button>` : 'Occupancy is not known: enter your own nights booked a month.';
+      const proxy = Number.isFinite(a.reviewsLast12Months) ? `Activity proxy (not occupancy): listings like these have a median of ${a.reviewsLast12Months} reviews in the last 12 months${a.daysOpenPerYear != null ? ` and ${a.daysOpenPerYear} days a year still open on their calendar` : ''}.` : '';
+      return `<li class="worth-item" data-asking="${esc(r.id)}" data-level="${esc(a.level)}">
+        <div><strong>${esc(r.label)}</strong></div>
+        <div data-asking-headline>${esc(a.label)}: median ${d$(a.median)} a night, middle half ${d$(a.p25)} to ${d$(a.p75)}</div>
+        <div class="tiny muted">${esc(a.place)}${a.level === 'area' ? ' (area-wide: no neighbourhood group with 10 or more listings)' : ''}; ${esc(a.group)}; ${a.listings.toLocaleString('en-US')} listings.</div>
+        ${r.rules === 'allowed' || r.rules === 'allowed_with_limits' ? '' : `<div class="tiny" data-asking-rules>Local rules for this option: ${esc((RULE_CHIPS[r.rules] ?? RULE_CHIPS.unknown)[1].toLowerCase())}. Confirm with your city before relying on it.</div>`}
+        <div class="tiny" data-asking-proxy>${esc(proxy)}</div>
+        <div class="tiny" data-asking-occupancy>${occ}</div></li>`;
+    }).join('');
+    const a0 = found[0].a;
+    slot.innerHTML = `<h2 id="h-asking">Listed asking prices nearby</h2>
+      <p class="small muted">What Los Angeles Airbnb hosts ask a night for similar places. The figures above still use your price and bookings.</p>
+      <ul class="worth-list">${items}</ul>
+      <p class="tiny" id="asking-caveat"><strong>${esc(a0.caveat)}</strong> Only listings with a stay of 29 nights or fewer and a review in the last year are counted. The local rules for each option are checked above first.</p>
+      <p class="tiny muted" id="asking-source">${esc(a0.attribution)} <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
+    slot.hidden = false;
+  } catch { /* the table could not be loaded: the page is complete without it */ }
+}
 const WORTH_KIND = { house: 'house', single_family: 'house', condo: 'unit' }; // the owner's words and the lookup's
 async function fillWorthAdding(view) {
   const slot = $('#worth-adding', els.earn);

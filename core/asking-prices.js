@@ -103,3 +103,53 @@ export function askingFromCsv(csvText, snapshot) {
     cells,
   };
 }
+
+// ---------- lookup for the estimator ----------
+
+/** Which options Inside Airbnb can speak about, and which of its groups each one is compared with. Nothing else gets a figure. */
+export const ACCOMMODATION = Object.freeze({
+  entire_home: { room: 'entire', bedrooms: 'property', what: 'entire homes' },
+  apartment_unit: { room: 'entire', bedrooms: 'property', what: 'entire homes and apartments' },
+  adu: { room: 'entire', bedrooms: 1, what: 'entire places' },
+  private_room: { room: 'private', bedrooms: 1, what: 'private rooms' },
+});
+export const NEIGHBOURHOOD_REACH_KM = 5;
+export const ATTRIBUTION = 'Source: Inside Airbnb (insideairbnb.com), Los Angeles, snapshot {snapshot}, licensed CC BY 4.0. Summaries made by Everyspace from the downloadable data; Inside Airbnb does not endorse them.';
+export const NOT_EARNINGS = 'These are prices hosts ask on Airbnb, not what guests paid and not what you would earn. How often a place is booked is not known from this data: the occupancy figure on this page is your assumption.';
+
+/**
+ * The listed asking-price summary for one option at one place, or null (no figure: never a guess).
+ * @param {{categoryKey: string, bedrooms?: number | null, lat?: number | null, lng?: number | null}} q
+ * @param {any} table ASKING_PRICES_LA @param {Record<string, {lat: number, lng: number}>} centres neighbourhood middles (no listing coordinates)
+ * @param {(a: {lat:number,lng:number}, b: {lat:number,lng:number}) => number} distanceM
+ */
+export function askingFor(q, table, centres, distanceM) {
+  const rule = Object.hasOwn(ACCOMMODATION, q.categoryKey) ? ACCOMMODATION[/** @type {keyof typeof ACCOMMODATION} */ (q.categoryKey)] : null;
+  if (!rule || !table?.cells) return null;
+  const { lat, lng } = q;
+  if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const b = rule.bedrooms === 'property' ? q.bedrooms : rule.bedrooms;
+  if (typeof b !== 'number' || !Number.isInteger(b) || b < 0 || b > 8) return null;
+  const beds = b >= 5 ? '5+' : String(b);
+  /** @type {{name: string, km: number} | null} */ let nearest = null;
+  for (const [name, at] of Object.entries(centres ?? {})) {
+    const km = distanceM({ lat, lng }, { lat: at.lat, lng: at.lng }) / 1000;
+    if (Number.isFinite(km) && (!nearest || km < nearest.km || (km === nearest.km && name < nearest.name))) nearest = { name, km };
+  }
+  if (!nearest || nearest.km > 8) return null; // outside the area this table speaks for
+  const get = (/** @type {string} */ hood) => table.cells?.[hood]?.[rule.room]?.[beds] ?? null;
+  const local = nearest.km <= NEIGHBOURHOOD_REACH_KM ? get(nearest.name) : null;
+  const cell = local ?? get('*');
+  if (!cell || !(cell[0] >= MIN_CELL)) return null;
+  const [n, p25, median, p75, reviews, open] = cell;
+  return {
+    level: local ? 'neighbourhood' : 'area',
+    place: local ? nearest.name : table.area,
+    group: `${rule.what}, ${beds === '5+' ? '5 or more bedrooms' : beds === '0' ? 'studio' : `${beds} bedroom${beds === '1' ? '' : 's'}`}`,
+    listings: n, p25, median, p75, reviewsLast12Months: reviews, daysOpenPerYear: open,
+    snapshot: table.snapshot,
+    label: `Listed asking price from Inside Airbnb, snapshot ${table.snapshot}`,
+    attribution: ATTRIBUTION.replace('{snapshot}', table.snapshot),
+    caveat: NOT_EARNINGS,
+  };
+}

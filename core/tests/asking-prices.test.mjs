@@ -53,3 +53,22 @@ test('the shipped Los Angeles file: no listing-level fields and no cell under 10
   assert.equal(ASKING_PRICES_LA.licence, 'CC BY 4.0');
   assert.match(ASKING_PRICES_LA.priceKind, /not earnings/);
 });
+
+import { askingFor } from '../asking-prices.js';
+import { FEATURE_VALUES_LA } from '../data/feature-values-la.js';
+import { distanceM } from '../geometry.js';
+const centres = FEATURE_VALUES_LA.neighbourhoods;
+test('askingFor: accommodation only, listed-price label, area fallback, no figure outside LA', () => {
+  const hw = centres.Hollywood;
+  const r = askingFor({ categoryKey: 'entire_home', bedrooms: 2, lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM);
+  assert.equal(r.level, 'neighbourhood'); assert.equal(r.place, 'Hollywood');
+  assert.match(r.label, /^Listed asking price from Inside Airbnb, snapshot 2026-09-14$/);
+  assert.match(r.attribution, /CC BY 4\.0/); assert.match(r.caveat, /not what guests paid/);
+  assert.ok(r.p25 <= r.median && r.median <= r.p75 && r.listings >= 10);
+  for (const k of ['pool', 'backyard', 'parking_spot', 'garage_storage']) assert.equal(askingFor({ categoryKey: k, bedrooms: 2, lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM), null);
+  assert.equal(askingFor({ categoryKey: 'entire_home', bedrooms: 2, lat: 40.7, lng: -74 }, ASKING_PRICES_LA, centres, distanceM), null);
+  assert.equal(askingFor({ categoryKey: 'entire_home', bedrooms: null, lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM), null);
+  assert.equal(askingFor({ categoryKey: 'adu', lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM).group, 'entire places, 1 bedroom');
+  const fake = { ...ASKING_PRICES_LA, cells: { '*': ASKING_PRICES_LA.cells['*'] } };
+  assert.equal(askingFor({ categoryKey: 'entire_home', bedrooms: 2, lat: hw.lat, lng: hw.lng }, fake, centres, distanceM).level, 'area');
+});

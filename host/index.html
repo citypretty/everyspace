@@ -603,7 +603,7 @@ const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat !== false;
 const IDEAS_KEY = 'everyspace.ideas';
 function readIdeas() { try { const o = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
 function saveIdeas(placeId, ideas) { try { const o = readIdeas(); if (ideas?.length) o[placeId] = ideas; else delete o[placeId]; localStorage.setItem(IDEAS_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ } }
-function ideasNow() { const o = readIdeas(); return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).map((x) => ({ placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }))); }
+function ideasNow() { const o = readIdeas(); return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => ({ placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }))); }
 // What the address scan learned about the home (kind, bedrooms, where it is), kept in this browser so the place can be compared
 // with similar listings. A place added by hand, or before this was kept, has none, and then nothing is compared.
 const ABOUT_KEY = 'everyspace.about';
@@ -646,12 +646,15 @@ const PENDING_KEY = 'everyspace.pendingPlace';
 // which kind of space each of the estimator's ideas becomes here (anything else is added as "Other")
 const IDEA_TYPES = { entire_home: 'entire_home', adu: 'adu', private_room: 'private_room', backyard: 'backyard', yard_campsite: 'backyard', pool: 'pool', workspace: 'studio',
   parking_spot: 'parking_spot', rv_parking: 'parking_spot', lot_parking: 'parking_spot', garage_storage: 'garage', attic_storage: 'storage', basement_storage: 'storage', warehouse_storage: 'storage' };
+// An option key from the estimate: a category key, plus "--30plus" (a 30+ day stay) or "--lease" (a 12-month lease) when that is the option chosen.
+const OPTION_ID = /^[a-z][a-z0-9_]{1,39}(--[a-z0-9]{2,12})?$/;
+const ideaType = (key) => IDEA_TYPES[String(key).replace(/--[a-z0-9]{2,12}$/, '')] ?? 'other';
 const clean = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 function ideasFrom(text) {
   const out = [];
   for (const part of String(text ?? '').split('|').slice(0, 24)) {
     const [key, label, low, high] = part.split(':');
-    if (!/^[a-z_]{2,40}$/.test(key ?? '') || out.some((x) => x.key === key)) continue;
+    if (!OPTION_ID.test(key ?? '') || out.some((x) => x.key === key)) continue;
     const n = (v) => (/^\d{1,12}$/.test(v ?? '') ? Number(v) : null);
     out.push({ key, label: clean(label, 60) || key, lowCents: n(low), highCents: n(high) });
   }
@@ -663,14 +666,16 @@ function pendingFrom(address, spacesText) {
   const spaces = [], keys = []; // keys: the estimator's own idea keys, so the same ideas arrive ticked in the panel
   for (const part of String(spacesText ?? '').split('|').slice(0, 12)) {
     const i = part.indexOf(':'); const key = (i < 0 ? part : part.slice(0, i)).trim();
-    if (!/^[a-z_]{2,40}$/.test(key)) continue;
+    if (!OPTION_ID.test(key)) continue;
     if (!keys.includes(key)) keys.push(key);
-    const type = IDEA_TYPES[key] ?? 'other';
+    const type = ideaType(key);
     const title = clean(i < 0 ? '' : part.slice(i + 1), 60) || SPACE_TYPES[type];
     if (!spaces.some((x) => x.type === type && x.title === title)) spaces.push({ type, title });
   }
   return { address: a, spaces, keys };
 }
+// The estimator's place of rules, typed numbers and settings, as the JSON text it sent. Kept as text and read strictly by core/handover.js when the panel opens.
+function assumeText(v) { const t = String(v ?? ''); return t.length > 0 && t.length <= 4000 && t.startsWith('{') ? t : ''; }
 // The listing link the estimator carried over ("Already renting it out?"): kept only if it is a plain web address.
 function listingFrom(v) { const t = clean(v, 600); return /^https?:\/\/[^\s]+$/i.test(t) ? t : ''; }
 function readPending() {
@@ -678,7 +683,7 @@ function readPending() {
     const hp = new URLSearchParams(location.hash.slice(1));
     if (hp.get('add')) {
       const p = pendingFrom(hp.get('address'), hp.get('spaces'));
-      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); p.residence = ['yes', 'no'].includes(hp.get('live')) ? hp.get('live') : null; }
+      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); p.residence = ['yes', 'no'].includes(hp.get('live')) ? hp.get('live') : null; p.assume = assumeText(hp.get('assume')); }
       history.replaceState(null, '', location.pathname + location.search); // the address does not stay in the address bar
       if (p) { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* private window: kept for this page view only */ } return p; }
     }
@@ -686,8 +691,8 @@ function readPending() {
     const address = clean(kept?.address, 200);
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
-    const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && /^[a-z_]{2,40}$/.test(k)))].slice(0, 12);
-    return { address, spaces, keys, residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24) };
+    const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && OPTION_ID.test(k)))].slice(0, 12);
+    return { address, spaces, keys, assume: assumeText(kept.assume), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -1334,10 +1339,18 @@ const ADD = { loading: null, mods: null, failed: false, inline: null, dialog: nu
 // Test seam: when window.EVERYSPACE_FLAGS.scanProperty is a function it is used instead of the real lookup.
 const scanSeam = () => (typeof window.EVERYSPACE_FLAGS?.scanProperty === 'function' ? window.EVERYSPACE_FLAGS.scanProperty : null);
 function loadAddMods() {
-  ADD.loading ??= Promise.all([import('./add-property.js'), import('../estimate/quick-scan.js').catch(() => null), import('../estimate/address-suggest.js').catch(() => null)])
-    .then(([panel, scan, suggest]) => (typeof panel?.mountAddProperty === 'function' && (typeof scan?.scanProperty === 'function' || scanSeam()) ? { panel, scan, suggest } : null), () => null)
+  ADD.loading ??= Promise.all([import('./add-property.js'), import('../estimate/quick-scan.js').catch(() => null), import('../estimate/address-suggest.js').catch(() => null), import('../core/handover.js').catch(() => null)])
+    .then(([panel, scan, suggest, handover]) => (typeof panel?.mountAddProperty === 'function' && (typeof scan?.scanProperty === 'function' || scanSeam()) ? { panel, scan, suggest, handover } : null), () => null)
     .then((m) => { ADD.mods = m; ADD.failed = !m; return m; });
   return ADD.loading;
+}
+// The estimate's place of rules, typed numbers and settings, read strictly by core/handover.js; nothing when that module did not load or none came.
+function handedAssumptions(m, pending) {
+  try {
+    if (!pending?.assume || typeof m.handover?.parseAssumptions !== 'function') return {};
+    const assumptions = m.handover.parseAssumptions(pending.assume);
+    return { assumptions, assumptionNotes: m.handover.describeAssumptions(assumptions) };
+  } catch { return {}; }
 }
 /** @param {HTMLElement} root @param {{pending?: object|null, onCancel?: (() => void)|null}} how  `pending` = the place handed over from the estimator */
 function mountAdd(root, { pending = null, onCancel = null } = {}) {
@@ -1347,7 +1360,7 @@ function mountAdd(root, { pending = null, onCancel = null } = {}) {
     summarizeScanProfile: m.scan?.summarizeScanProfile,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
-    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null } : null,
+    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, ...handedAssumptions(m, pending) } : null,
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
     onDone: (result) => saveProperty(result, pending),
     ...(onCancel ? { onCancel } : {}),
@@ -1451,7 +1464,7 @@ async function saveProperty(result, pending = null) {
     }
   }
   // d. the scan's ideas stay with the place in this browser, for the assistant (the estimate's own, if the scan found none)
-  const ideas = (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && /^[a-z_]{2,40}$/.test(x.key ?? '')).slice(0, 24)
+  const ideas = (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24)
     .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null }));
   saveIdeas(place.id, ideas.length ? ideas : (pending?.ideas ?? []));
   saveAbout(place.id, result.about);
@@ -1990,7 +2003,7 @@ document.addEventListener('click', async (e) => {
       const placeId = act.placeId ?? x.placeId; const idea = ideasNow().find((i) => i.placeId === placeId && i.key === act.ideaKey);
       if (!placeId || !idea) return;
       await busy(t, async () => {
-        const type = IDEA_TYPES[idea.key] ?? 'other';
+        const type = ideaType(idea.key);
         const row = must(await sb.from('spaces').insert({ property_id: placeId, title: idea.label, category: type, parent_space_id: null, quantity: 1 }).select('id').single());
         S.tab = 'places'; S.openSpace = row.id; await loadAll(); render(); await loadMods(); listingDialog(row.id);
       });

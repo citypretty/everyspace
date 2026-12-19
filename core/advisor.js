@@ -242,7 +242,9 @@ export function advise(input, opts) {
   const ideas = [];
   for (const idea of arr(inp.ideas)) {
     if (!idea || typeof idea.key !== 'string' || typeof idea.label !== 'string' || !propById.has(idea.placeId)) continue;
-    const cat = Object.prototype.hasOwnProperty.call(IDEA_CATEGORY, idea.key) ? /** @type {Record<string,string>} */ (IDEA_CATEGORY)[idea.key] : null;
+    // a stay-length option ("entire_home--30plus", "adu--lease") is the same kind of space as its base
+    const baseKey = idea.key.replace(/--[a-z0-9]{2,12}$/, '');
+    const cat = Object.prototype.hasOwnProperty.call(IDEA_CATEGORY, baseKey) ? /** @type {Record<string,string>} */ (IDEA_CATEGORY)[baseKey] : null;
     if (cat && spaces.some((s) => s.property_id === idea.placeId && s.category === cat)) continue;
     // an idea with no matching kind of space (a garden bed, a beehive site) is added under its own name: a space at that place
     // with the same name means it has been added

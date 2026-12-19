@@ -1,0 +1,270 @@
+// Estimator -> Host Console handover, through both real pages in one browser (Chromium via Playwright).
+// The estimator page is used as a visitor would: look up an address, answer "Do you live here?", type the monthly rent for the 30+ day option, then
+// press "Add this property to my Host Console". The Host Console (signed in to a mocked backend) opens the link, runs its own quick scan on the same
+// recorded county data, and must show the same assumptions and the same figures. Every outside service is answered from recorded fixtures; anything
+// else is aborted and fails the run. Nothing here reaches a real service.
+// Run: node tests/handover.e2e.mjs      (HANDOVER_SHOTS=<folder> also saves screenshots there)
+import http from 'node:http';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { browserName, launchBrowser } from './support/browser.mjs';
+// ======================================================================= shared mock harness (copied into each test file)
+// Nothing here may reach a real Supabase project: every request to *.supabase.co is answered by `Backend`, and anything it does not know is aborted and recorded.
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const U = 'u-1'; const EMAIL = 'host@example.test'; const PASSWORD = 'correct-horse-9';
+const CORS_H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+
+// Stand-in for the supabase-js CDN bundle. Queries and auth calls still travel through fetch(), so the page's real network paths are exercised.
+const STUB = `
+window.supabase = { createClient(url, key) {
+  const KEY = 'mock-sb-session', listeners = [];
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };
+  const write = (s) => { if (s) localStorage.setItem(KEY, JSON.stringify(s)); else localStorage.removeItem(KEY); };
+  const emit = (ev, s) => listeners.forEach((f) => f(ev, s));
+  const H = (extra = {}) => ({ apikey: key, 'content-type': 'application/json', ...extra });
+  const authFail = (j, status) => ({ name: status === 0 ? 'AuthRetryableFetchError' : 'AuthApiError', message: j.msg || j.message || j.error_description || 'error', status, code: j.error_code });
+  const post = async (p, body, method = 'POST') => { const tok = read()?.access_token;
+    try { const r = await fetch(url + p, { method, headers: H(tok ? { authorization: 'Bearer ' + tok } : {}), body: JSON.stringify(body ?? {}) }); const j = await r.json().catch(() => ({})); return { ok: r.ok, j, status: r.status }; }
+    catch { return { ok: false, j: { message: 'Failed to fetch' }, status: 0 }; } };
+  const q = (table) => { const p = new URLSearchParams(); let method = 'GET', body, single = false, maybe = false, upsert = false, wantRows = false;
+    const b = { select(c) { if (method === 'GET') p.set('select', c); else wantRows = true; return b; },
+      insert(v) { method = 'POST'; body = v; return b; }, upsert(v, o) { method = 'POST'; body = v; upsert = true; p.set('on_conflict', o?.onConflict ?? ''); return b; },
+      update(v) { method = 'PATCH'; body = v; return b; }, delete() { method = 'DELETE'; return b; },
+      eq(c, v) { p.set(c, 'eq.' + v); return b; }, gte(c, v) { p.set(c, 'gte.' + v); return b; }, is(c, v) { p.set(c, 'is.' + v); return b; },
+      order() { return b; }, limit(n) { p.set('limit', n); return b; }, single() { single = true; return b; }, maybeSingle() { maybe = true; return b; },
+      then(res, rej) { return (async () => { const tok = read()?.access_token;
+        let r; try { r = await fetch(url + '/rest/v1/' + table + '?' + p, { method, headers: H({ authorization: 'Bearer ' + (tok ?? key), ...(upsert ? { prefer: 'resolution=merge-duplicates' } : {}) }), body: body === undefined ? undefined : JSON.stringify(body) }); }
+        catch { return { data: null, error: { message: 'Failed to fetch' } }; }
+        const j = await r.json().catch(() => null);
+        if (!r.ok) return { data: null, error: { message: j?.message ?? 'request failed', code: j?.code, status: r.status } };
+        if (method !== 'GET' && !wantRows) return { data: null, error: null };
+        const rows = Array.isArray(j) ? j : [j];
+        return { data: single ? rows[0] : maybe ? (rows[0] ?? null) : j, error: null }; })().then(res, rej); } };
+    return b; };
+  window.__mockAuth = { emit, expire() { write(null); emit('SIGNED_OUT', null); } };
+  return { from: q,
+    rpc: async (name, args) => { const tok = read()?.access_token; try { const r = await fetch(url + '/rest/v1/rpc/' + name, { method: 'POST', headers: H({ authorization: 'Bearer ' + (tok ?? key) }), body: JSON.stringify(args) }); const j = await r.json().catch(() => null);
+      return r.ok ? { data: j, error: null } : { data: null, error: { message: j?.message ?? 'request failed', code: j?.code, status: r.status } }; } catch { return { data: null, error: { message: 'Failed to fetch' } }; } },
+    auth: {
+      getSession: async () => ({ data: { session: read() } }),
+      async signInWithPassword({ email, password }) { const { ok, j, status } = await post('/auth/v1/token?grant_type=password', { email, password }); if (!ok) return { data: { session: null, user: null }, error: authFail(j, status) };
+        write(j); emit('SIGNED_IN', j); return { data: { session: j, user: j.user }, error: null }; },
+      async signUp({ email, password, options }) { const { ok, j, status } = await post('/auth/v1/signup?redirect_to=' + encodeURIComponent(options?.emailRedirectTo ?? ''), { email, password, data: options?.data }); if (!ok) return { data: { session: null, user: null }, error: authFail(j, status) };
+        if (j.access_token) { write(j); emit('SIGNED_IN', j); return { data: { session: j, user: j.user }, error: null }; } return { data: { session: null, user: j.user ?? j }, error: null }; },
+      async resetPasswordForEmail(email, o) { const { ok, j, status } = await post('/auth/v1/recover?redirect_to=' + encodeURIComponent(o?.redirectTo ?? ''), { email }); return ok ? { data: {}, error: null } : { data: null, error: authFail(j, status) }; },
+      async updateUser(attrs) { const { ok, j, status } = await post('/auth/v1/user', attrs, 'PUT'); if (!ok) return { data: { user: null }, error: authFail(j, status) }; emit('USER_UPDATED', read()); return { data: { user: j }, error: null }; },
+      async signOut(o) { if (o?.scope !== 'local') { const r = await post('/auth/v1/logout', {}); if (r.status === 0) return { error: authFail(r.j, 0) }; } write(null); emit('SIGNED_OUT', null); return { error: null }; },
+      onAuthStateChange(f) { listeners.push(f);
+        const h = new URLSearchParams(location.hash.slice(1));
+        if (h.get('access_token') && h.get('type') === 'recovery') { const s = { access_token: h.get('access_token'), refresh_token: 'r', user: { id: '${U}', email: '${EMAIL}' } }; write(s); history.replaceState(null, '', location.pathname + location.search);
+          Promise.resolve().then(() => f('INITIAL_SESSION', s)); setTimeout(() => f('PASSWORD_RECOVERY', s), 0); }
+        else Promise.resolve().then(() => f('INITIAL_SESSION', read()));
+        return { data: { subscription: { unsubscribe() {} } } }; } } };
+} };`;
+
+class Backend {
+  static all = [];
+  constructor(data = {}) {
+    Backend.all.push(this);
+    this.db = structuredClone(data); this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
+    this.users = { [EMAIL]: PASSWORD }; this.unconfirmed = new Set(); this.restDown = null; this.jwtExpired = false;
+  }
+  session(email = EMAIL) { return { access_token: 'mock-token', refresh_token: 'r', expires_in: 3600, user: { id: U, email } }; }
+  async handle(route) {
+    const req = route.request(); const u = new URL(req.url()); const method = req.method(); const p = u.pathname;
+    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS_H });
+    this.log.push({ method, path: p, query: u.search, body: req.postData() });
+    const json = (status, body) => route.fulfill({ status, headers: { ...CORS_H, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    if (this.delay) await new Promise((r) => setTimeout(r, this.delay));
+    // ---- auth
+    if (p.startsWith('/auth/v1/')) {
+      const body = req.postDataJSON?.() ?? {};
+      if (p === '/auth/v1/token') {
+        if (this.users[body.email] !== body.password) return json(400, { error_code: 'invalid_credentials', msg: 'Invalid login credentials' });
+        if (this.unconfirmed.has(body.email)) return json(400, { error_code: 'email_not_confirmed', msg: 'Email not confirmed' });
+        return json(200, this.session(body.email));
+      }
+      if (p === '/auth/v1/signup') return json(200, { id: 'new-user', email: body.email }); // email confirmation is on: a user and no session; the same for an address that already exists
+      if (p === '/auth/v1/recover') return json(200, {});
+      if (p === '/auth/v1/user' && method === 'PUT') { this.users[EMAIL] = body.password; return json(200, { id: U, email: EMAIL }); }
+      if (p === '/auth/v1/logout') return json(204, {});
+    }
+    // ---- edge functions
+    const fm = p.match(/^\/functions\/v1\/([\w-]+)$/);
+    if (fm && this.fn[fm[1]]) { const r = await this.fn[fm[1]](req.postDataJSON?.() ?? {}, this); return json(r.status ?? 200, r.body ?? {}); }
+    // ---- tables
+    const rm = p.match(/^\/rest\/v1\/(?:rpc\/)?(\w+)$/);
+    if (rm) {
+      if (this.jwtExpired) return json(401, { code: 'PGRST301', message: 'JWT expired' });
+      if (this.restDown) return json(this.restDown, { message: 'upstream unavailable', code: 'XX000' });
+      const t = rm[1]; const f0 = this.fail[`${method} ${t}`]; const f = typeof f0 === 'function' ? f0(req.postDataJSON?.() ?? {}) : f0; if (f) return json(f.status ?? 500, { message: f.message ?? 'boom', code: f.code });
+      if (p.includes('/rpc/')) { if (t === 'dismiss_alert') { const id = req.postDataJSON().p_alert; this.db.booking_alerts = (this.db.booking_alerts ?? []).filter((a) => a.id !== id); return json(200, true); } return json(404, { message: 'function not found' }); }
+      if (!(t in this.db)) return json(404, { message: `relation "${t}" does not exist`, code: '42P01' });
+      const rows = this.db[t]; const match = (r) => [...u.searchParams].every(([k, v]) => {
+        if (['select', 'order', 'limit', 'on_conflict'].includes(k)) return true;
+        if (v.startsWith('eq.')) return String(r[k]) === v.slice(3); if (v.startsWith('gte.')) return String(r[k]) >= v.slice(4); if (v === 'is.null') return r[k] == null; return true; });
+      if (method === 'GET') { const lim = +u.searchParams.get('limit') || Infinity; return json(200, rows.filter(match).slice(0, lim)); }
+      if (method === 'POST') {
+        const body = req.postDataJSON(); const out = [];
+        for (const b of Array.isArray(body) ? body : [body]) {
+          const keys = (u.searchParams.get('on_conflict') || '').split(',').filter(Boolean);
+          const dup = rows.find((r) => keys.length ? keys.every((k) => r[k] === b[k]) : (t === 'channel_listings' || t === 'calendar_feeds') && r.space_id === b.space_id && (r.channel ?? r.for_channel) === (b.channel ?? b.for_channel));
+          if (dup && keys.length) { Object.assign(dup, b); out.push(dup); continue; }
+          if (dup) return json(409, { code: '23505', message: 'duplicate key value violates unique constraint' });
+          if (t === 'channel_listings' && b.booking_mode === 'instant' && rows.some((r) => r.space_id === b.space_id && r.booking_mode === 'instant')) return json(400, { code: 'P0001', message: 'Only one site can take instant bookings for the same space. airbnb already does for "x".' });
+          const row = { id: `${t}-${++this.seq}`, created_at: new Date().toISOString(), ...(t === 'properties' ? { timezone: 'America/Los_Angeles' } : {}), ...(t === 'calendar_feeds' ? { token: `tok${this.seq}`.padEnd(64, '0'), last_fetched_at: null } : {}), ...(t === 'channel_listings' ? { booking_mode: 'request', url: null } : {}), ...b };
+          rows.push(row); out.push(row);
+        }
+        return json(201, out);
+      }
+      if (method === 'PATCH') { const hit = rows.filter(match); const pb = req.postDataJSON();
+        if (t === 'channel_listings' && pb.booking_mode === 'instant' && hit.some((h) => rows.some((r) => r !== h && r.space_id === h.space_id && r.booking_mode === 'instant'))) return json(400, { code: 'P0001', message: 'Only one site can take instant bookings for the same space. airbnb already does for "x".' }); hit.forEach((r) => Object.assign(r, req.postDataJSON())); return json(200, hit); }
+      if (method === 'DELETE') { const hit = rows.filter(match); this.db[t] = rows.filter((r) => !hit.includes(r)); return json(200, hit); }
+    }
+    this.unmocked.push(`${method} ${p}`); return route.abort();
+  }
+  count(method, p) { return this.log.filter((l) => l.method === method && l.path === p).length; }
+}
+
+// Serves the repo under /everyspace/ (like GitHub Pages) and also at /.
+function startServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/everyspace(?=\/|$)/, '');
+      let f = path.join(ROOT, rel);
+      if (f.startsWith(ROOT) && fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
+      if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/plain' }); res.end(fs.readFileSync(f));
+    });
+    server.listen(0, '127.0.0.1', () => resolve({ server, base: `http://127.0.0.1:${server.address().port}` }));
+  });
+}
+
+// ---- the outside services the two pages ask, answered from the repo's recorded fixtures (the same ones tests/estimate.e2e.mjs uses)
+const FX = path.join(ROOT, 'core/tests/fixtures');
+const fx = (sub, n) => JSON.parse(fs.readFileSync(path.join(FX, sub, n), 'utf8'));
+const OTHER_SOURCES = /(^|\.)(geo\.fcc\.gov|tigerweb\.geo\.census\.gov|stac\.overturemaps\.org|amazonaws\.com|imagery\.nationalmap\.gov|planetarycomputer\.microsoft\.com)$/;
+const SFR = '4321 Example Ave, Los Angeles, CA 90099';
+function outside(urlStr) {
+  const u = new URL(urlStr); const dec = decodeURIComponent(urlStr);
+  if (u.hostname === 'public.gis.lacounty.gov') {
+    if (dec.includes('CAMS_Locator') && dec.includes('maxLocations=20')) return {};
+    if (dec.includes('CAMS_Locator') && dec.includes('/suggest')) return fx('providers', 'la-cams-suggest.json');
+    if (dec.includes('CAMS_Locator')) return fx('providers', 'synthetic-cams-sfr.json');
+    if (dec.includes('LACounty_Parcel')) return fx('providers', 'synthetic-assessor-sfr.json');
+    if (dec.includes('LARIAC')) return fx('providers', 'synthetic-lariac-sfr.json');
+  }
+  if (u.hostname.includes('overpass')) return fx('parcel', 'overpass-no-features.json');
+  if (u.hostname === 'photon.komoot.io') return { features: [] };
+  if (OTHER_SOURCES.test(u.hostname)) return {};
+  return undefined;
+}
+// Every non-local request is answered here. Nothing can reach the internet.
+async function wire(context, backend, seen) {
+  await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, async (route) => {
+    const u = new URL(route.request().url());
+    if (u.hostname.endsWith('.supabase.co')) { seen.supabase++; return backend.handle(route); }
+    if (u.hostname === 'cdn.jsdelivr.net' && u.pathname.includes('@supabase/supabase-js')) return route.fulfill({ contentType: 'application/javascript', body: STUB });
+    const body = outside(u.href);
+    if (body !== undefined) { seen.outside.push(u.hostname); return route.fulfill({ status: OTHER_SOURCES.test(u.hostname) ? 404 : 200, contentType: 'application/json', headers: CORS_H, body: JSON.stringify(body) }); }
+    seen.other.push(`${route.request().method()} ${u.href}`); return route.abort();
+  });
+}
+function watch(page, errors, expectedError = () => false) {
+  page.on('console', (m) => { if (m.type() === 'error' && !expectedError(m)) errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e));
+}
+const hscroll = (page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const failures = []; const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failures.push(msg); };
+// ======================================================================= end shared harness
+
+const empty = () => ({ profiles: [{ id: U, full_name: 'Test Host' }], properties: [], spaces: [], channel_listings: [], calendar_imports: [], calendar_feeds: [], reservations: [], booking_holds: [], booking_alerts: [], conflicts: [], earnings_ledger: [] });
+const { server, base } = await startServer();
+const errors = [];
+const seen = { supabase: 0, other: [], outside: [] };
+const browser = await launchBrowser();
+const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
+const SHOTS = process.env.HANDOVER_SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+const text = async (page, sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
+
+const dollars = (cents) => `$${Math.round(cents / 100).toLocaleString('en-US')}`;
+const check2 = check;
+try {
+  // ---------------------------------------------------------------- the 30+ day stay, a typed rent and "I do not live here" survive the handover
+  {
+    const b = new Backend(empty());
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await wire(context, b, seen);
+    await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
+    const page = await context.newPage(); watch(page, errors, (m) => /status of 404/.test(m.text()));
+    // 1. the estimator, as a visitor uses it
+    await page.goto(`${base}/estimate/`);
+    await page.fill('#address', SFR); await page.click('#address-submit');
+    await page.waitForSelector('#facts');
+    await page.waitForFunction(() => document.getElementById('progress').hidden && !document.querySelector('.fact[data-state="loading"]'));
+    await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+    await page.check('#residence-no');
+    await page.waitForSelector('#need-entire_home--30plus-priceCents');
+    await page.fill('#need-entire_home--30plus-priceCents', '4500');
+    await page.click('#need-save-entire_home--30plus-priceCents');
+    await page.waitForSelector('tr[data-rank-row="entire_home--30plus"][data-status="estimated"]');
+    const rows = await page.locator('tr[data-rank-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.rankRow, status: e.dataset.status, net: e.dataset.netCents ? Number(e.dataset.netCents) : null })));
+    const inTotal = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+    // options that need a permit or building work are in their own group on the estimate and are not offered by the Host Console's quick scan
+    const permits = await page.locator('#combo-investments [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+    const est = Object.fromEntries(rows.map((r) => [r.id, r]));
+    check(est['entire_home--30plus']?.status === 'estimated' && est['entire_home--30plus'].net > 0, `estimator: the 30+ day stay shows a figure once the rent is typed (${est['entire_home--30plus']?.net})`);
+    check(est.entire_home?.status === 'not_permitted', 'estimator: nightly whole-home renting is not permitted when the owner does not live there');
+    check(inTotal.includes('entire_home--30plus'), `estimator: the best combination uses the 30+ day stay (${inTotal})`);
+    const href = await page.getAttribute('#add-to-host', 'href');
+    const q = new URLSearchParams(href.split('#')[1]);
+    check(q.get('spaces').split('|').map((x) => x.split(':')[0]).join() === inTotal.join(), `the link carries the full option keys in the total (${q.get('spaces')})`);
+    check(q.get('live') === 'no' && JSON.parse(q.get('assume')).ov['entire_home--30plus'].priceCents === 450000, `the link carries the answer and the typed rent (${q.get('live')} ${q.get('assume')})`);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'handover-1-estimate.png'), fullPage: true });
+
+    // 2. the Host Console opens that link
+    await page.click('#add-to-host');
+    await page.waitForURL(/\/host\//);
+    await page.waitForSelector('.ap [data-ap=heading]');
+    await page.waitForFunction(() => document.querySelector('.ap [data-ap=heading]')?.textContent === "Here's what we found", null, { timeout: 20000 });
+    check(await page.locator('.ap [data-ap=live-no]').isChecked(), 'host: "No, an investment or second home" is already chosen, as on the estimate');
+    check(/Carried over from your estimate: 1 option has numbers you typed in the estimate/.test(await text(page, '[data-ap=from-estimate-settings]')), 'host: says what else came from the estimate');
+    const tickedKeys = await page.locator('.ap [data-ap=idea]:has(input:checked)').evaluateAll((els) => els.map((e) => e.dataset.key));
+    check(JSON.stringify(tickedKeys.sort()) === JSON.stringify([...inTotal].sort()), `host: exactly the options in the estimate's total start ticked (${tickedKeys})`);
+    const hostIdea = (key) => page.locator(`.ap [data-ap=idea][data-key="${key}"]`).locator('xpath=..');
+    // 3. every option the estimator ranked has the same status and the same net figure here
+    let compared = 0;
+    const comparable = rows.filter((r) => !permits.includes(r.id));
+    for (const r of comparable) {
+      const card = hostIdea(r.id);
+      if (await card.count() === 0) { check2(false, `host: ${r.id} is missing`); continue; }
+      compared++;
+      if (r.status === 'estimated') {
+        const net = (await card.locator('.ap-money-net strong').textContent()).trim();
+        check(net === `Net ${dollars(r.net)} a year`, `host: ${r.id} shows ${dollars(r.net)} net, as the estimator (${net})`);
+      } else if (r.status === 'not_permitted') {
+        check(await card.locator('[data-ap=not-permitted]').count() === 1, `host: ${r.id} is not permitted, as on the estimate`);
+      } else {
+        check(await card.locator('[data-ap=no-figure]').count() === 1, `host: ${r.id} has no figure, as on the estimate`);
+      }
+    }
+    check(compared === comparable.length && compared >= 6, `host: all ${comparable.length} ranked options outside the permit group compared (${compared}; left out: ${permits})`);
+    check(b.log.filter((l) => l.method !== 'GET').length === 0 || b.log.filter((l) => l.method === 'POST' && l.path === '/rest/v1/properties').length === 0, 'nothing is saved before "Add property"');
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'handover-2-host.png'), fullPage: true });
+    // 4. adding keeps the stay-length keys for the place
+    await page.click('.ap [data-ap=add]');
+    await page.waitForSelector('.toast');
+    const kept = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem('everyspace.ideas') ?? '{}')).flat().map((x) => x.key));
+    check(kept.includes('entire_home--30plus'), `host: the estimate's ideas kept for the place include the stay-length key (${kept})`);
+    const spaces = b.log.filter((l) => l.method === 'POST' && l.path === '/rest/v1/spaces').flatMap((l) => JSON.parse(l.body));
+    check(spaces.some((x) => x.category === 'entire_home'), `host: the 30+ day whole home became an entire_home space (${spaces.map((x) => x.category)})`);
+    await context.close();
+  }
+} finally { await browser.close(); server.close(); }
+
+if (errors.length) { console.log('console errors:', errors); failures.push('console errors'); }
+if (seen.other.length) { console.log('unmocked requests:', seen.other); failures.push('unmocked requests'); }
+console.log(failures.length ? `\n${failures.length} check(s) FAILED:\n- ${failures.join('\n- ')}` : '\nall checks passed');
+process.exit(failures.length ? 1 : 0);

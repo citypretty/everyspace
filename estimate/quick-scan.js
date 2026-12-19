@@ -51,7 +51,7 @@ const reasonOf = (signal) => signal?.reason ?? abortError();
 
 /**
  * @param {string} address what the owner typed or picked
- * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal, residence?: 'yes'|'no'|null, rulePlace?: string }} [deps]
+ * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal, residence?: 'yes'|'no'|null, rulePlace?: string, assumptions?: import('../core/handover.js').Assumptions|null }} [deps]
  * @returns {Promise<ScanResult>}
  */
 export async function scanProperty(address, deps = {}) {
@@ -132,7 +132,7 @@ async function run(address, deps, signal) {
 
     progress.to(4);
     const type = viewNow(settled, ownerType, unit);
-    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '' });
+    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '', assumptions: deps.assumptions ?? null });
     progress.end();
     const a = findings.profile.attributes.address;
     const addr = hasValue(a) ? String(a.value) : typedText;
@@ -150,10 +150,10 @@ async function run(address, deps, signal) {
  * @param {ScanProfile} base
  * @param {{type?: ScanResult['type'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
  */
-export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '' } = {}) {
+export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '', assumptions = null } = {}) {
   const profile = { ...mergeProfile(base, {}, owner, now), geometry: base.geometry ?? null };
   const facts = factsOf(profile);
-  const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '');
+  const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions);
   return { profile, facts, ideas, income };
 }
 
@@ -255,15 +255,19 @@ function whyOf(f) {
 
 /**
  * What the page shows for each way to earn: the same pipeline as the estimator page (core/legal-income.js legalIncomeView, with its
- * defaults: goal "most net income", no investment ideas, no owner changes, unknown local rules allowed), then every idea it shows
+ * defaults unless the estimate's own settings were handed over: goal "most net income", no investment ideas, no owner changes, unknown local rules allowed), then every idea it shows
  * outside the "needs a permit or building work" group. `residence` is the owner's answer to "Do you live here?" (null = not answered:
  * the "you live here" figure is shown with the "you do not live here" figure beside it). `rulePlace` is a place the owner chose when
  * the lookup found none.
  */
-function incomeOf(profile, view, facts, now, residence, rulePlace) {
+function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions = null) {
   const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
   try {
-    const L = legalIncomeView(profile, { now, view, residence, rulePlace });
+    // `assumptions` = what the owner set on the estimator page and handed over (core/handover.js): typed numbers and the "What matters to you"
+    // settings. Without it these are the page's defaults. The place of rules is `rulePlace` (the owner's answer here, first set from the estimate).
+    const A = assumptions ?? {};
+    const L = legalIncomeView(profile, { now, view, residence, rulePlace, overrides: A.overrides ?? {}, goal: A.goal ?? 'max_net_income', includeInvestments: A.includeInvestments === true,
+      onlyKnownRules: A.onlyKnownRules === true, noStrangers: A.noStrangers === true, maxUpfrontCents: typeof A.maxUpfrontCents === 'number' ? A.maxUpfrontCents : null });
     const invest = new Set(L.main.opt.investments);
     const byKey = new Map(facts.map((f) => [f.key, f]));
     const otherRows = L.other ? new Map(L.other.ranking.map((r) => [r.id, r])) : null;

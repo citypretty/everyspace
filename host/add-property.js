@@ -180,7 +180,7 @@ function tickIcon() {
  *   siteNames: Record<string,string>,
  *   spaceTypes: Record<string,string>,
  *   ideaTypes: Record<string,string>,
- *   prefill?: { address?: string, tickedIdeaKeys?: string[] } | null,
+ *   prefill?: { address?: string, tickedIdeaKeys?: string[], residence?: 'yes'|'no'|null, assumptions?: object|null, assumptionNotes?: string[] } | null,
  *   onDone: (result: AddResult) => Promise<void> | void,
  *   onCancel?: () => void,
  *   connectAfter?: boolean,   // true: leave out "Already renting it somewhere?"; the page connects sites after the property is added
@@ -206,7 +206,7 @@ export function mountAddProperty(root, deps) {
     facts: [], ideas: [],
     income: null,                 // the scan's legal-income notes (does the answer to "Do you live here?" matter, is the place of rules known)
     residence: deps.prefill?.residence === 'yes' || deps.prefill?.residence === 'no' ? deps.prefill.residence : null, // "Do you live here?"
-    rulePlace: '',                // the place of rules the owner chose when the lookup found none
+    rulePlace: typeof deps.prefill?.assumptions?.rulePlace === 'string' ? deps.prefill.assumptions.rulePlace : '', // the place of rules the owner chose when the lookup found none (first: the one chosen on the estimate)
     ownerEdits: Object.create(null), // values corrected on the photo
     openMoney: new Set(),         // idea keys whose "how this is worked out" is open
     ticked: new Set(),            // idea keys
@@ -350,7 +350,7 @@ export function mountAddProperty(root, deps) {
 
     let res = null;
     try {
-      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, onProgress, signal });
+      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, assumptions: deps.prefill?.assumptions ?? null, onProgress, signal });
     } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
     settled = true;
     if (destroyed || seq !== mine) return;
@@ -370,7 +370,7 @@ export function mountAddProperty(root, deps) {
     if (!found) {
       const sp = splitAddress(S.typed);
       S.place = { city: sp.city, state: sp.state, zip: sp.zip };
-      for (const key of prefillKeys) { const t = ideaTypes[key]; if (t && t in spaceTypes) S.kinds.add(t); }
+      for (const key of prefillKeys) { const t = typeOfIdea(key); if (t !== 'other' && t in spaceTypes) S.kinds.add(t); }
     }
     renderFound();
   }
@@ -503,7 +503,7 @@ export function mountAddProperty(root, deps) {
   function recompute({ keepOrder = false } = {}) {
     const scan = S.result;
     if (!scan?.profile || typeof deps.summarizeScanProfile !== 'function') return false;
-    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace });
+    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace, assumptions: deps.prefill?.assumptions ?? null });
     const { facts, ideas, income } = readFindings(next);
     S.facts = facts; S.income = income; S.profileNow = next.profile;
     if (keepOrder) { // the photo: keep the order of the ideas already on screen as their ranges change
@@ -713,7 +713,10 @@ export function mountAddProperty(root, deps) {
     incomeBox.append(h('h3', { id: `${id}-live-h` }, 'Do you live here?'), liveNote,
       h('div', { class: 'ap-kinds', role: 'radiogroup', 'aria-labelledby': `${id}-live-h`, 'aria-describedby': `${id}-live-help` },
         radio('yes', 'Yes, it is my primary residence'), radio('no', 'No, an investment or second home'), radio('skip', 'Skip: show both')),
-      placeField, placeNote);
+      placeField, placeNote,
+      // what the estimate carried over besides the answers above, so the figures here are explained, not silently different
+      ...((Array.isArray(deps.prefill?.assumptionNotes) ? deps.prefill.assumptionNotes : []).length
+        ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-settings' }, `Carried over from your estimate: ${deps.prefill.assumptionNotes.map((t) => clean(t, 120)).join('; ')}.`)] : []));
     function syncIncome() {
       const inc = S.income;
       incomeBox.hidden = !inc;

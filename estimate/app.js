@@ -10,6 +10,7 @@ import { createProfile } from '../core/profile.js';
 import { confidenceLabel } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
+import { encodeAssumptions } from '../core/handover.js';
 import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
@@ -1166,15 +1167,20 @@ function hostHandoffHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   if (!address) return '';
-  const spaces = view.opt.selected.map((id) => `${view.byId[id]?.baseId ?? id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
+  // the full option id ("entire_home--30plus" for a 30+ day stay, "--lease" for a lease), so the Host Console shows the same stay length
+  const spaces = view.opt.selected.map((id) => `${id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
   // every idea that has a range and needs no permit or building work, with its yearly range in cents, so the Host Console
   // can point at the ones not added yet (the figures are the ones shown on this page, from core)
   const invest = new Set(view.opt.investments);
   const ideas = view.opps.filter((o) => !invest.has(o.id) && view.estimates[o.id]?.available)
-    .map((o) => `${o.baseId ?? o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
+    .map((o) => `${o.id}:${String(o.label ?? '').replace(/[|:]/g, ' ')}:${view.estimates[o.id].scenarios.conservative.noiCentsPerYear}:${view.estimates[o.id].scenarios.optimistic.noiCentsPerYear}`).join('|');
+  const mu = parseFloat(S.maxUpfront);
+  // what else the figures on this page depend on: the place of rules, numbers typed over the defaults, and the "What matters to you" settings
+  const assume = encodeAssumptions({ rulePlace: S.rulePlace, overrides: S.overrides, goal: S.goal, noStrangers: S.noStrangers, onlyKnownRules: S.onlyKnownRules, includeInvestments: S.includeInvestments,
+    maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null });
   const listing = listingForHandoff();
   const status = listingNow();
-  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}`;
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
       <p class="small" id="listing-line" data-state="${esc(status.state)}"><strong>${esc(status.headline)}.</strong> <span class="muted">${esc(status.detail)}</span></p>

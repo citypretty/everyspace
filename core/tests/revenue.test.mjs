@@ -411,7 +411,7 @@ const estFor = (prof, catKey, now = '2026-11-29T00:00:00Z') => {
   return { opp: o, est: estimateOpportunity(o, defaultInputs(o, prof)) };
 };
 
-test('City of Los Angeles house: honours 120-night cap, 14% TOT, $441/yr fee, and $3.42/night PNF to the cent', () => {
+test('City of Los Angeles house: honours 120-night cap, 14% TOT, $441/yr fee + 10% surcharge, and $3.42/night PNF to the cent', () => {
   const prof = houseProfile(LA_CITY_J);
   const { est: eh } = estFor(prof, 'entire_home');
   assert.equal(eh.available, true);
@@ -419,34 +419,34 @@ test('City of Los Angeles house: honours 120-night cap, 14% TOT, $441/yr fee, an
   assert.equal(eh.inputs.taxRate.tag, 'measured');
   assert.match(eh.inputs.taxRate.source, /Los Angeles/);
   assert.ok(eh.inputs.taxRate.sourceUrl);
-  assert.equal(eh.inputs.permitCentsPerYear.value, 44100);
+  assert.equal(eh.inputs.permitCentsPerYear.value, 48510); // $441 base + 10% surcharge (verified params permitSurchargeRate)
   assert.equal(eh.inputs.permitCentsPerYear.tag, 'measured');
   assert.ok(eh.inputs.permitCentsPerYear.sourceUrl);
 
-  // Conservative: 9.6 nights/mo = 115.2 nights/yr <= 120 (not clamped); tax = 20563 + 3675 + 3283 = 27521
+  // Conservative: 9.6 nights/mo = 115.2 nights/yr <= 120 (not clamped); tax = 20563 + 4043 (48510/12) + 3283 = 27889
   const c = eh.scenarios.conservative;
   assert.equal(c.grossCentsPerYear, 1762560);
-  assert.equal(c.taxAndPermitCentsPerMonth, 27521);
-  assert.equal(c.noiCentsPerMonth, 96593);
-  assert.equal(c.noiCentsPerYear, 1159116);
+  assert.equal(c.taxAndPermitCentsPerMonth, 27889);
+  assert.equal(c.noiCentsPerMonth, 96225);
+  assert.equal(c.noiCentsPerYear, 1154700);
   near(c.occupancy, 115.2 / (12 * 30.4));
 
-  // Baseline: 16/mo = 192 -> capped at 120 nights/yr (10/mo); gross = 180000/mo, fee = 27900, tax = 25200 + 3675 + 3420 = 32295
+  // Baseline: 16/mo = 192 -> capped at 120 nights/yr (10/mo); gross = 180000/mo, fee = 27900, tax = 25200 + 4043 + 3420 = 32663
   const b = eh.scenarios.baseline;
   assert.equal(b.grossCentsPerMonth, 180000);
   assert.equal(b.grossCentsPerYear, 2160000);
   assert.equal(b.platformFeeCentsPerMonth, 27900);
-  assert.equal(b.taxAndPermitCentsPerMonth, 32295);
-  assert.equal(b.noiCentsPerMonth, 119805);
-  assert.equal(b.noiCentsPerYear, 1437660);
+  assert.equal(b.taxAndPermitCentsPerMonth, 32663);
+  assert.equal(b.noiCentsPerMonth, 119437);
+  assert.equal(b.noiCentsPerYear, 1433244);
   near(b.occupancy, 120 / (12 * 30.4));
 
-  // Optimistic: 20.8/mo = 249.6 -> capped at 120 nights/yr (10/mo); gross = 198000/mo, fee = 30690, tax = 27720 + 3675 + 3420 = 34815
+  // Optimistic: 20.8/mo = 249.6 -> capped at 120 nights/yr (10/mo); gross = 198000/mo, fee = 30690, tax = 27720 + 4043 + 3420 = 35183
   const o = eh.scenarios.optimistic;
   assert.equal(o.grossCentsPerYear, 2376000);
-  assert.equal(o.taxAndPermitCentsPerMonth, 34815);
-  assert.equal(o.noiCentsPerMonth, 132495);
-  assert.equal(o.noiCentsPerYear, 1589940);
+  assert.equal(o.taxAndPermitCentsPerMonth, 35183);
+  assert.equal(o.noiCentsPerMonth, 132127);
+  assert.equal(o.noiCentsPerYear, 1585524);
   near(o.occupancy, 120 / (12 * 30.4));
 
   // Applied limits list exact display sentence for the UI.
@@ -455,7 +455,7 @@ test('City of Los Angeles house: honours 120-night cap, 14% TOT, $441/yr fee, an
   assert.equal(capLimit?.enforced, true);
   assert.deepEqual(capLimit?.clampedScenarios, ['baseline', 'optimistic']);
   assert.ok(eh.appliedLimits.some((l) => l.kind === 'tax_rate' && l.value === 0.14));
-  assert.ok(eh.appliedLimits.some((l) => l.kind === 'permit_fee' && l.value === 44100));
+  assert.ok(eh.appliedLimits.some((l) => l.kind === 'permit_fee' && l.value === 48510));
   assert.ok(eh.appliedLimits.some((l) => l.kind === 'per_night_fee' && l.value === 342));
 
   // Owner overriding unitsPerMonth above the legal cap still never exceeds 120 nights/yr.
@@ -467,29 +467,33 @@ test('City of Los Angeles house: honours 120-night cap, 14% TOT, $441/yr fee, an
   // private_room in LA: default 12/mo (144/yr) -> conservative unclamped (86.4), baseline/optimistic capped at 120
   const { est: pr } = estFor(prof, 'private_room');
   assert.equal(pr.scenarios.conservative.grossCentsPerYear, 514080);
-  assert.equal(pr.scenarios.conservative.noiCentsPerYear, 288780);
+  assert.equal(pr.scenarios.conservative.noiCentsPerYear, 284364);
   assert.equal(pr.scenarios.baseline.grossCentsPerYear, 840000);
-  assert.equal(pr.scenarios.baseline.noiCentsPerYear, 507060);
+  assert.equal(pr.scenarios.baseline.noiCentsPerYear, 502644);
   assert.equal(pr.scenarios.optimistic.grossCentsPerYear, 924000);
-  assert.equal(pr.scenarios.optimistic.noiCentsPerYear, 566280);
+  assert.equal(pr.scenarios.optimistic.noiCentsPerYear, 561864);
 });
 
-test('Unincorporated LA County house: 90-night un-hosted cap, 12% TOT, $914/yr fee; hosted private_room uncapped', () => {
+test('Unincorporated LA County house: 90-night un-hosted cap, 12% TOT charged to the guest (County rule text), $914/yr fee; hosted private_room uncapped', () => {
   const prof = houseProfile(LA_COUNTY_UNINC_J);
   const { est: eh } = estFor(prof, 'entire_home');
   assert.equal(eh.available, true);
   assert.equal(eh.inputs.taxRate.value, 0.12);
   assert.equal(eh.inputs.permitCentsPerYear.value, 91400);
-  // 90 nights/yr = 7.5/mo across all 3 scenarios; permit = round(91400/12) = 7617/mo; PNF = 0
+  // 90 nights/yr = 7.5/mo across all 3 scenarios; permit = round(91400/12) = 7617/mo; PNF = 0.
+  // The County's TOT page says the 12% is collected on "Rent paid by Transient Guests": the guest pays it on top, so it is not subtracted.
   assert.equal(eh.scenarios.conservative.grossCentsPerYear, 1377000);
-  assert.equal(eh.scenarios.conservative.taxAndPermitCentsPerMonth, 21387);
-  assert.equal(eh.scenarios.conservative.noiCentsPerYear, 906924);
+  assert.equal(eh.scenarios.conservative.taxAndPermitCentsPerMonth, 7617);
+  assert.equal(eh.scenarios.conservative.noiCentsPerYear, (114750 - 17786 - 7617) * 12);
   assert.equal(eh.scenarios.baseline.grossCentsPerYear, 1620000);
-  assert.equal(eh.scenarios.baseline.taxAndPermitCentsPerMonth, 23817);
-  assert.equal(eh.scenarios.baseline.noiCentsPerYear, 1083096);
+  assert.equal(eh.scenarios.baseline.taxAndPermitCentsPerMonth, 7617);
+  assert.equal(eh.scenarios.baseline.noiCentsPerYear, (135000 - 20925 - 7617) * 12);
+  assert.equal(eh.scenarios.baseline.occupancyTaxCentsPerYear, 16200 * 12);
+  assert.equal(eh.scenarios.baseline.taxBorneBy, 'guest');
+  assert.equal(eh.scenarios.baseline.guestPaysCentsPerYear, 1620000 + 16200 * 12);
   assert.equal(eh.scenarios.optimistic.grossCentsPerYear, 1782000);
-  assert.equal(eh.scenarios.optimistic.taxAndPermitCentsPerMonth, 25437);
-  assert.equal(eh.scenarios.optimistic.noiCentsPerYear, 1200540);
+  assert.equal(eh.scenarios.optimistic.taxAndPermitCentsPerMonth, 7617);
+  assert.equal(eh.scenarios.optimistic.noiCentsPerYear, (148500 - 23018 - 7617) * 12);
   near(eh.scenarios.baseline.occupancy, 90 / (12 * 30.4));
   const cap = eh.appliedLimits.find((l) => l.kind === 'annual_cap');
   assert.equal(cap?.label, 'Capped at 90 nights a year (Unincorporated LA County, un-hosted stays)');
@@ -500,7 +504,7 @@ test('Unincorporated LA County house: 90-night un-hosted cap, 12% TOT, $914/yr f
   assert.equal(pr.appliedLimits.some((l) => l.kind === 'annual_cap'), false);
   near(pr.scenarios.baseline.occupancy, 12 / 30.4);
   assert.equal(pr.scenarios.baseline.grossCentsPerYear, 1008000); // 7000 * 12 * 12
-  assert.equal(pr.scenarios.baseline.noiCentsPerYear, 1008000 - (13020 + 10080 + 7617) * 12);
+  assert.equal(pr.scenarios.baseline.noiCentsPerYear, 1008000 - (13020 + 7617) * 12);
 });
 
 test('Verified prohibition suppresses estimate and reports one-line reason and source (ADU & tent stays)', () => {

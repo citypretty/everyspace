@@ -182,6 +182,7 @@ function checkFeasibilityRules(categoryKey, profile, { now, jurisdictions, categ
       if (rule.place) o.place = rule.place;
       if (rule.source ?? rule.sourceRef) o.source = rule.source ?? rule.sourceRef;
       if (rule.verifiedAt) o.verifiedAt = rule.verifiedAt;
+      if (rule.quote) o.quote = rule.quote;
       if (rule.params && Object.keys(rule.params).length > 0) o.params = { ...rule.params };
     }
     return o;

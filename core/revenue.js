@@ -3,7 +3,7 @@
 // Money is integer cents. Rounding: `roundCents` = half away from zero, with a tiny tolerance so that binary
 // floating-point noise (e.g. 15299.999999999998) does not move a value across a half-cent boundary.
 
-import { defaultPrice, defaultVolume, DEFAULT_SOURCE } from './data/assumptions.js';
+import { defaultPrice, defaultVolume, DEFAULT_SOURCE, LEASE_VOLUME } from './data/assumptions.js';
 import { defaultChannelFor, FEE_CONFIDENCE, FEE_SOURCE } from './data/platform-fees.js';
 import { SPREAD_SETS, SPREAD_SOURCE, SCENARIO_NAMES } from './data/scenarios.js';
 
@@ -105,7 +105,7 @@ const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
  * Unverified rules never change any number. Rules arrive sorted highest-specificity first.
  * @param {Opportunity} opportunity
  */
-function verifiedRuleEffects(opportunity) {
+export function verifiedRuleEffects(opportunity) {
   const rules = (opportunity?.feasibility?.rules ?? []).filter((r) => r && r.verified === true);
   const placeOf = (/** @type {any} */ r) => r.place ?? 'Local rules';
   const sourceOf = (/** @type {any} */ r) => r.source ?? r.sourceRef ?? r.ruleId;
@@ -117,18 +117,28 @@ function verifiedRuleEffects(opportunity) {
     ? { ruleId: prohibitedRule.ruleId, summary: prohibitedRule.summary, source: sourceOf(prohibitedRule), sourceUrl: prohibitedRule.sourceUrl, place: placeOf(prohibitedRule) }
     : null;
 
-  let taxRate = null;
-  let permitCentsPerYear = null;
-  let perNightFeeCents = null;
-  let annualCap = null;
+  /** @type {any} */ let taxRate = null;
+  /** @type {any} */ let permitCentsPerYear = null;
+  /** @type {any} */ let perNightFeeCents = null;
+  /** @type {any} */ let annualCap = null;
 
+  // Short-term rental rules (stays of 30 days or less) never change a 30+ day stay or a lease: no occupancy tax, no
+  // home-sharing registration, no per-night fee and no night cap on those (fix (a) on ai/gemini-apply-limits).
+  const short = isShortStay(opportunity);
   for (const r of rules) {
     const p = r.params;
     if (!p || typeof p !== 'object') continue;
+    if (!short && isShortStayRule(r)) continue;
     const base = { ruleId: r.ruleId, source: sourceOf(r), sourceUrl: r.sourceUrl, place: placeOf(r), verifiedAt: r.verifiedAt ?? null };
-    if (!taxRate && typeof p.taxRate === 'number') taxRate = { ...base, value: p.taxRate };
-    if (!permitCentsPerYear && typeof p.permitCentsPerYear === 'number') permitCentsPerYear = { ...base, value: p.permitCentsPerYear };
-    if (opportunity.unit === 'night') {
+    if (!taxRate && typeof p.taxRate === 'number') {
+      // Who bears the tax is decided only by rule text the repo records (params.taxPaidByGuest + its quote); otherwise it is "to verify".
+      taxRate = { ...base, value: p.taxRate, paidBy: p.taxPaidByGuest === true ? 'guest' : 'to_verify', ...(p.taxIncidenceQuote ? { incidenceQuote: p.taxIncidenceQuote, incidenceSourceUrl: p.taxIncidenceSourceUrl } : {}) };
+    }
+    if (!permitCentsPerYear && typeof p.permitCentsPerYear === 'number') {
+      const surcharge = typeof p.permitSurchargeRate === 'number' && p.permitSurchargeRate > 0 ? p.permitSurchargeRate : 0;
+      permitCentsPerYear = { ...base, value: roundCents(p.permitCentsPerYear * (1 + surcharge)), baseCents: p.permitCentsPerYear, surchargeRate: surcharge };
+    }
+    if (short && opportunity.unit === 'night') {
       if (!perNightFeeCents && typeof p.perNightFeeCents === 'number' && p.perNightFeeCents > 0) {
         perNightFeeCents = { ...base, value: p.perNightFeeCents };
       }
@@ -144,17 +154,45 @@ function verifiedRuleEffects(opportunity) {
   return { prohibited, taxRate, permitCentsPerYear, perNightFeeCents, annualCap };
 }
 
-/** @param {{value:number, source:string, sourceUrl?:string, place:string, verifiedAt:string|null}} r */
+/** @param {{value:number, source:string, sourceUrl?:string, place:string, verifiedAt:string|null, paidBy?:string}} r */
 const sourcedTax = (r) => mk(r.value, 'fraction', {
   tag: 'measured', source: r.source, sourceUrl: r.sourceUrl, retrievedAt: r.verifiedAt, confidence: 0.9,
   method: `${round1(r.value * 100)}% statutory occupancy tax (${r.place})`,
+  note: r.paidBy === 'guest'
+    ? 'Charged to the guest on top of your price (rule text quoted with the rule), so it is not taken from your income'
+    : 'To verify: whether this tax is added on top of your price (paid by the guest) or comes out of it. Taken from your income here, the lower case',
 });
 
-/** @param {{value:number, source:string, sourceUrl?:string, place:string, verifiedAt:string|null}} r */
+/** @param {{value:number, baseCents?:number, surchargeRate?:number, source:string, sourceUrl?:string, place:string, verifiedAt:string|null}} r */
 const sourcedPermit = (r) => mk(r.value, 'cents', {
   tag: 'measured', source: r.source, sourceUrl: r.sourceUrl, retrievedAt: r.verifiedAt, confidence: 0.9,
-  method: `$${fmtMoney(r.value)}/year verified registration fee (${r.place})`,
+  method: r.surchargeRate
+    ? `$${fmtMoney(r.value)}/year verified registration fee: $${fmtMoney(r.baseCents ?? r.value)} base + ${round1(r.surchargeRate * 100)}% surcharge (${r.place})`
+    : `$${fmtMoney(r.value)}/year verified registration fee (${r.place})`,
 });
+
+export const NO_RENT_NOTE = 'Not available yet: no sourced monthly rent for this area is on file. Enter what you would charge to rank it';
+
+/** Units that are stays of 30 days or less. A month or longer is a 30+ day stay. */
+const SHORT_STAY_UNITS = new Set(['night', 'day', 'week']);
+/**
+ * Is this opportunity a short stay (30 days or less), the only kind short-term rental rules govern? An explicit `stay`
+ * ('short' | 'mid' = 30+ day furnished | 'lease' = 12-month lease) wins; otherwise nightly, daily and weekly units are short stays.
+ * @param {any} opportunity
+ */
+export function isShortStay(opportunity) {
+  if (opportunity?.stay) return opportunity.stay === 'short';
+  return SHORT_STAY_UNITS.has(opportunity?.unit);
+}
+/**
+ * Does a rule govern only stays of 30 days or less? Read from its own verified parameters: `maxStayDays` <= 30, or a
+ * stated minimum for longer rentals (`longTermMinDays`, `minRentalDaysWhenRestricted`).
+ * @param {{params?:Record<string, any>}} rule
+ */
+export function isShortStayRule(rule) {
+  const p = rule?.params ?? {};
+  return (typeof p.maxStayDays === 'number' && p.maxStayDays <= 30) || typeof p.longTermMinDays === 'number' || typeof p.minRentalDaysWhenRestricted === 'number';
+}
 
 // ---------- defaults ----------
 
@@ -173,14 +211,19 @@ export function defaultInputs(opportunity, _profile, opts = {}) {
   const { categoryKey: cat, unit } = opportunity;
   const cap = own(CAPACITY, unit) ? CAPACITY[/** @type {keyof typeof CAPACITY} */ (unit)] : null;
 
-  const p = defaultPrice(cat, unit);
+  // A 30+ day stay or a lease of a living space has no sourced monthly rent on file (the demo's monthly and lease figures are
+  // uncited, and no rent source is recorded as usable in this repo), so no rent is assumed: the owner enters it.
+  const stayVariant = opportunity.stay === 'mid' || opportunity.stay === 'lease';
+  const p = stayVariant ? null : defaultPrice(cat, unit);
   const priceCents = p
     ? mk(p.valueCents, 'cents', { confidence: p.confidence, method: `${p.method} (${p.sourceRef})`, note: 'Planning default, not market data' })
-    : unavailableInput(`No default price for ${cat} per ${unit}`, 'cents');
+    : unavailableInput(stayVariant ? NO_RENT_NOTE : `No default price for ${cat} per ${unit}`, 'cents');
 
-  const v = defaultVolume(cat, unit);
+  const v = opportunity.stay === 'lease' ? LEASE_VOLUME : defaultVolume(cat, unit);
   let unitsPerMonth;
-  if (v && v.kind === 'occupancy' && cap) {
+  if (opportunity.stay === 'lease' && v) {
+    unitsPerMonth = mk(v.value, unit, { confidence: 0.15, method: `Leased all year: 1 month rented a month (${v.sourceRef})`, note: 'Planning default: time between tenants is not included' });
+  } else if (v && v.kind === 'occupancy' && cap) {
     unitsPerMonth = mk(v.value * cap.value, unit, {
       confidence: 0.15,
       method: `${v.value * 100}% of the time rented x ${cap.method} (${v.sourceRef})`,
@@ -201,7 +244,7 @@ export function defaultInputs(opportunity, _profile, opts = {}) {
     })
     : unavailableInput(`Unknown unit ${unit}`, unit);
 
-  const ch = defaultChannelFor(cat, unit);
+  const ch = opportunity.stay === 'lease' ? null : defaultChannelFor(cat, unit);
   const platformFeeRate = ch
     ? mk(ch.fee.hostFeeRate, 'fraction', {
       tag: ch.fee.verified ? 'measured' : 'estimated',
@@ -212,7 +255,7 @@ export function defaultInputs(opportunity, _profile, opts = {}) {
         ? `Per-booking fee of ${ch.fee.perBookingFeeCents} cents is not included`
         : (ch.fee.verified ? 'Fee from the platform table' : 'Fee is an unverified estimate'),
     })
-    : unavailableInput(`No default listing site recorded for ${cat} per ${unit}`, 'fraction');
+    : unavailableInput(opportunity.stay === 'lease' ? 'No default listing site recorded for a 12-month lease' : `No default listing site recorded for ${cat} per ${unit}`, 'fraction');
 
   const jd = opts.jurisdictionDefaults ?? {};
   const effects = verifiedRuleEffects(opportunity);
@@ -331,7 +374,10 @@ export function quantityOf(q, who = 'quantity') {
 }
 
 const MONEY_KEYS = /** @type {const} */ (['grossCentsPerMonth', 'platformFeeCentsPerMonth', 'cleaningCentsPerMonth', 'utilitiesCentsPerMonth', 'insuranceCentsPerMonth',
-  'taxAndPermitCentsPerMonth', 'noiCentsPerMonth', 'grossCentsPerYear', 'noiCentsPerYear', 'upfrontCents']);
+  'taxAndPermitCentsPerMonth', 'noiCentsPerMonth', 'grossCentsPerYear', 'noiCentsPerYear', 'upfrontCents',
+  'platformFeeCentsPerYear', 'occupancyTaxCentsPerYear', 'permitCentsPerYearCharged', 'perNightFeeCentsPerYear', 'guestPaysCentsPerYear', 'noiIfTaxOnTopCentsPerYear']);
+/** Counts (not money) that also scale with the number of identical units. */
+const COUNT_KEYS = /** @type {const} */ (['unitsPerYear', 'uncappedUnitsPerYear']);
 
 /**
  * The scenario for `quantity` identical units: every money figure is exactly `quantity` times the one-unit figure (integer cents x integer, so no
@@ -340,19 +386,31 @@ const MONEY_KEYS = /** @type {const} */ (['grossCentsPerMonth', 'platformFeeCent
  */
 function scaleScenario(r, quantity) {
   const out = /** @type {any} */ ({ ...r, noiCentsByMonth: r.noiCentsByMonth.map((v) => v * quantity) });
-  for (const k of MONEY_KEYS) out[k] = r[k] * quantity;
+  for (const k of MONEY_KEYS) if (typeof r[k] === 'number') out[k] = r[k] * quantity;
+  for (const k of COUNT_KEYS) if (typeof r[k] === 'number') out[k] = round6(r[k] * quantity);
   return out;
 }
 
 // ---------- estimate ----------
 
+/** @param {number} x */
+const round6 = (x) => Math.round(x * 1e6) / 1e6;
+
 /**
+ * One scenario. Money is summed month by month in integer cents. Besides the monthly figures (unchanged meaning), every
+ * result carries a yearly breakdown so a page can show each deduction with its source:
+ *  - unitsPerYear / uncappedUnitsPerYear: units sold after / before a verified annual cap;
+ *  - platformFeeCentsPerYear, permitCentsPerYearCharged, perNightFeeCentsPerYear;
+ *  - occupancyTaxCentsPerYear: the occupancy tax on the gross, whoever pays it. `taxBorneBy` says who: 'host' (an owner-entered rate,
+ *    or a rate whose incidence the repo's rule text does not settle: then it is subtracted, the lower case, and
+ *    `noiIfTaxOnTopCentsPerYear` is the net if it is in fact added on top of the price); 'guest' (rule text says it is charged on
+ *    the guest's rent: not subtracted; `guestPaysCentsPerYear` = gross + tax).
  * @param {EstimateInputs} inputs
  * @param {{price:number, volume:number}} f
- * @param {{annualCap?: number|null, perUnitFeeCents?: number}} [limits]
+ * @param {{annualCap?: number|null, perUnitFeeCents?: number, taxPaidBy?: 'guest'|'to_verify'|null}} [limits]
  * @returns {{result: ScenarioResult, clamped: boolean}}
  */
-function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0 } = {}) {
+function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0, taxPaidBy = null } = {}) {
   const has = (/** @type {keyof EstimateInputs} */ k) => inputs[k].tag !== 'unavailable';
   const num = (/** @type {keyof EstimateInputs} */ k) => /** @type {number} */ (inputs[k].value);
   const price = num('priceCents');
@@ -364,6 +422,8 @@ function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0 } = 
   const utilities = has('utilitiesCentsPerMonth') ? roundCents(num('utilitiesCentsPerMonth')) : 0;
   const insurance = has('insuranceCentsPerMonth') ? roundCents(num('insuranceCentsPerMonth')) : 0;
   const taxRate = has('taxRate') ? num('taxRate') : null;
+  // an owner-entered tax rate is the owner's own cost; only a rule-derived rate can be the guest's
+  const borne = taxRate === null ? null : inputs.taxRate.tag === 'owner-confirmed' || !taxPaidBy ? 'host' : taxPaidBy === 'guest' ? 'guest' : 'to_verify';
   const permitMonthly = has('permitCentsPerYear') ? roundCents(num('permitCentsPerYear') / 12) : 0;
   const upfrontKnown = has('upfrontCents');
   const upfront = upfrontKnown ? roundCents(num('upfrontCents')) : 0;
@@ -374,6 +434,7 @@ function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0 } = 
   const scale = clamped ? annualCap / rawTotal : 1;
 
   let units = 0; let gross = 0; let fee = 0; let clean = 0; let taxPermit = 0; let noi = 0;
+  let tot = 0; let permitY = 0; let perNightY = 0;
   /** @type {number[]} */
   const noiByMonth = [];
   for (let m = 0; m < 12; m++) {
@@ -382,9 +443,11 @@ function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0 } = 
     const feeM = feeRate === null ? 0 : roundCents(grossM * feeRate);
     const cleanM = cleaning === null || upm === 0 ? 0 : roundCents((cleaning * unitsM) / upm);
     const perNightM = perUnitFeeCents > 0 ? roundCents(perUnitFeeCents * unitsM) : 0;
-    const taxM = (taxRate === null ? 0 : roundCents(grossM * taxRate)) + permitMonthly + perNightM;
+    const totM = taxRate === null ? 0 : roundCents(grossM * taxRate);
+    const taxM = (borne === 'guest' ? 0 : totM) + permitMonthly + perNightM;
     const noiM = grossM - feeM - cleanM - utilities - insurance - taxM;
     units += unitsM; gross += grossM; fee += feeM; clean += cleanM; taxPermit += taxM; noi += noiM;
+    tot += totM; permitY += permitMonthly; perNightY += perNightM;
     noiByMonth.push(noiM);
   }
   const perMonth = (/** @type {number} */ y) => roundCents(y / 12);
@@ -405,6 +468,15 @@ function computeScenario(inputs, f, { annualCap = null, perUnitFeeCents = 0 } = 
       upfrontCents: upfront,
       roi: upfrontKnown && upfront > 0 ? noi / upfront : null,
       paybackMonths: upfrontKnown && upfront > 0 && noi > 0 ? round1(upfront / (noi / 12)) : null,
+      unitsPerYear: round6(units),
+      uncappedUnitsPerYear: round6(rawTotal),
+      platformFeeCentsPerYear: fee,
+      occupancyTaxCentsPerYear: tot,
+      taxBorneBy: borne,
+      permitCentsPerYearCharged: permitY,
+      perNightFeeCentsPerYear: perNightY,
+      guestPaysCentsPerYear: borne === 'guest' ? gross + tot : gross,
+      noiIfTaxOnTopCentsPerYear: borne === 'to_verify' ? noi + tot : noi,
     },
   };
 }
@@ -512,7 +584,8 @@ export function estimateOpportunity(opportunity, inputs) {
   if (available) {
     scenarios = /** @type {any} */ ({});
     perUnit = /** @type {any} */ ({});
-    const limits = { annualCap: effects.annualCap?.value ?? null, perUnitFeeCents: effects.perNightFeeCents?.value ?? 0 };
+    const taxFromRule = Boolean(effects.taxRate) && used.taxRate.tag === 'measured' && used.taxRate.source === effects.taxRate.source;
+    const limits = { annualCap: effects.annualCap?.value ?? null, perUnitFeeCents: effects.perNightFeeCents?.value ?? 0, taxPaidBy: taxFromRule ? effects.taxRate.paidBy : null };
     for (const name of SCENARIO_NAMES) {
       const { result: one, clamped } = computeScenario(used, set[name], limits);
       if (clamped) clampedScenarios.push(name);
@@ -533,15 +606,21 @@ export function estimateOpportunity(opportunity, inputs) {
     }
     if (effects.taxRate && used.taxRate.tag !== 'owner-confirmed') {
       const t = effects.taxRate;
+      const who = t.paidBy === 'guest'
+        ? 'charged to the guest on top of your price, so not taken from your income'
+        : 'to verify: added on top of your price or taken out of it; taken out here (the lower figure)';
       appliedLimits.push({
-        ruleId: t.ruleId, kind: 'tax_rate', label: `${round1(t.value * 100)}% Transient Occupancy Tax (${t.place})`,
-        value: t.value, unit: 'fraction', source: t.source, ...(t.sourceUrl ? { sourceUrl: t.sourceUrl } : {}),
+        ruleId: t.ruleId, kind: 'tax_rate', label: `${round1(t.value * 100)}% Transient Occupancy Tax (${t.place}): ${who}`,
+        value: t.value, unit: 'fraction', paidBy: t.paidBy, source: t.source, ...(t.sourceUrl ? { sourceUrl: t.sourceUrl } : {}),
+        ...(t.incidenceQuote ? { quote: t.incidenceQuote, quoteUrl: t.incidenceSourceUrl } : {}),
       });
     }
     if (effects.permitCentsPerYear && used.permitCentsPerYear.tag !== 'owner-confirmed') {
       const p = effects.permitCentsPerYear;
       appliedLimits.push({
-        ruleId: p.ruleId, kind: 'permit_fee', label: `$${fmtMoney(p.value)}/year registration fee (${p.place})`,
+        ruleId: p.ruleId, kind: 'permit_fee', label: p.surchargeRate
+          ? `$${fmtMoney(p.value)}/year registration fee: $${fmtMoney(p.baseCents)} + ${round1(p.surchargeRate * 100)}% surcharge (${p.place})`
+          : `$${fmtMoney(p.value)}/year registration fee (${p.place})`,
         value: p.value, unit: 'cents', source: p.source, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}),
       });
     }

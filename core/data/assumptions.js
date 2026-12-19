@@ -113,6 +113,7 @@ const OCCUPANCY = { kind: 'occupancy', value: 0.75, sourceRef: 'everyspace-demo 
 const HOURS = { kind: 'units', value: 16, sourceRef: 'everyspace-demo index.html:17647 USE.hours[1] (hourly kind, 17677)' };
 const PARK_DAYS = { kind: 'units', value: 8, sourceRef: 'everyspace-demo index.html:17648 USE.parkDays[1] (parking daily, 17678)' };
 const EV_SLOW = { kind: 'units', value: 30, sourceRef: 'everyspace-demo index.html:17649 USE.evSlow[1] (slow charger default, 17679, 17696)' };
+export const LEASE_VOLUME = Object.freeze({ kind: 'units', value: 1, sourceRef: 'everyspace-demo index.html:17682 "company leases pay the same every month"' });
 const LEASE = { kind: 'units', value: 1, sourceRef: 'everyspace-demo index.html:17682 "company leases pay the same every month"' };
 const GEAR_DAYS = 5; // everyspace-demo index.html:17651 USE.gearDays[1]
 /** @param {number} season months a year, everyspace-demo index.html:17612 SEASON */

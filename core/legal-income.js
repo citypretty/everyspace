@@ -1,0 +1,333 @@
+// @ts-check
+// Legal net-income ranking (docs/revenue-method.md "Legal net income"). Pure: no I/O, `now` injected, inputs never mutated.
+//
+// What this adds on top of identifyOpportunities -> defaultInputs -> estimateOpportunity -> optimize:
+//  1. Stay length. Every nightly living space (entire home, apartment, ADU, room) also gets a 30+ day furnished option and a 12-month
+//     lease option. The three are mutually exclusive. Short-term rental rules govern stays of 30 days or less only, so the longer
+//     options carry none of their caps, taxes or fees. Landlord-tenant rules for them (rent control, eviction protection, the state
+//     rent cap) are NOT on file: their rule status is 'unknown' and says so. No monthly rent is assumed (no sourced figure is on file).
+//  2. The one question that changes legality: does the owner live here (primary residence)? 'no' turns every short-stay option that
+//     a verified rule limits to a primary residence into 'prohibited', citing that rule. null (skipped) = the caller shows both cases.
+//  3. The verified night cap is per residence, not per listing: short-stay options capped by the same place's rule share one pool
+//     of nights (an optimizer resource), so a combination can never sell more nights than the cap.
+//  4. A ranking of every option by net income, each row with its gross, the deductions applied (with sources), the cap, the
+//     confidence label and which inputs are planning defaults.
+
+import { defaultInputs, withOverrides, estimateOpportunity, isShortStay, isShortStayRule } from './revenue.js';
+import { optimize } from './optimizer.js';
+import { defaultResourceCapacity } from './opportunities.js';
+import { NO_RULES_NOTE } from './regulatory.js';
+import { JURISDICTION_DEFAULTS, JURISDICTIONS } from './data/jurisdictions.js';
+
+/** @typedef {import('./types.js').Opportunity} Opportunity */
+/** @typedef {import('./types.js').OpportunityEstimate} OpportunityEstimate */
+/** @typedef {import('./types.js').PropertyProfile} PropertyProfile */
+/** @typedef {import('./types.js').ScenarioName} ScenarioName */
+/** @typedef {'yes'|'no'|null} Residence */
+
+/** Living spaces that can be rented for a night, a month or a year. */
+export const LIVING_KEYS = Object.freeze(['entire_home', 'apartment_unit', 'adu', 'private_room']);
+export const STAY_SUFFIX = Object.freeze({ mid: '--30plus', lease: '--lease' });
+const STAY_LABEL = Object.freeze({ mid: '30+ day stays, furnished', lease: '12-month lease' });
+
+export const LONG_STAY_RULES_NOTE = 'Rules for stays over 30 days and leases (rent control, eviction protection, the state rent cap) are not on file here: check them before renting.';
+
+/** Places whose rules this repo holds as verified data, for an owner who typed no address: id, label and location. */
+export const RULE_PLACES = Object.freeze(JURISDICTION_DEFAULTS.map((d) => ({
+  id: d.id,
+  label: d.id === 'us-ca-los-angeles' ? 'City of Los Angeles' : d.id === 'us-ca-los-county-uninc' ? 'Unincorporated Los Angeles County' : d.id,
+  jurisdiction: { ...d.jurisdiction },
+})));
+
+/**
+ * The profile with the owner's chosen place of rules, when the lookup found none. Never replaces a looked-up jurisdiction.
+ * @param {PropertyProfile} profile @param {string|null|undefined} placeId @param {string} now
+ * @returns {PropertyProfile}
+ */
+export function withRulePlace(profile, placeId, now) {
+  const has = profile?.attributes?.jurisdiction && profile.attributes.jurisdiction.tag !== 'unavailable' && profile.attributes.jurisdiction.value;
+  const place = RULE_PLACES.find((p) => p.id === placeId);
+  if (has || !place) return profile;
+  return { ...profile, attributes: { ...profile.attributes, jurisdiction: { value: { ...place.jurisdiction }, tag: 'owner-confirmed', source: 'Owner', retrievedAt: now, confidence: 0.9 } } };
+}
+
+/** @param {Opportunity['feasibility']} f */
+function hasLocationRules(f) {
+  return (f?.rules ?? []).some((r) => !String(r.ruleId).startsWith('generic/') && !String(r.ruleId).startsWith('everyspace/'));
+}
+
+/**
+ * Feasibility of a 30+ day stay or a lease: the base option's rules minus those that govern only stays of 30 days or less.
+ * No verified rule on file covers the longer stays, so the status is 'unknown' with a note that says which rules were set aside and why.
+ * @param {Opportunity['feasibility']} f
+ * @returns {Opportunity['feasibility']}
+ */
+export function longStayFeasibility(f) {
+  const rules = f?.rules ?? [];
+  const setAside = rules.filter((r) => r.verified && isShortStayRule(r));
+  const kept = rules.filter((r) => !(r.verified && isShortStayRule(r)) && r.source !== 'owner');
+  const owner = rules.filter((r) => r.source === 'owner');
+  // an owner's own "no" (an HOA that bans rentals) still applies to every stay length
+  if (owner.some((r) => r.effect === 'prohibit')) return { ...f, rules: [...owner, ...kept] };
+  // the requirements that come only from the set-aside rules (read from the rule data by id) do not apply to the longer stays
+  const shortReqs = new Set(setAside.flatMap((r) => JURISDICTIONS.find((j) => j.id === r.ruleId)?.requirements ?? []));
+  const notes = [];
+  if (setAside.length) notes.push(`The short-term rental rules on file (${[...new Set(setAside.map((r) => r.place ?? r.ruleId))].join(', ')}) cover stays of 30 days or less, so their night cap, occupancy tax and fees do not apply here.`);
+  notes.push(hasLocationRules(f) ? LONG_STAY_RULES_NOTE : NO_RULES_NOTE);
+  return {
+    status: 'unknown',
+    rules: [...owner, ...kept],
+    confidence: 0,
+    requirements: (f?.requirements ?? []).filter((q) => !shortReqs.has(q)),
+    note: notes.join(' '),
+    ...(setAside.length ? { setAside: setAside.map((r) => ({ ruleId: r.ruleId, place: r.place ?? null, source: r.source ?? null, sourceUrl: r.sourceUrl ?? null })) } : {}),
+  };
+}
+
+/**
+ * Adds the 30+ day and 12-month lease options next to every nightly living space. The base option keeps its id and gains stay
+ * 'short'. The three are mutually exclusive (conflictsWith) and inherit the base's other conflicts and shared resources.
+ * @param {Opportunity[]} opps
+ * @returns {Opportunity[]} sorted by id
+ */
+export function withStayLengthOptions(opps) {
+  /** @type {Opportunity[]} */
+  const out = [];
+  const ids = new Set(opps.map((o) => o.id));
+  for (const o of opps) {
+    if (!LIVING_KEYS.includes(o.categoryKey) || o.unit !== 'night' || o.stay) { out.push(o); continue; }
+    const variants = /** @type {Array<'mid'|'lease'>} */ (['mid', 'lease']).map((stay) => `${o.id}${STAY_SUFFIX[stay]}`).filter((id) => !ids.has(id));
+    out.push({ ...o, stay: 'short', conflictsWith: [...new Set([...(o.conflictsWith ?? []), ...variants])].sort() });
+    for (const stay of /** @type {Array<'mid'|'lease'>} */ (['mid', 'lease'])) {
+      const id = `${o.id}${STAY_SUFFIX[stay]}`;
+      if (ids.has(id)) continue;
+      const siblings = [o.id, ...variants.filter((v) => v !== id)];
+      out.push({
+        ...o,
+        id,
+        baseId: o.id,
+        stay,
+        unit: 'month',
+        label: `${o.label}: ${STAY_LABEL[stay]}`,
+        // furnishing is a small setup; a lease of a space that is already there is ready now. Neither needs a short-term rental permit.
+        basis: o.basis === 'construction' ? 'construction' : stay === 'lease' ? 'existing' : 'setup',
+        feasibility: longStayFeasibility(o.feasibility),
+        conflictsWith: [...new Set([...(o.conflictsWith ?? []), ...siblings])].sort(),
+        resourceUse: { ...(o.resourceUse ?? {}) },
+        notes: [...(o.notes ?? []).filter((n) => !/permit or registration/i.test(n)),
+          ...(o.categoryKey === 'entire_home' ? ['Renting the whole home for a month or more means you live elsewhere for that time.'] : [])],
+      });
+    }
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The verified rule that limits this short-stay option to a primary residence, if any. @param {Opportunity} o */
+export function primaryResidenceRule(o) {
+  if (!isShortStay(o)) return null;
+  return (o.feasibility?.rules ?? []).find((r) => r.verified && r.params && (r.params.primaryResidenceOnly === true || r.params.post2017RequiresOwnPrimaryResidence === true)) ?? null;
+}
+
+/**
+ * Apply the owner's answer to "Do you live here?". 'no': every short-stay option a verified rule limits to a primary residence becomes
+ * prohibited, with that rule as the reason. 'yes' and null change nothing here (the caps, taxes and fees still apply).
+ * @param {Opportunity[]} opps @param {Residence} residence
+ * @returns {Opportunity[]}
+ */
+export function applyResidence(opps, residence) {
+  if (residence !== 'no') return opps;
+  return opps.map((o) => {
+    const r = primaryResidenceRule(o);
+    if (!r || o.feasibility.status === 'prohibited') return o;
+    const place = r.place ?? 'Local rules';
+    const summary = `Not permitted because you do not live here: ${place} allows short-term rental (stays of 30 days or less) only in the host's own primary residence.`;
+    return {
+      ...o,
+      feasibility: {
+        ...o.feasibility,
+        status: /** @type {const} */ ('prohibited'),
+        rules: [{ ...r, effect: /** @type {const} */ ('prohibit'), summary }, ...o.feasibility.rules.filter((x) => x.ruleId !== r.ruleId)],
+      },
+    };
+  });
+}
+
+/**
+ * The shared pool of short-stay nights per residence: one resource per place whose verified cap applies, used by each capped option
+ * by the nights it sells in the baseline scenario. Returns new opportunities (resourceUse added) and the capacities.
+ * @param {Opportunity[]} opps @param {Record<string, OpportunityEstimate>} estimates
+ * @returns {{opps: Opportunity[], capacity: Record<string, number>}}
+ */
+export function poolNightCaps(opps, estimates) {
+  /** @type {Record<string, number>} */
+  const capacity = {};
+  const out = opps.map((o) => {
+    const e = estimates[o.id];
+    const cap = e?.available ? (e.appliedLimits ?? []).find((l) => l.kind === 'annual_cap') : null;
+    const nights = e?.perUnit?.baseline?.unitsPerYear;
+    if (!cap || typeof nights !== 'number' || typeof cap.value !== 'number') return o;
+    const place = (o.feasibility?.rules ?? []).find((r) => r.ruleId === cap.ruleId)?.place ?? cap.ruleId;
+    const key = `short-term nights a year (${place})`;
+    capacity[key] = Math.min(capacity[key] ?? Infinity, cap.value);
+    return { ...o, resourceUse: { ...(o.resourceUse ?? {}), [key]: nights } };
+  });
+  return { opps: out, capacity };
+}
+
+/**
+ * One full case (one answer to "Do you live here?"): options with stay lengths, residence gating, estimates, the night pool, the best
+ * combination and the ranking. `baseOpps` are identifyOpportunities' output after the page's own filters.
+ * @param {PropertyProfile} profile
+ * @param {Opportunity[]} baseOpps
+ * @param {{now:string, residence:Residence, overrides?:Record<string, any>, goal?:import('./types.js').OwnerGoal, constraints?:import('./types.js').OwnerConstraints, scenario?:ScenarioName}} opts
+ */
+export function legalCase(profile, baseOpps, { now, residence, overrides = {}, goal = 'max_net_income', constraints = {}, scenario = 'baseline' }) {
+  const staged = applyResidence(withStayLengthOptions(baseOpps), residence);
+  /** @type {Record<string, OpportunityEstimate>} */
+  const estimates = {};
+  /** @type {string[]} */
+  const badOverrides = [];
+  for (const o of staged) {
+    let inputs = defaultInputs(o, profile);
+    const ov = overrides[o.id];
+    if (ov && Object.keys(ov).length) {
+      try { inputs = withOverrides(inputs, ov, now); } catch { badOverrides.push(o.id); }
+    }
+    estimates[o.id] = estimateOpportunity(o, inputs);
+  }
+  const { opps, capacity } = poolNightCaps(staged, estimates);
+  const resourceCapacity = { ...defaultResourceCapacity(profile), ...(constraints.resourceCapacity ?? {}), ...capacity };
+  const opt = optimize(opps, estimates, { goal, scenario, constraints: { ...constraints, resourceCapacity } });
+  return { residence, opps, estimates, opt, ranking: rankOptions(opps, estimates, { scenario }), badOverrides };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Ranking
+// ---------------------------------------------------------------------------------------------------------------------
+
+const DEFAULT_INPUT_WORDS = Object.freeze({
+  priceCents: 'price', unitsPerMonth: 'how often it is rented', platformFeeRate: 'listing-site fee', seasonality: 'busy and quiet months',
+  capacityUnitsPerMonth: 'hours available', upfrontCents: 'start-up cost',
+});
+
+/**
+ * @typedef {Object} RankDeduction
+ * @property {'listing_fee'|'occupancy_tax'|'registration'|'per_night_fee'|'cleaning'|'utilities'|'insurance'} kind
+ * @property {string} label
+ * @property {number} cents             yearly amount; for a tax paid by the guest this is what the guest pays, not subtracted
+ * @property {boolean} subtracted
+ * @property {string} source
+ * @property {string} [sourceUrl]
+ * @property {boolean} [toVerify]
+ * @property {boolean} [planningDefault]
+ */
+
+/**
+ * @typedef {Object} RankRow
+ * @property {string} id
+ * @property {string} label
+ * @property {'estimated'|'needs_input'|'not_permitted'} status
+ * @property {'allowed_with_limits'|'allowed'|'not_verified'|'unknown'|'not_permitted'} rules
+ * @property {string} rulesText
+ * @property {string|null} basis
+ * @property {number|null} grossCentsPerYear
+ * @property {number|null} netCentsPerYear
+ * @property {number|null} netLowCentsPerYear
+ * @property {number|null} netHighCentsPerYear
+ * @property {number|null} netIfTaxOnTopCentsPerYear  only when who pays the occupancy tax is to verify
+ * @property {RankDeduction[]} deductions
+ * @property {{nights:number, uncapped:number, value:number, label:string, source:string, sourceUrl?:string}|null} cap
+ * @property {string} confidenceLabel
+ * @property {string[]} defaults        plain words for each revenue input that is a planning default
+ * @property {{reason:string, source:string, sourceUrl?:string}|null} notPermitted
+ * @property {string[]} needs           input keys the owner must give before a number is shown
+ */
+
+/**
+ * Every option ranked by net income a year in `scenario`: options with a number first (highest net first, ties by id), then options
+ * waiting for an owner number, then options that are not permitted.
+ * @param {Opportunity[]} opps @param {Record<string, OpportunityEstimate>} estimates @param {{scenario?:ScenarioName}} [opts]
+ * @returns {RankRow[]}
+ */
+export function rankOptions(opps, estimates, { scenario = 'baseline' } = {}) {
+  const rows = opps.map((o) => rankRow(o, estimates[o.id], scenario));
+  const order = { estimated: 0, needs_input: 1, not_permitted: 2 };
+  return rows.sort((a, b) => order[a.status] - order[b.status]
+    || (b.netCentsPerYear ?? -Infinity) - (a.netCentsPerYear ?? -Infinity)
+    || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** @param {Opportunity} o @param {OpportunityEstimate|undefined} e @param {ScenarioName} scenario @returns {RankRow} */
+function rankRow(o, e, scenario) {
+  const f = o.feasibility;
+  const rulesKind = f.status === 'prohibited' ? 'not_permitted'
+    : f.status === 'unknown' ? 'unknown'
+      : (f.rules ?? []).some((r) => !r.verified && (r.effect !== 'require' || !/^(generic|everyspace)\//.test(String(r.ruleId)))) ? 'not_verified'
+        : f.status === 'restricted' ? 'allowed_with_limits' : 'allowed';
+  const rulesText = {
+    not_permitted: 'Not permitted here',
+    unknown: f.note ?? 'Local rules not on file for this place',
+    not_verified: 'Local rule text not verified yet: check with your city',
+    allowed_with_limits: 'Allowed with the verified limits shown',
+    allowed: 'Allowed under the verified rules on file',
+  }[rulesKind];
+  /** @type {RankRow} */
+  const row = {
+    id: o.id, label: o.label, status: 'needs_input', rules: /** @type {any} */ (rulesKind), rulesText, basis: o.basis ?? null,
+    grossCentsPerYear: null, netCentsPerYear: null, netLowCentsPerYear: null, netHighCentsPerYear: null, netIfTaxOnTopCentsPerYear: null,
+    deductions: [], cap: null, confidenceLabel: e?.confidenceLabel ?? 'low', defaults: [], notPermitted: null, needs: [],
+  };
+  if (!e) return row;
+  row.defaults = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => e.inputs[/** @type {keyof typeof e.inputs} */ (k)]?.tag === 'estimated').map(([, w]) => w);
+  if (e.prohibited) {
+    row.status = 'not_permitted';
+    row.notPermitted = { reason: e.prohibited.reason, source: e.prohibited.source, ...(e.prohibited.sourceUrl ? { sourceUrl: e.prohibited.sourceUrl } : {}) };
+    return row;
+  }
+  if (!e.available || !e.scenarios) {
+    row.needs = e.missing.filter((k) => ['priceCents', 'unitsPerMonth', 'capacityUnitsPerMonth'].includes(k));
+    return row;
+  }
+  const r = e.scenarios[scenario];
+  row.status = 'estimated';
+  row.grossCentsPerYear = r.grossCentsPerYear;
+  row.netCentsPerYear = r.noiCentsPerYear;
+  row.netLowCentsPerYear = e.scenarios.conservative.noiCentsPerYear;
+  row.netHighCentsPerYear = e.scenarios.optimistic.noiCentsPerYear;
+  const lim = (/** @type {string} */ kind) => (e.appliedLimits ?? []).find((l) => l.kind === kind);
+  const inp = e.inputs;
+  const src = (/** @type {any} */ s) => ({ source: s.source, ...(s.sourceUrl ? { sourceUrl: s.sourceUrl } : {}) });
+  if (inp.platformFeeRate.tag !== 'unavailable' && (r.platformFeeCentsPerYear ?? 0) > 0) {
+    row.deductions.push({ kind: 'listing_fee', label: `Listing-site fee (${Math.round(inp.platformFeeRate.value * 1000) / 10}%)`, cents: r.platformFeeCentsPerYear ?? 0, subtracted: true, ...src(inp.platformFeeRate), planningDefault: inp.platformFeeRate.tag === 'estimated' });
+  }
+  if (inp.taxRate.tag !== 'unavailable' && (r.occupancyTaxCentsPerYear ?? 0) > 0) {
+    const t = lim('tax_rate');
+    const borne = r.taxBorneBy;
+    row.deductions.push({
+      kind: 'occupancy_tax',
+      label: borne === 'guest' ? `Occupancy tax (${Math.round(inp.taxRate.value * 1000) / 10}%): paid by the guest on top of your price, not taken from your income`
+        : borne === 'to_verify' ? `Occupancy tax (${Math.round(inp.taxRate.value * 1000) / 10}%): taken from your income here; to verify whether it is added on top of your price instead`
+          : `Occupancy tax (${Math.round(inp.taxRate.value * 1000) / 10}%)`,
+      cents: r.occupancyTaxCentsPerYear ?? 0, subtracted: borne !== 'guest', ...(t ? { source: t.source, ...(t.sourceUrl ? { sourceUrl: t.sourceUrl } : {}) } : src(inp.taxRate)),
+      ...(borne === 'to_verify' ? { toVerify: true } : {}),
+    });
+    if (borne === 'to_verify') row.netIfTaxOnTopCentsPerYear = r.noiIfTaxOnTopCentsPerYear ?? null;
+  }
+  if (inp.permitCentsPerYear.tag !== 'unavailable' && (r.permitCentsPerYearCharged ?? 0) > 0) {
+    const p = lim('permit_fee');
+    row.deductions.push({ kind: 'registration', label: p ? p.label.replace(/^\$[\d.,]+\/year registration fee/, 'Registration fee') : 'Permit or registration fee', cents: r.permitCentsPerYearCharged ?? 0, subtracted: true, ...(p ? { source: p.source, ...(p.sourceUrl ? { sourceUrl: p.sourceUrl } : {}) } : src(inp.permitCentsPerYear)) });
+  }
+  if ((r.perNightFeeCentsPerYear ?? 0) > 0) {
+    const pn = lim('per_night_fee');
+    row.deductions.push({ kind: 'per_night_fee', label: pn?.label ?? 'Per-night fee', cents: r.perNightFeeCentsPerYear ?? 0, subtracted: true, source: pn?.source ?? 'rule', ...(pn?.sourceUrl ? { sourceUrl: pn.sourceUrl } : {}) });
+  }
+  for (const [kind, field, label, key] of /** @type {const} */ ([['cleaning', 'cleaningCentsPerMonth', 'Cleaning', 'cleaningCentsPerBooking'], ['utilities', 'utilitiesCentsPerMonth', 'Extra utilities', 'utilitiesCentsPerMonth'], ['insurance', 'insuranceCentsPerMonth', 'Extra insurance', 'insuranceCentsPerMonth']])) {
+    const m = r[field];
+    if (m > 0) row.deductions.push({ kind, label, cents: m * 12, subtracted: true, ...src(inp[key]) });
+  }
+  const c = lim('annual_cap');
+  if (c && typeof c.value === 'number') {
+    row.cap = { nights: r.unitsPerYear ?? 0, uncapped: r.uncappedUnitsPerYear ?? 0, value: c.value, label: c.label, source: c.source, ...(c.sourceUrl ? { sourceUrl: c.sourceUrl } : {}) };
+  }
+  return row;
+}

@@ -70,7 +70,7 @@
 /**
  * @typedef {Object} Feasibility
  * @property {'feasible'|'restricted'|'prohibited'|'unknown'} status
- * @property {Array<{ruleId:string, summary:string, effect:'allow'|'restrict'|'prohibit'|'require', verified:boolean, sourceUrl?:string, sourceRef?:string, source?:string, place?:string, verifiedAt?:string|null, params?:Record<string, any>}>} rules
+ * @property {Array<{ruleId:string, summary:string, effect:'allow'|'restrict'|'prohibit'|'require', verified:boolean, sourceUrl?:string, sourceRef?:string, source?:string, place?:string, verifiedAt?:string|null, params?:Record<string, any>, quote?:string}>} rules
  * @property {number} confidence  0..1; unverified rules cap this at 0.3
  * @property {string[]} requirements  e.g. 'Home-sharing registration number'
  * @property {string} [note]
@@ -95,6 +95,8 @@
  * @property {string[]} notes
  * @property {number} [quantity]       integer >= 1 (default 1): how many identical units this is offered as (several apartments, several parking spaces). The estimate, the totals and the shared-resource use scale linearly by it
  * @property {{key:string, question:string}} [quantityNeeded]  set when the quantity is unknown and must come from the owner (no quantity is assumed); the optimizer does not select it until it is given
+ * @property {'short'|'mid'|'lease'} [stay]  for living spaces: 'short' = stays of 30 days or less, 'mid' = 30+ day furnished stays, 'lease' = 12-month lease (core/legal-income.js). Absent = read from the unit
+ * @property {string} [baseId]  for a stay-length option: the id of the nightly option it is an alternative to
  */
 
 /**
@@ -132,12 +134,24 @@
  * @property {number} upfrontCents
  * @property {number|null} roi              first-year NOI / upfront; null when upfront is 0
  * @property {number|null} paybackMonths    null when NOI <= 0 or upfront is 0
+ * @property {number} [unitsPerYear]          units sold in the year, after any verified annual cap
+ * @property {number} [uncappedUnitsPerYear]  units before the cap
+ * @property {number} [platformFeeCentsPerYear]
+ * @property {number} [occupancyTaxCentsPerYear]  occupancy tax on the gross, whoever pays it (see taxBorneBy)
+ * @property {'host'|'guest'|'to_verify'|null} [taxBorneBy]  'guest': not subtracted; 'to_verify': subtracted (the lower case)
+ * @property {number} [permitCentsPerYearCharged]
+ * @property {number} [perNightFeeCentsPerYear]
+ * @property {number} [guestPaysCentsPerYear]       gross plus a guest-paid tax
+ * @property {number} [noiIfTaxOnTopCentsPerYear]  net income if a 'to_verify' tax is in fact added on top of the price
  */
 
 /**
  * @typedef {Object} AppliedLimit
  * @property {string} ruleId
  * @property {'annual_cap'|'tax_rate'|'permit_fee'|'per_night_fee'|'prohibition'} kind
+ * @property {'guest'|'to_verify'} [paidBy]  tax_rate only
+ * @property {string} [quote]                tax_rate only: the rule text that settles who pays
+ * @property {string} [quoteUrl]
  * @property {string} label
  * @property {number} [value]
  * @property {string} [unit]

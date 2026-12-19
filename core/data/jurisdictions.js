@@ -214,6 +214,11 @@ const LA_COUNTY = [
       guestsPerBedroomPlusTwo: true,
       permitCentsPerYear: 91400,
       taxRate: 0.12,
+      // Who bears the TOT, from the County's own TOT page (quote below, the same verified text as JURISDICTION_DEFAULTS): the tax is
+      // collected from the transient guest on the rent, so it is added on top of the host's price, not taken out of it.
+      taxPaidByGuest: true,
+      taxIncidenceQuote: 'property owners who use Online Hosting Platforms to rent lodging space, in unincorporated areas of the County are required to collect and remit a tax of 12% on Rent paid by Transient Guests.',
+      taxIncidenceSourceUrl: 'https://ttc.lacounty.gov/tot/',
       coastalZonesExcluded: true,
     },
     verified: true,

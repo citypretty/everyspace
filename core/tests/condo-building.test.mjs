@@ -520,8 +520,10 @@ test('quantity 1 changes no number: 80 frozen estimates from the code before thi
     const once = estimateOpportunity(c.opportunity, c.inputs);
     const explicit = estimateOpportunity({ ...c.opportunity, quantity: 1 }, c.inputs);
     for (const e of [once, explicit]) {
-      assert.deepEqual(e.scenarios, c.estimate.scenarios, c.opportunity.id);
-      assert.deepEqual(e.perUnit, c.estimate.scenarios);
+      // the figures recorded before this change are reproduced exactly; fields added later (the yearly breakdown) are not in the record
+      const legacy = (sc) => sc && Object.fromEntries(Object.entries(sc).map(([n, r]) => [n, Object.fromEntries(Object.keys(c.estimate.scenarios[n]).map((k) => [k, r[k]]))]));
+      assert.deepEqual(legacy(e.scenarios), c.estimate.scenarios, c.opportunity.id);
+      assert.deepEqual(legacy(e.perUnit), c.estimate.scenarios);
       for (const k of ['available', 'confidence', 'confidenceLabel', 'missing', 'assumptions', 'inputs', 'notIncluded', 'opportunityId']) assert.deepEqual(e[k], c.estimate[k], `${c.opportunity.id}.${k}`);
     }
   }

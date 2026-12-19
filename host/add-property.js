@@ -142,7 +142,7 @@ function readFindings(result) {
   const ideas = [];
   for (const i of Array.isArray(result?.ideas) ? result.ideas : []) {
     if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
-    ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, why: clean(i.why, 240),
+    ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, stay: i.stay === 'mid' || i.stay === 'lease' ? i.stay : null, why: clean(i.why, 240),
       lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net) });
   }
   return { facts, ideas, income: cleanIncome(result?.income) };
@@ -622,13 +622,17 @@ export function mountAddProperty(root, deps) {
     function extraNodes(idea) {
       const n = idea.net;
       if (!n) return [];
+      // the rule status in plain words (the core's own note names the city; here it is one fixed sentence per case)
+      const rulesWords = n.rules === 'unknown' ? (idea.stay === 'mid' || idea.stay === 'lease'
+        ? 'The short-term rental rules do not apply to stays over 30 days. Rules for longer stays and leases are not on file here: check them before renting.'
+        : 'Local rules are not on file for this place: check with your city before you start.') : n.rules === 'not_verified' ? 'The local rule text is not verified yet: check with your city.' : n.rulesText;
       const out = [];
       if (n.status === 'not_permitted') {
-        out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'not-permitted' }, h('strong', {}, 'Not permitted. '), n.notPermitted?.reason ?? n.rulesText, ...(n.notPermitted ? sourceOf(n.notPermitted) : [])));
+        out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'not-permitted' }, ...(/^Not permitted/i.test(n.notPermitted?.reason ?? '') ? [] : [h('strong', {}, 'Not permitted. ')]), n.notPermitted?.reason ?? n.rulesText, ...(n.notPermitted ? sourceOf(n.notPermitted) : [])));
         return out;
       }
       if (n.status === 'needs_input') {
-        out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'no-figure' }, `No figure yet: no sourced price is on file for this. ${n.rules === 'unknown' || n.rules === 'not_verified' ? n.rulesText : ''}`.trim()));
+        out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'no-figure' }, `No figure yet: no sourced price is on file for this. ${n.rules === 'unknown' || n.rules === 'not_verified' ? rulesWords : ''}`.trim()));
         return out;
       }
       const open = S.openMoney.has(idea.key);
@@ -645,12 +649,12 @@ export function mountAddProperty(root, deps) {
       if (n.netIfTaxOnTopCents !== null) list.append(h('li', {}, `Or ${dollars(n.netIfTaxOnTopCents)} if the occupancy tax is added on top of your price (to verify).`));
       const det = h('details', { class: 'ap-moneyd', 'data-ap': 'how' },
         h('summary', {}, 'How this net is worked out'), list,
-        h('p', { class: 'ap-idea-note' }, [n.rulesText, n.defaults.length ? `Planning defaults: ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
+        h('p', { class: 'ap-idea-note' }, [rulesWords, n.defaults.length ? `Planning defaults: ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
       det.open = open;
       det.addEventListener('toggle', () => { if (det.open) S.openMoney.add(idea.key); else S.openMoney.delete(idea.key); });
       out.push(det);
       const alt = n.ifNotLiving;
-      if (alt && alt.status === 'not_permitted') out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'if-not-living' }, h('strong', {}, 'If you do not live here: not permitted. '), alt.reason, ...(alt.source ? sourceOf(alt) : [])));
+      if (alt && alt.status === 'not_permitted') out.push(h('p', { class: 'ap-idea-bad', 'data-ap': 'if-not-living' }, h('strong', {}, 'If you do not live here: not permitted. '), String(alt.reason).replace(/^Not permitted because /i, 'Because '), ...(alt.source ? sourceOf(alt) : [])));
       else if (alt && alt.status === 'estimated') out.push(h('p', { class: 'ap-idea-note', 'data-ap': 'if-not-living' }, `If you do not live here: about ${dollars(alt.lowCents)} to ${dollars(alt.highCents)} a year.`));
       return out;
     }
@@ -701,7 +705,7 @@ export function mountAddProperty(root, deps) {
     const placeSelect = h('select', { id: `${id}-rules-place`, 'data-ap': 'rules-place', 'aria-describedby': `${id}-rules-place-help` });
     const placeField = h('div', { class: 'ap-field', 'data-ap': 'rules-place-field', hidden: true },
       h('label', { for: `${id}-rules-place` }, 'Which local rules apply?'), placeSelect,
-      h('p', { class: 'ap-muted', id: `${id}-rules-place-help` }, 'We could not tell the place from the address. Only these places have verified rules on file.'));
+      h('p', { class: 'ap-muted', id: `${id}-rules-place-help` }, 'The address did not tell us the place. Only these places have verified rules on file.'));
     placeSelect.addEventListener('change', () => {
       S.rulePlace = placeSelect.value;
       if (recompute()) { syncFindings(); sync(); }

@@ -6,7 +6,7 @@
 <title>Add a property: test page</title>
 <link rel="icon" href="data:,">
 <!-- For tests/host-add-property.e2e.mjs only. Mounts host/add-property.js with fake deps; nothing here talks to a real service.
-     ?case=happy|none|throws|units|few|nounits|factsonly|markup|objects|map   which fake scan answer to give
+     ?case=happy|none|throws|units|few|nounits|factsonly|markup|objects|map|maprules   which fake scan answer to give
      &gate=1      the scan waits for window.__next() between stages
      &reject=1    the first "Add property" is refused with a message
      &prefill=1   an address is handed over, with two ticked ideas outside the map case
@@ -42,7 +42,7 @@ import { mountAddProperty } from '../../host/add-property.js';
 
 const q = new URLSearchParams(location.search);
 const CASE = q.get('case') ?? 'happy';
-const map = CASE === 'map' ? await import('./add-property-map.mjs') : null;
+const map = CASE === 'map' || CASE === 'maprules' ? await import('./add-property-map.mjs') : null;
 if (map) {
   const css = document.createElement('link');
   css.rel = 'stylesheet';
@@ -93,7 +93,8 @@ async function scan(address, opts) {
   for (const s of STAGES) { opts.onProgress(s); await pause(25); }
   if (map) {
     window.__lateProgress = opts.onProgress;
-    return map.mapScan(address);
+    window.__scanAsked = [...(window.__scanAsked ?? []), { residence: opts.residence ?? null, rulePlace: opts.rulePlace ?? '' }];
+    return map.mapScan(address, { rules: CASE === 'maprules', residence: opts.residence ?? null });
   }
   if (CASE === 'throws') throw new Error('upstream 503 from the county service');
   if (CASE === 'none') return NOTHING();
@@ -123,6 +124,7 @@ const deps = {
   prefill: q.get('prefill') ? {
     address: map?.MAP_ADDRESS ?? '12 Oak St, Venice, CA 90291',
     tickedIdeaKeys: map ? [] : ['pool', 'adu', 'not_an_idea'],
+    residence: q.get('live'),
   } : null,
   onDone: async (result) => {
     window.__done.push(JSON.parse(JSON.stringify(result)));

@@ -3,6 +3,7 @@ import { measureFromGeometry } from '../../core/measure.js';
 import { createProfile, setAttribute } from '../../core/profile.js';
 import { sourced } from '../../core/provenance.js';
 import { summarizeScanProfile } from '../../estimate/quick-scan.js';
+import { RULE_PLACES } from '../../core/legal-income.js';
 
 export { summarizeScanProfile };
 export const MAP_ADDRESS = '4321 Example Ave, Los Angeles, CA 90099';
@@ -20,7 +21,8 @@ const geometry = {
   roof: { yearBuilt: 1954, propertyType: 'single_family', stories: 1, state: 'CA' },
 };
 
-export function mapScan(address = MAP_ADDRESS) {
+/** `rules`: the lookup found the City of Los Angeles (so the verified rules apply); otherwise it found no place of rules. */
+export function mapScan(address = MAP_ADDRESS, { rules = false, residence = null } = {}) {
   let profile = createProfile();
   const measured = measureFromGeometry({ ...geometry, driveway: geometry.driveway.polygon }, { now: NOW });
   const values = { property_type: 'single_family', bedrooms: 3, living_area_sqft: 1480, year_built: 1954 };
@@ -28,8 +30,9 @@ export function mapScan(address = MAP_ADDRESS) {
   for (const [key, value] of Object.entries(values)) {
     profile = setAttribute(profile, key, sourced(value, { tag: 'measured', source: 'Synthetic fixture', confidence: 1, retrievedAt: NOW }));
   }
+  if (rules) profile = setAttribute(profile, 'jurisdiction', sourced({ ...RULE_PLACES[0].jurisdiction }, { tag: 'measured', source: 'Synthetic fixture', confidence: 1, retrievedAt: NOW }));
   return { ok: true, needsUnit: null, address, parts: { street: '4321 Example Ave', city: 'Los Angeles', state: 'CA', zip: '90099' }, type: 'house',
-    ...summarizeScanProfile({ ...profile, geometry }, { type: 'house', now: NOW }) };
+    ...summarizeScanProfile({ ...profile, geometry }, { type: 'house', now: NOW, residence }) };
 }
 
 /** A deterministic image response for the exact existing photo route. */

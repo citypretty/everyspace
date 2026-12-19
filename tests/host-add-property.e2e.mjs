@@ -7,6 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser, browserName, tabKey } from './support/browser.mjs';
+import { legalIncomeView } from '../core/legal-income.js';
 import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto, viewSettled, pictureNow } from './support/add-property-map.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -80,12 +81,12 @@ const ideaCards = (scope) => scope.locator('[data-ap="idea"]').evaluateAll((els)
   range: c.querySelector('.ap-idea-range')?.textContent ?? null, ticked: c.querySelector('input').checked })));
 const css = (page, sel, prop) => page.locator(sel).first().evaluate((el, p) => getComputedStyle(el)[p], prop);
 
-// Plain owner words only: no exclamation marks, no "automatically", no promise of earnings, no data-service names, no failure wording.
-const BANNED = [/!/, /automatically/i, /will earn/i, /\b(county|openstreetmap|overpass|nominatim|google|census|zillow|mapbox|supabase|assessor|api|geocod\w*|server|503)\b/i,
+// Plain owner words only ("Los Angeles County" is a place whose rules apply, not a data service): no exclamation marks, no "automatically", no promise of earnings, no data-service names, no failure wording.
+const BANNED = [/!/, /automatically/i, /will earn/i, /(?<!Los Angeles )\b(county|openstreetmap|overpass|nominatim|google|census|zillow|mapbox|supabase|assessor|api|geocod\w*|server|503)\b/i,
   /\b(sorry|errors?|failed|failure|could not|couldn't|can't|cannot|unable|went wrong|not found|no results|nothing found|problem|oops|unavailable|invalid)\b/i];
 async function checkWords(page, where) {
   const t = (await page.locator('#mount').innerText()).replace(/\s+/g, ' ');
-  for (const re of BANNED) assert.doesNotMatch(t, re, `${where}: wording`);
+  for (const re of BANNED) assert.doesNotMatch(t, re, `${where}: wording (near "${t.slice(Math.max(0, (t.match(re)?.index ?? 0) - 70), (t.match(re)?.index ?? 0) + 40)}")`);
 }
 // Every field has a name a screen reader can say.
 async function checkLabels(page, where) {
@@ -108,7 +109,7 @@ async function checkLayout(page, where) {
   });
   assert.ok(m.sw <= m.cw, `${where}: sideways scroll (${m.sw} > ${m.cw})`);
   assert.deepEqual(m.out, [], `${where}: controls outside the page`);
-  assert.deepEqual(m.small, [], `${where}: tap targets under 44 px`);
+  assert.deepEqual(m.small, [], `${where}: tap targets under 44 px: ${m.small.join('; ')}`);
 }
 async function tabTo(page, selector, max = 40) {
   for (let i = 0; i < max; i++) {
@@ -876,6 +877,93 @@ await scenario('keyboard only: the whole happy path without a pointer', async (p
   assert.equal(done.length, 1);
   assert.deepEqual(done[0].spaces.map((s) => s.title), ['Driveway parking', 'Pool by the hour', 'Whole home']);
   assert.deepEqual(done[0].links.map((l) => [l.channel, l.kind, l.spaceRef]), [['airbnb', 'listing', browserName === 'chromium' ? 's2' : 's3'], ['vrbo', 'calendar', 's3']]);
+});
+
+// ---------------------------------------------------------------- "Do you live here?", legal net per idea, and the place of rules (same pipeline as the estimator)
+const NOW_RULES = '2026-11-29T12:00:00Z';
+const dollarsText = (cents) => '$' + Math.round(cents / 100).toLocaleString('en-US');
+const rangeOf = (cents) => `about ${dollarsText(cents.low)} to ${dollarsText(cents.high)} a year`;
+const rowOf = (L, id) => L.main.ranking.find((r) => r.id === id);
+const card = (page, key) => page.locator(`[data-ap=idea][data-key="${key}"]`);
+const extra = (page, key) => page.locator(`[data-ap=idea][data-key="${key}"]`).locator('xpath=following-sibling::*[@data-ap="idea-extra"]');
+const answer = (page, text) => page.locator('label.ap-kind', { hasText: text }).click();
+
+async function rulesScenario(page, shotName) {
+  await open(page, 'case=maprules');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  const scan = mapScan(MAP_ADDRESS, { rules: true });
+  const L = (residence) => legalIncomeView(scan.profile, { now: NOW_RULES, view: 'house', residence });
+  // not answered: the "live here" figure, with the "do not live here" case beside it
+  const yes = L('yes'), no = L('no'), skip = L(null);
+  const room = rowOf(skip, 'private_room');
+  assert.equal(await card(page, 'private_room').locator('.ap-idea-range').innerText(), rangeOf({ low: room.netLowCentsPerYear, high: room.netHighCentsPerYear }), 'the figure is the estimator pipeline\'s net range');
+  assert.match(await extra(page, 'private_room').innerText(), /If you do not live here: not permitted/i);
+  assert.equal(await page.locator('[data-ap=rules-place-field]').isVisible(), false, 'the place is known: no question about it');
+  assert.equal(await page.locator('[data-ap=rules-not-applied]').isVisible(), false);
+  // the deductions, each with its rule and source
+  await extra(page, 'private_room').locator('summary').click();
+  const how = await extra(page, 'private_room').locator('.ap-money').innerText();
+  for (const word of [/Gross \$/, /listing-site fee/i, /occupancy tax/i, /registration/i, /Net \$/]) assert.match(how, word);
+  assert.ok(await extra(page, 'private_room').locator('.ap-money a[href^="https://"]').count() >= 2, 'rules link to their sources');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${shotName}-skip.png`), fullPage: true });
+  // I do not live here: not permitted, no figure, the rule named, listed after the figures
+  await answer(page, 'No, an investment');
+  await page.waitForFunction(() => document.querySelector('[data-ap=idea][data-key=private_room]').closest('.ap-idea-wrap').querySelector('[data-ap=not-permitted]'));
+  assert.match(await extra(page, 'private_room').innerText(), /^Not permitted because you do not live here: City of Los Angeles allows short-term rental/);
+  assert.equal(await card(page, 'private_room').locator('.ap-idea-range').count(), 0, 'no figure for what is not permitted');
+  const back = rowOf(no, 'backyard');
+  assert.equal(await card(page, 'backyard').locator('.ap-idea-range').innerText(), rangeOf({ low: back.netLowCentsPerYear, high: back.netHighCentsPerYear }));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, `${shotName}-no.png`), fullPage: true });
+  // yes: the figure with no "do not live here" line
+  await answer(page, 'Yes, it is my primary residence');
+  const r2 = rowOf(yes, 'private_room');
+  await page.waitForFunction((t) => document.querySelector('[data-ap=idea][data-key=private_room] .ap-idea-range')?.textContent === t, rangeOf({ low: r2.netLowCentsPerYear, high: r2.netHighCentsPerYear }));
+  assert.equal(await extra(page, 'private_room').locator('[data-ap=if-not-living]').count(), 0);
+  // stay-length options: no figure, nothing taken off, said plainly
+  assert.match(await extra(page, 'private_room--30plus').innerText(), /No figure yet: no sourced price/);
+  assert.match(await extra(page, 'private_room--30plus').innerText(), /do not apply to stays over 30 days/);
+  assert.deepEqual((await page.evaluate(() => window.__scanAsked)).length, 1, 'answering does not scan the property again');
+  await checkWords(page, 'rules');
+  await checkLabels(page, 'rules');
+}
+await scenario('Do you live here?: the net of each idea, each deduction with its source, Not permitted where the rules say so, and the same figures as the estimator pipeline', (page) => rulesScenario(page, 'rules-1280'), { photo: (route) => mockPhoto(route) });
+await scenario('Do you live here? at 390 px: fits, 44 px targets', async (page) => {
+  await rulesScenario(page, 'rules-390');
+  await page.locator('[data-ap=photo]').evaluate((el) => el.remove()); // the photo's own buttons are checked in the photo scenarios
+  await checkLayout(page, 'rules 390');
+}, { viewport: { width: 390, height: 844 }, photo: (route) => mockPhoto(route) });
+
+await scenario('no place found: the figures say plainly that local rules were NOT applied; choosing the place applies them and the warning goes', async (page) => {
+  await open(page, 'case=map');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  const bare = mapScan(MAP_ADDRESS);
+  const without = legalIncomeView(bare.profile, { now: NOW_RULES, view: 'house' });
+  const r0 = rowOf(without, 'private_room');
+  assert.equal(await card(page, 'private_room').locator('.ap-idea-range').innerText(), rangeOf({ low: r0.netLowCentsPerYear, high: r0.netHighCentsPerYear }));
+  const warn = page.locator('[data-ap=rules-not-applied]');
+  assert.equal(await warn.isVisible(), true);
+  assert.match(await warn.innerText(), /Local rules were NOT applied to these figures/);
+  assert.equal(await page.locator('[data-ap=rules-place]').inputValue(), '');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'norules-before.png'), fullPage: true });
+  await page.locator('[data-ap=rules-place]').selectOption('us-ca-los-angeles');
+  const withPlace = legalIncomeView(bare.profile, { now: NOW_RULES, view: 'house', rulePlace: 'us-ca-los-angeles' });
+  const r1 = rowOf(withPlace, 'private_room');
+  await page.waitForFunction((t) => document.querySelector('[data-ap=idea][data-key=private_room] .ap-idea-range')?.textContent === t, rangeOf({ low: r1.netLowCentsPerYear, high: r1.netHighCentsPerYear }));
+  assert.equal(await warn.isVisible(), false);
+  assert.ok(r1.netHighCentsPerYear < r0.netHighCentsPerYear, 'the City of Los Angeles figure is lower than the unchecked one');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'norules-after.png'), fullPage: true });
+  await checkWords(page, 'no place');
+}, { photo: (route) => mockPhoto(route) });
+
+await scenario('"Do you live here?" handed over from the estimator is reused, not asked again', async (page) => {
+  await open(page, 'case=maprules&prefill=1&live=no');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  assert.equal(await page.locator('[data-ap=live-no]').isChecked(), true);
+  assert.deepEqual(await page.evaluate(() => window.__scanAsked), [{ residence: 'no', rulePlace: '' }]);
+  assert.match(await extra(page, 'private_room').innerText(), /Not permitted/);
 });
 
 await browser.close();

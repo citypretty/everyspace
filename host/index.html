@@ -442,8 +442,18 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 <script>
 'use strict';
 // ------------------------------------------------------------------ connection (public values; access is enforced by row-level security)
-const SUPABASE_URL = 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuemN3ZnZ4cGZzeWpwYmViZXZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3OTc1OTQsImV4cCI6MjExMDM3MzU5NH0.1f_cTQkLdy4_yph68M-AcTNhbEfmPtMotia-zZPoDCE';
+// Local testing only: a copy of this page served from this computer by platform/scripts/local-backend.mjs and opened with
+// ?backend=local talks to that local stand-in (same address) instead of the hosted backend. Any other address ignores it.
+const LOCAL_BACKEND = (() => {
+  try {
+    if (!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return null;
+    const want = new URLSearchParams(location.search).get('backend');
+    if (want === 'local') sessionStorage.setItem('everyspace.backend', 'local'); else if (want === 'live') sessionStorage.removeItem('everyspace.backend');
+    return sessionStorage.getItem('everyspace.backend') === 'local' ? location.origin : null;
+  } catch { return null; }
+})();
+const SUPABASE_URL = LOCAL_BACKEND ?? 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
+const ANON_KEY = LOCAL_BACKEND ? 'local-anon-key' : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuemN3ZnZ4cGZzeWpwYmViZXZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3OTc1OTQsImV4cCI6MjExMDM3MzU5NH0.1f_cTQkLdy4_yph68M-AcTNhbEfmPtMotia-zZPoDCE';
 const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY) : null; // null when the sign-in library could not load
 // Where email links (confirm, reset) send the host back: this same page, never another origin or path.
 const pageUrl = () => (location.origin && location.origin !== 'null' ? location.origin + location.pathname : location.href.split(/[?#]/)[0]);

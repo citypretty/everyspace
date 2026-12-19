@@ -1006,6 +1006,7 @@ function rankingHtml(view) {
     : rankTable(view.ranking, 'rank-main', main);
   return `<section class="card earn-rank" id="ranking" aria-labelledby="h-rank">
     <h2 id="h-rank">Every option, ranked by net income</h2>
+    ${rulesNotApplied(view) ? '<p class="small" id="rank-rules-not-applied"><strong>Local rules were NOT applied to any figure in this list.</strong> Choose the place under “Which local rules apply?” first: the order and the figures can change a lot, and some options may not be permitted.</p>' : ''}
     <p class="small muted">Baseline scenario, a year, one option at a time (some cannot run together: the best combination is above). Each row lists what was taken off and where it comes from. Costs not listed (cleaning, utilities, insurance) are not included.</p>
     ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? '<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent is on file, so they show a figure only once you enter your rent.</p>' : ''}
     ${tables}
@@ -1063,6 +1064,9 @@ function rangeOf(c) {
   const hi = summarize(c.estimates, c.opt.selected, 'optimistic').noiCentsPerYear;
   return hi > 0 ? { lo, hi } : null;
 }
+/** True while no place of rules is known (nothing looked up, none chosen): the figures carry NO local rules. */
+const rulesNotApplied = (view) => !view.placeKnown && S.rulePlace === '';
+const NOT_APPLIED_WARNING = `<div class="callout bad" role="alert" id="rules-not-applied"><p><strong>Local rules were NOT applied to this figure.</strong> In a place with short-term rental rules (the City of Los Angeles, for example) the real figure may be much lower, or not permitted at all. Choose the place under “Which local rules apply?” to check it; until then treat this number as an upper bound that may not be legal.</p><p><a href="#rules-place" data-act="focus-rules-place">Choose a place</a></p></div>`;
 function earnHeadline(view, hasNextSteps) {
   const { opps, hoaBlocked } = view;
   const caseLine = view.residenceMatters ? `<p class="small headline-case" id="earn-case">${esc(CASE_WORDS[S.residence ?? 'both'])}</p>` : '';
@@ -1074,10 +1078,11 @@ function earnHeadline(view, hasNextSteps) {
   })() : '';
   const r = rangeOf(view);
   if (r) {
-    return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}
-        <p class="headline" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}"><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
+    const unchecked = rulesNotApplied(view);
+    return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}${unchecked ? NOT_APPLIED_WARNING : ''}
+        <p class="headline${unchecked ? ' unchecked' : ''}" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${unchecked ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
         ${other}
-        <p class="small muted">After the costs and local rules we could count.</p>`;
+        <p class="small muted">${unchecked ? 'After listing-site fees only. No local night cap, tax, fee or residence rule is included.' : 'After the costs and local rules we could count.'}</p>`;
   }
   if (hoaBlocked) {
     return `<p class="headline none" id="earn-headline" data-empty="true">No options fit your HOA's rules yet.</p>
@@ -1405,6 +1410,7 @@ document.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-act]');
   if (!b) return;
   const act = b.dataset.act;
+  if (act === 'focus-rules-place') { ev.preventDefault(); const sel = document.getElementById('rules-place'); if (sel) { sel.scrollIntoView({ block: 'center' }); sel.focus(); } return; }
   if (act === 'next-earn') { if (!els.next.disabled) showEarn(true); return; }
   if (act === 'back-property') {
     ev.preventDefault();

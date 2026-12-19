@@ -541,3 +541,9 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
   table.rank caption { display: block; width: 100%; }
   table.rank tbody th { min-width: 0; }
 }
+
+/* a headline figure with no local rules applied must not read as a result */
+.earn-total .headline.unchecked strong { color: var(--warn); font-size: clamp(1.5rem, 6vw, 2.25rem); text-decoration: line-through; text-decoration-thickness: 2px; }
+#rules-not-applied { margin: 8px 0 4px; }
+#rules-not-applied p { margin: 0 0 6px; }
+#rules-not-applied a { font-weight: 700; }

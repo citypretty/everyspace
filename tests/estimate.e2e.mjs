@@ -471,6 +471,23 @@ await scenario('nothing found: one sentence, empty list, owner basics still give
   const p = owner(r.profile, [['property_type', 'single_family'], ['bedrooms', 3], ['yard_area_sqft', 800], ['pool_present', true], ['parking_spaces', 2], ['garage_present', true]]);
   const core = corePipeline(p);
   await assertMatchesCore(page, core, 'manual');
+  // no place of rules chosen: the headline says plainly that local rules were NOT applied, and asks for the place (figures unchanged)
+  const warn = page.locator('#rules-not-applied');
+  assert.equal(await warn.count(), 1, 'manual entry with no place chosen: the warning is on the page');
+  assert.match(await text(page, '#rules-not-applied'), /Local rules were NOT applied to this figure.*much lower, or not permitted.*Choose the place/s);
+  assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), 'false');
+  assert.match(await text(page, '#rank-rules-not-applied'), /Local rules were NOT applied to any figure/);
+  const uncheckedHigh = Number(await page.getAttribute('#earn-headline', 'data-high-cents'));
+  if (process.env.ES_SHOTS) await page.screenshot({ path: `${process.env.ES_SHOTS}/manual-not-chosen-${process.env.ES_TAG ?? 'x'}.png`, fullPage: true });
+  await page.selectOption('#rules-place', 'us-ca-los-angeles');
+  await page.waitForFunction(() => !document.querySelector('#rules-not-applied'));
+  assert.equal(await page.getAttribute('#earn-headline', 'data-rules-applied'), null);
+  assert.ok(Number(await page.getAttribute('#earn-headline', 'data-high-cents')) < uncheckedHigh, 'with the City of Los Angeles chosen the figure is lower');
+  await page.selectOption('#rules-place', 'other');
+  assert.equal(await page.locator('#rules-not-applied').count(), 0, '"Somewhere else" is a stated choice: the old note applies, no unchecked-figure warning');
+  await page.selectOption('#rules-place', '');
+  await page.waitForSelector('#rules-not-applied');
+  await assertMatchesCore(page, core, 'manual (back to not chosen)');
   for (const k of ['pool', 'backyard', 'private_room', 'garage_storage', 'parking_spot']) assert.equal(await page.locator(`[data-opp-card="${k}"]`).count(), 1, k);
   // a yard of 0 removes yard ideas
   await toProperty(page);

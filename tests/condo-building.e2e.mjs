@@ -18,6 +18,7 @@ import { parseUnit, withUnit, sameAddress, CONDO_FACTS, BUILDING_FACTS, LAND_FAC
 import { identifyOpportunities as realIdentify, defaultResourceCapacity } from '../core/opportunities.js';
 import { defaultInputs, estimateOpportunity as realEstimate, summarize } from '../core/revenue.js';
 import { optimize } from '../core/optimizer.js';
+import { legalCase } from '../core/legal-income.js';
 import { toSourcedProfile } from '../core/property-profile.js';
 import { applyOwnerCorrection, setAttribute } from '../core/profile.js';
 import { sourced } from '../core/provenance.js';
@@ -178,10 +179,9 @@ function expected(place, { opts = {}, owner = {} } = {}) {
   for (const [k, v] of Object.entries(owner)) profile = applyOwnerCorrection(profile, k, v, now);
   const opps = (process.env.MF_DOUBLE_EARNINGS ? withQuantity(realIdentify) : realIdentify)(profile, { now, includeInvestmentIdeas: false });
   const est = process.env.MF_DOUBLE_EARNINGS ? withPerUnit(realEstimate) : realEstimate;
-  const estimates = {};
-  for (const o of opps) estimates[o.id] = est(o, defaultInputs(o, profile));
-  const opt = optimize(opps, estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
-  return { opps, estimates, opt, byId: Object.fromEntries(opps.map((o) => [o.id, o])) };
+  // the page's own pipeline (core/legal-income.js), "you live here" case (what the cards show when the question is not answered)
+  const c = legalCase(profile, opps, { now, residence: 'yes', goal: 'max_net_income', scenario: 'baseline', estimate: est, constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
+  return { opps: c.opps, estimates: c.estimates, opt: c.opt, byId: Object.fromEntries(c.opps.map((o) => [o.id, o])) };
 }
 
 console.log('condo and building e2e');

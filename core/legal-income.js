@@ -181,7 +181,7 @@ export function poolNightCaps(opps, estimates) {
  * @param {Opportunity[]} baseOpps
  * @param {{now:string, residence:Residence, overrides?:Record<string, any>, goal?:import('./types.js').OwnerGoal, constraints?:import('./types.js').OwnerConstraints, scenario?:ScenarioName}} opts
  */
-export function legalCase(profile, baseOpps, { now, residence, overrides = {}, goal = 'max_net_income', constraints = {}, scenario = 'baseline' }) {
+export function legalCase(profile, baseOpps, { now, residence, overrides = {}, goal = 'max_net_income', constraints = {}, scenario = 'baseline', estimate = estimateOpportunity }) {
   const staged = applyResidence(withStayLengthOptions(baseOpps), residence);
   /** @type {Record<string, OpportunityEstimate>} */
   const estimates = {};
@@ -193,7 +193,7 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
     if (ov && Object.keys(ov).length) {
       try { inputs = withOverrides(inputs, ov, now); } catch { badOverrides.push(o.id); }
     }
-    estimates[o.id] = estimateOpportunity(o, inputs);
+    estimates[o.id] = estimate(o, inputs);
   }
   const { opps, capacity } = poolNightCaps(staged, estimates);
   const resourceCapacity = { ...defaultResourceCapacity(profile), ...(constraints.resourceCapacity ?? {}), ...capacity };

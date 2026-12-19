@@ -12,6 +12,7 @@ import { applyOwnerCorrection } from '../core/profile.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize } from '../core/revenue.js';
 import { optimize } from '../core/optimizer.js';
+import { legalCase } from '../core/legal-income.js';
 import { runCountyPath, settleProfile } from '../estimate/county-path.js';
 import { overtureServer, OVERTURE_REAL } from '../core/tests/fixtures/providers/overture-mock.mjs';
 
@@ -69,17 +70,12 @@ const NOW = new Date().toISOString();
 async function coreProfile(address, extra = {}) {
   return resolveAddress(address, { fetch: nodeFetch, now: NOW, geocoders: BROWSER_GEOCODERS, sleep: async () => {}, nowMs: () => Date.now(), ...extra });
 }
-function corePipeline(profile, { overrides = {}, includeInvestmentIdeas = false, goal = 'max_net_income', constraints = {} } = {}) {
+// the page's own pipeline (core/legal-income.js); "Do you live here?" not answered: the cards show the "you live here" case
+function corePipeline(profile, { overrides = {}, includeInvestmentIdeas = false, goal = 'max_net_income', constraints = {}, residence = 'yes' } = {}) {
   const now = new Date().toISOString();
-  const opps = identifyOpportunities(profile, { now, includeInvestmentIdeas });
-  const estimates = {};
-  for (const o of opps) {
-    let inputs = defaultInputs(o, profile);
-    if (overrides[o.id]) inputs = withOverrides(inputs, overrides[o.id], now);
-    estimates[o.id] = estimateOpportunity(o, inputs);
-  }
-  const opt = optimize(opps, estimates, { goal, scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile), ...constraints } });
-  return { opps, estimates, opt };
+  const base = identifyOpportunities(profile, { now, includeInvestmentIdeas });
+  const c = legalCase(profile, base, { now, residence, overrides, goal, scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile), ...constraints } });
+  return { opps: c.opps, estimates: c.estimates, opt: c.opt, ranking: c.ranking };
 }
 const owner = (p, pairs) => pairs.reduce((acc, [k, v]) => applyOwnerCorrection(acc, k, v, NOW), p);
 const usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
@@ -273,7 +269,7 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   const body = (await page.locator('body').innerText()).toLowerCase();
   assert.equal(/you will (earn|make|get)/.test(body), false, '"you will earn" never appears');
   assert.match(body, /could|estimate|planning/);
-  for (const o of core.opps) {
+  for (const o of core.opps.filter((x) => core.estimates[x.id].available)) { // a 30+ day or lease option waits for the owner's rent: no table
     const heads = await page.locator(`[data-scen-table="${o.id}"] thead th`).allInnerTexts();
     assert.deepEqual(heads.map((h) => h.toLowerCase()), ['net income', 'conservative', 'baseline', 'optimistic'], o.id);
   }
@@ -342,7 +338,7 @@ await scenario('combination: caution by default, naive-vs-real sentence, goal ch
   await page.waitForFunction(() => document.querySelector('#rules-caution')?.innerText.includes('Confirm the rules for any use with your city'));
   assert.deepEqual(await sel(), labelsOf(corePipeline(r.profile, { constraints: { allowUnknownRegulatory: false } }).opt, byId));
   await page.uncheck('#only-known');
-  await page.waitForFunction(() => document.querySelector('#rules-caution')?.innerText.includes('Local rules were not checked'));
+  await page.waitForFunction(() => document.querySelector('#rules-caution')?.innerText.includes('were not checked for the uses listed here'));
   assert.equal(await page.getByRole('link', { name: 'Already renting? Manage your spaces in the Host Console' }).count(), 1);
 });
 

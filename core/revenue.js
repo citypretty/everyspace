@@ -171,7 +171,7 @@ const sourcedPermit = (r) => mk(r.value, 'cents', {
     : `$${fmtMoney(r.value)}/year verified registration fee (${r.place})`,
 });
 
-export const NO_RENT_NOTE = 'Not available yet: no sourced monthly rent for this area is on file. Enter what you would charge to rank it';
+export const NO_RENT_NOTE = 'No figure yet: no sourced monthly rent for this area is on file. Enter what you would charge to rank it';
 
 /** Units that are stays of 30 days or less. A month or longer is a 30+ day stay. */
 const SHORT_STAY_UNITS = new Set(['night', 'day', 'week']);

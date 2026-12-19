@@ -999,7 +999,7 @@ function rankTable(rows, id, caption) {
       if (r.cap) items.unshift(`<li data-deduction="cap">${esc(r.cap.label)}: ${nf.format(r.cap.nights)} of ${nf.format(r.cap.uncapped)} nights ${sourceLink(r.cap)}</li>`);
       off = items.length ? `<ul class="plain">${items.join('')}</ul>` : '<span class="muted">Nothing counted</span>';
     } else if (r.status === 'needs_input') {
-      net = '<span class="muted">Not available yet</span>';
+      net = '<span class="muted">No figure yet</span>';
       gross = '<span class="muted">—</span>';
       off = `<span class="muted">${r.needs.includes('priceCents') ? 'No sourced price is on file: enter what you would charge' : 'Needs your numbers'} (see What to do next)</span>`;
     } else {

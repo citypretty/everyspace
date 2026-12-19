@@ -7,8 +7,7 @@ import { scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js
 import { measureFromGeometry } from '../measure.js';
 import { runCountyPath, settleProfile } from '../../estimate/county-path.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../opportunities.js';
-import { defaultInputs, estimateOpportunity } from '../revenue.js';
-import { optimize } from '../optimizer.js';
+import { legalIncomeView } from '../legal-income.js';
 
 const NOW = '2026-11-27T12:00:00Z';
 const SFR = '4321 Example Ave, Los Angeles, CA 90099';
@@ -43,16 +42,14 @@ function world(kind) {
   return f;
 }
 
-/** The same figures straight from /core: the lookup settled, then compute()'s steps with the default goal and no owner changes. */
-async function direct(address, kind, queryOpts) {
+/** The same figures straight from /core: the lookup settled, then the one legal-income pipeline the estimator page calls too. */
+async function direct(address, kind, queryOpts, answers = {}) {
   const c = await runCountyPath(address, { fetch: world(kind), now: NOW, ...(queryOpts ? { queryOpts } : {}) });
   assert.equal(c.kind, 'ok');
   const profile = await settleProfile(c);
   const outlines = await c.pending.find((part) => part.part === 'buildings').promise;
-  const opps = identifyOpportunities(profile, { now: NOW, includeInvestmentIdeas: false });
-  const estimates = Object.fromEntries(opps.map((o) => [o.id, estimateOpportunity(o, defaultInputs(o, profile))]));
-  const opt = optimize(opps, estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
-  return { profile, geometry: outlines.geometry, opps, estimates, opt };
+  const L = legalIncomeView(profile, { now: NOW, view: answers.view ?? null, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '' });
+  return { profile, geometry: outlines.geometry, L };
 }
 
 /** Every number written in a text ("2,800", "1.5"), as numbers. */
@@ -96,7 +93,7 @@ test('a scan returns the settled profile and the measured geometry for the photo
   const { profile, geometry } = await direct(SFR, 'sfr');
   assert.ok(geometry.parcel && geometry.buildings.length, 'the lookup supplied outlines');
   assert.deepEqual(r.profile, { ...profile, geometry });
-  assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }), { profile: r.profile, facts: r.facts, ideas: r.ideas });
+  assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }), { profile: r.profile, facts: r.facts, ideas: r.ideas, income: r.income });
 });
 
 test('edited geometry values can rebuild facts and ranges, with the looked-up profile available for Reset', async () => {
@@ -113,11 +110,11 @@ test('edited geometry values can rebuild facts and ranges, with the looked-up pr
   assert.equal(fact(changed, 'lot_area_sqft').tag, 'owner-confirmed');
   assert.equal(changed.profile.geometry, r.profile.geometry);
   assert.deepEqual(fact(changed, 'bedrooms'), fact(r, 'bedrooms'));
+  const L = legalIncomeView(changed.profile, { now: NOW, view: r.type });
   for (const idea of changed.ideas) {
-    const opp = identifyOpportunities(changed.profile, { now: NOW }).find((o) => o.id === idea.key);
-    const expected = estimateOpportunity(opp, defaultInputs(opp, changed.profile));
-    assert.equal(idea.lowCents, expected.available ? expected.scenarios.conservative.noiCentsPerYear : null, idea.key);
-    assert.equal(idea.highCents, expected.available ? expected.scenarios.optimistic.noiCentsPerYear : null, idea.key);
+    const row = L.main.ranking.find((x) => x.id === idea.key);
+    assert.equal(idea.lowCents, row.status === 'estimated' ? row.netLowCentsPerYear : null, idea.key);
+    assert.equal(idea.highCents, row.status === 'estimated' ? row.netHighCentsPerYear : null, idea.key);
   }
   assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }).facts, r.facts);
 });
@@ -130,26 +127,27 @@ test('a measured zero usable front yard is shown, while missing usable front yar
   assert.ok(!summarizeScanProfile({ ...r.profile, attributes }, { type: r.type, now: NOW }).facts.some((f) => f.key === 'usable_front_yard_sqft'));
 });
 
-test('a house: ideas are the estimator\'s figures to the cent, sorted easy first, then highest range, then label; no permit or building work', async () => {
+test('a house: ideas are the estimator\'s legal net figures to the cent, easy first, then highest range, then label; no permit or building work', async () => {
   const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
-  const { opps, estimates, opt } = await direct(SFR, 'sfr');
-  const invest = new Set(opt.investments);
+  const { L } = await direct(SFR, 'sfr', undefined, { view: 'house' });
+  const invest = new Set(L.main.opt.investments);
   assert.ok(invest.size >= 1, 'the fixture has permit / building-work ideas (entire home, rooftop solar) to leave out');
-  const expected = opps.filter((o) => !invest.has(o.id));
+  const expected = L.main.opps.filter((o) => !invest.has(o.id));
   assert.deepEqual(r.ideas.map((i) => i.key).sort(), expected.map((o) => o.id).sort());
   for (const i of r.ideas) {
-    const e = estimates[i.key];
-    assert.equal(i.lowCents, e.available ? e.scenarios.conservative.noiCentsPerYear : null, i.key);
-    assert.equal(i.highCents, e.available ? e.scenarios.optimistic.noiCentsPerYear : null, i.key);
-    const o = opps.find((x) => x.id === i.key);
+    const row = L.main.ranking.find((x) => x.id === i.key);
+    assert.equal(i.lowCents, row.status === 'estimated' ? row.netLowCentsPerYear : null, i.key);
+    assert.equal(i.highCents, row.status === 'estimated' ? row.netHighCentsPerYear : null, i.key);
+    const o = L.main.opps.find((x) => x.id === i.key);
     assert.equal(i.basis, o.basis); assert.equal(i.label, o.label); assert.equal(i.easy, o.basis === 'existing' || o.basis === 'setup');
     assert.ok(!['permit', 'construction'].includes(i.basis), i.key);
     assert.ok(!invest.has(i.key), i.key);
   }
-  assert.ok(r.ideas.length >= 2 && r.ideas.every((i) => Number.isInteger(i.highCents)));
+  assert.ok(r.ideas.filter((i) => i.highCents !== null).length >= 2 && r.ideas.every((i) => i.highCents === null || Number.isInteger(i.highCents)));
   for (let k = 1; k < r.ideas.length; k++) {
     const a = r.ideas[k - 1], b = r.ideas[k];
-    const ok = (a.easy && !b.easy) || (a.easy === b.easy && ((a.highCents ?? -Infinity) > (b.highCents ?? -Infinity) || ((a.highCents ?? -Infinity) === (b.highCents ?? -Infinity) && a.label <= b.label)));
+    const np = (x) => (x.net?.status === 'not_permitted' ? 1 : 0);
+    const ok = (a.easy && !b.easy) || (a.easy === b.easy && (np(a) < np(b) || (np(a) === np(b) && ((a.highCents ?? -Infinity) > (b.highCents ?? -Infinity) || ((a.highCents ?? -Infinity) === (b.highCents ?? -Infinity) && a.label <= b.label)))));
     assert.ok(ok, `${a.key} before ${b.key}`);
   }
   assert.equal(r.ideas.find((i) => i.key === 'private_room').why, 'The records show 3 bedrooms.');

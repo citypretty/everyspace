@@ -15,7 +15,7 @@
 
 import { defaultInputs, withOverrides, estimateOpportunity, isShortStay, isShortStayRule } from './revenue.js';
 import { optimize } from './optimizer.js';
-import { defaultResourceCapacity } from './opportunities.js';
+import { defaultResourceCapacity, identifyOpportunities } from './opportunities.js';
 import { NO_RULES_NOTE } from './regulatory.js';
 import { JURISDICTION_DEFAULTS, JURISDICTIONS } from './data/jurisdictions.js';
 
@@ -199,6 +199,48 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
   const resourceCapacity = { ...defaultResourceCapacity(profile), ...(constraints.resourceCapacity ?? {}), ...capacity };
   const opt = optimize(opps, estimates, { goal, scenario, constraints: { ...constraints, resourceCapacity } });
   return { residence, opps, estimates, opt, ranking: rankOptions(opps, estimates, { scenario }), badOverrides };
+}
+
+/** The option that rents out the units of a building: it needs the owner's "how many units could you offer". @param {Opportunity} o */
+export function isUnitOption(o) { return Boolean(o.quantityNeeded) || o.id === 'apartment_unit' || o.quantityKind === 'units'; }
+
+const hasAttr = (/** @type {any} */ a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
+
+/**
+ * The one pipeline behind every legal net-income figure shown to an owner (the estimator page and the Host Console quick scan both
+ * call this, so they cannot disagree): the chosen place of rules, the options for this kind of property, the HOA and
+ * building-unit holds, stay lengths, "Do you live here?", caps, taxes, fees and the ranking. Pure; `now` injected.
+ * @param {PropertyProfile} profile the looked-up (or typed) profile, before the owner's chosen place of rules
+ * @param {{now:string, view?:string|null, residence?:Residence, rulePlace?:string|null, overrides?:Record<string, any>,
+ *   goal?:import('./types.js').OwnerGoal, includeInvestments?:boolean, onlyKnownRules?:boolean, noStrangers?:boolean, maxUpfrontCents?:number|null,
+ *   scenario?:ScenarioName}} opts
+ */
+export function legalIncomeView(profile, { now, view = null, residence = null, rulePlace = '', overrides = {}, goal = 'max_net_income', includeInvestments = false,
+  onlyKnownRules = false, noStrangers = false, maxUpfrontCents = null, scenario = 'baseline' }) {
+  const withPlace = withRulePlace(profile, rulePlace, now);
+  let opps = identifyOpportunities(withPlace, { now, includeInvestmentIdeas: includeInvestments });
+  const allOpps = opps;
+  const hoa = hasAttr(withPlace.attributes.hoa_allows_rentals) ? withPlace.attributes.hoa_allows_rentals.value : null;
+  // a condo whose HOA does not allow rentals: those options are ruled out; a building owner who has not said how many units they could
+  // offer: the unit option waits for that one answer instead of showing a number
+  const hoaBlocked = view === 'condo' && hoa === 'no';
+  if (hoaBlocked) opps = [];
+  const unitsSaid = hasAttr(withPlace.attributes.units_available_to_rent);
+  const hold = view === 'building' && !unitsSaid ? opps.filter(isUnitOption) : [];
+  if (hold.length) opps = opps.filter((o) => !isUnitOption(o));
+  if (view === 'building' && unitsSaid && withPlace.attributes.units_available_to_rent.value === 0) opps = opps.filter((o) => !isUnitOption(o));
+  /** @type {import('./types.js').OwnerConstraints} */
+  const constraints = { allowUnknownRegulatory: !onlyKnownRules, resourceCapacity: defaultResourceCapacity(withPlace) };
+  if (noStrangers) constraints.noStrangersInHome = true;
+  if (typeof maxUpfrontCents === 'number' && Number.isFinite(maxUpfrontCents) && maxUpfrontCents >= 0) constraints.maxUpfrontCents = maxUpfrontCents;
+  // Not answered: the "you live here" case in full and the "you do not live here" case beside it.
+  const caseOf = (/** @type {Residence} */ r) => legalCase(withPlace, opps, { now, residence: r, overrides, goal, scenario, constraints });
+  const main = caseOf(residence === 'no' ? 'no' : 'yes');
+  const residenceMatters = main.opps.some((o) => primaryResidenceRule(o));
+  const other = residence === null && residenceMatters ? caseOf('no') : null;
+  const places = [...new Set(main.opps.flatMap((o) => (o.feasibility.rules ?? []).filter((r) => r.verified && r.place).map((r) => r.place)))];
+  const placeKnown = hasAttr(profile.attributes.jurisdiction);
+  return { profile: withPlace, allOpps, opps: main.opps, hoa, hoaBlocked, hold, main, other, residenceMatters, places, placeKnown };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

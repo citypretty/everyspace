@@ -8,10 +8,9 @@ import { runCountyPath, runOlderPath, sessionFetch, mergeProfile } from './count
 import { attachAddressSuggest, getPickedLocation, setPickedLocation } from './address-suggest.js';
 import { createProfile } from '../core/profile.js';
 import { confidenceLabel } from '../core/provenance.js';
-import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
-import { legalCase, withRulePlace, RULE_PLACES, primaryResidenceRule } from '../core/legal-income.js';
+import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
 import { initLotMap } from './lot-map.js';
@@ -446,37 +445,19 @@ let countedRun = -1; // one anonymous count per estimate shown, never per edit
 function compute() {
   const now = nowIso();
   // an owner with no looked-up place (typed details themselves) may say which verified rules apply; a looked-up place always wins
-  const profile = withRulePlace(S.profile, S.rulePlace, now);
-  let opps = identifyOpportunities(profile, { now, includeInvestmentIdeas: S.includeInvestments });
-  if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(opps.map((o) => o.categoryKey)); }
   const view = viewNow().view;
-  const hoa = hasValue(profile.attributes.hoa_allows_rentals) ? profile.attributes.hoa_allows_rentals.value : null;
-  // a condo whose HOA does not allow rentals: those options are ruled out (said once on the page); a building owner who has not
-  // said how many units they could offer: the unit option waits for that one answer instead of showing a number
-  const hoaBlocked = view === 'condo' && hoa === 'no';
-  if (hoaBlocked) opps = [];
-  const unitsSaid = hasValue(profile.attributes.units_available_to_rent);
-  const hold = view === 'building' && !unitsSaid ? opps.filter(isUnitOption) : [];
-  if (hold.length) opps = opps.filter((o) => !isUnitOption(o));
-  if (view === 'building' && unitsSaid && profile.attributes.units_available_to_rent.value === 0) opps = opps.filter((o) => !isUnitOption(o));
-  const constraints = { allowUnknownRegulatory: !S.onlyKnownRules, resourceCapacity: defaultResourceCapacity(profile) };
-  if (S.noStrangers) constraints.noStrangersInHome = true;
   const mu = parseFloat(S.maxUpfront);
-  if (S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0) constraints.maxUpfrontCents = Math.round(mu * 100); // dollars typed by the owner -> cents
-  // all numbers come from core/legal-income.js: stay lengths, "Do you live here?", the verified caps, taxes and fees, the ranking.
-  // Not answered: the page shows the "you live here" case in full and the "you do not live here" case beside it.
-  const caseOf = (residence) => legalCase(profile, opps, { now, residence, overrides: S.overrides, goal: S.goal, scenario: 'baseline', constraints });
-  const main = caseOf(S.residence === 'no' ? 'no' : 'yes');
+  // all numbers come from core/legal-income.js (the same call the Host Console quick scan makes): stay lengths, "Do you live here?",
+  // the verified caps, taxes and fees, the ranking. Not answered: the "you live here" case in full and the "you do not live here" case beside it.
+  const L = legalIncomeView(S.profile, { now, view, residence: S.residence === 'no' ? 'no' : S.residence === 'yes' ? 'yes' : null, rulePlace: S.rulePlace, overrides: S.overrides, goal: S.goal,
+    includeInvestments: S.includeInvestments, onlyKnownRules: S.onlyKnownRules, noStrangers: S.noStrangers,
+    maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null }); // dollars typed by the owner -> cents
+  if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(L.allOpps.map((o) => o.categoryKey)); }
+  const main = L.main;
   for (const id of main.badOverrides) { S.error = 'That value could not be used. Check it and try again.'; delete S.overrides[id]; }
-  const residenceMatters = main.opps.some((o) => primaryResidenceRule(o));
-  const other = S.residence === null && residenceMatters ? caseOf('no') : null;
   const byId = Object.fromEntries(main.opps.map((o) => [o.id, o]));
-  const places = [...new Set(main.opps.flatMap((o) => (o.feasibility.rules ?? []).filter((r) => r.verified && r.place).map((r) => r.place)))];
-  const placeKnown = hasValue(S.profile.attributes.jurisdiction);
-  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa, hoaBlocked, hold, other, residenceMatters, places, placeKnown };
+  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown };
 }
-/** The option that rents out the units of a building: it needs the owner's "how many units could you offer". */
-function isUnitOption(o) { return Boolean(o.quantityNeeded) || o.id === 'apartment_unit' || o.quantityKind === 'units'; }
 
 // ---------------------------------------------------------------------------------------------------------------
 // rendering. Every render keeps focus where it was and keeps text the owner is typing (late values never overwrite it).

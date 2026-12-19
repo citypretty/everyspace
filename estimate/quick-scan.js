@@ -4,9 +4,7 @@
 // No DOM, no storage. The only global used is `fetch`, and only when `deps.fetch` is not given.
 import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile } from './county-path.js';
 import { createProfile } from '../core/profile.js';
-import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
-import { defaultInputs, estimateOpportunity } from '../core/revenue.js';
-import { optimize } from '../core/optimizer.js';
+import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
@@ -53,7 +51,7 @@ const reasonOf = (signal) => signal?.reason ?? abortError();
 
 /**
  * @param {string} address what the owner typed or picked
- * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal }} [deps]
+ * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal, residence?: 'yes'|'no'|null, rulePlace?: string }} [deps]
  * @returns {Promise<ScanResult>}
  */
 export async function scanProperty(address, deps = {}) {
@@ -134,7 +132,7 @@ async function run(address, deps, signal) {
 
     progress.to(4);
     const type = viewNow(settled, ownerType, unit);
-    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now });
+    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '' });
     progress.end();
     const a = findings.profile.attributes.address;
     const addr = hasValue(a) ? String(a.value) : typedText;
@@ -152,10 +150,11 @@ async function run(address, deps, signal) {
  * @param {ScanProfile} base
  * @param {{type?: ScanResult['type'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
  */
-export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString() } = {}) {
+export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '' } = {}) {
   const profile = { ...mergeProfile(base, {}, owner, now), geometry: base.geometry ?? null };
   const facts = factsOf(profile);
-  return { profile, facts, ideas: ideasOf(profile, type, facts, now) };
+  const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '');
+  return { profile, facts, ideas, income };
 }
 
 /** Steps in order: each one started (done:false) and ended (done:true) once; moving on ends the open one first. */
@@ -255,40 +254,56 @@ function whyOf(f) {
 }
 
 /**
- * The estimator's compute() with its defaults (goal "most net income", no investment ideas, no owner changes, unknown local rules allowed),
- * then every idea it shows outside the "needs a permit or building work" group.
+ * What the page shows for each way to earn: the same pipeline as the estimator page (core/legal-income.js legalIncomeView, with its
+ * defaults: goal "most net income", no investment ideas, no owner changes, unknown local rules allowed), then every idea it shows
+ * outside the "needs a permit or building work" group. `residence` is the owner's answer to "Do you live here?" (null = not answered:
+ * the "you live here" figure is shown with the "you do not live here" figure beside it). `rulePlace` is a place the owner chose when
+ * the lookup found none.
  */
-function ideasOf(profile, view, facts, now) {
+function incomeOf(profile, view, facts, now, residence, rulePlace) {
+  const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
   try {
-    let opps = identifyOpportunities(profile, { now, includeInvestmentIdeas: false });
-    const hoa = hasValue(profile.attributes.hoa_allows_rentals) ? profile.attributes.hoa_allows_rentals.value : null;
-    if (view === 'condo' && hoa === 'no') opps = [];
-    const unitsSaid = hasValue(profile.attributes.units_available_to_rent);
-    const hold = view === 'building' && !unitsSaid ? opps.filter(isUnitOption) : [];
-    if (hold.length) opps = opps.filter((o) => !isUnitOption(o));
-    if (view === 'building' && unitsSaid && profile.attributes.units_available_to_rent.value === 0) opps = opps.filter((o) => !isUnitOption(o));
-    const estimates = {};
-    for (const o of opps) estimates[o.id] = estimateOpportunity(o, defaultInputs(o, profile));
-    const opt = optimize(opps, estimates, { goal: 'max_net_income', scenario: 'baseline', constraints: { allowUnknownRegulatory: true, resourceCapacity: defaultResourceCapacity(profile) } });
-    const invest = new Set(opt.investments);
+    const L = legalIncomeView(profile, { now, view, residence, rulePlace });
+    const invest = new Set(L.main.opt.investments);
     const byKey = new Map(facts.map((f) => [f.key, f]));
-    const idea = (o, e) => {
+    const otherRows = L.other ? new Map(L.other.ranking.map((r) => [r.id, r])) : null;
+    const rowById = new Map(L.main.ranking.map((r) => [r.id, r]));
+    const idea = (o) => {
+      const r = rowById.get(o.id);
       const f = facts.find((x) => (o.evidence ?? []).includes(x.key) && whyOf(x))
-        ?? (WHY_FALLBACK[o.id] ?? []).map((k) => byKey.get(k)).find((x) => x && whyOf(x));
-      const range = e && e.available && e.scenarios;
-      return { key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis),
-        lowCents: range ? e.scenarios.conservative.noiCentsPerYear : null, highCents: range ? e.scenarios.optimistic.noiCentsPerYear : null,
-        why: f ? whyOf(byKey.get(f.key)) : '' };
+        ?? (WHY_FALLBACK[o.baseId ?? o.id] ?? []).map((k) => byKey.get(k)).find((x) => x && whyOf(x));
+      return { key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null,
+        lowCents: r?.status === 'estimated' ? r.netLowCentsPerYear : null, highCents: r?.status === 'estimated' ? r.netHighCentsPerYear : null,
+        why: f ? whyOf(byKey.get(f.key)) : '', net: r ? netOf(r, otherRows?.get(o.id) ?? null) : null };
     };
-    // the options a building owner sees waiting for "how many units could you offer" are shown without a number
-    // (unless they need a permit or building work, the same test the optimizer uses for that group)
-    const out = [...opps.filter((o) => !invest.has(o.id)).map((o) => idea(o, estimates[o.id])), ...hold.filter((o) => !PERMIT_BASES.has(o.basis)).map((o) => idea(o, null))];
-    return out.sort((a, b) => (a.easy !== b.easy ? (a.easy ? -1 : 1)
-      : (a.highCents ?? -Infinity) !== (b.highCents ?? -Infinity) ? ((b.highCents ?? -Infinity) > (a.highCents ?? -Infinity) ? 1 : -1)
-        : a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+    const held = L.hold.filter((o) => !PERMIT_BASES.has(o.basis));
+    const out = [...L.main.opps.filter((o) => !invest.has(o.id)).map(idea),
+      // the options a building owner sees waiting for "how many units could you offer" are shown without a number
+      ...held.map((o) => ({ key: o.id, label: String(o.label), basis: o.basis, easy: EASY_BASES.has(o.basis), stay: o.stay ?? null, lowCents: null, highCents: null, why: '', net: null }))];
+    const rank = (i) => (i.net?.status === 'not_permitted' ? 1 : 0);
+    out.sort((a, b) => (a.easy !== b.easy ? (a.easy ? -1 : 1)
+      : rank(a) !== rank(b) ? rank(a) - rank(b)
+        : (a.highCents ?? -Infinity) !== (b.highCents ?? -Infinity) ? ((b.highCents ?? -Infinity) > (a.highCents ?? -Infinity) ? 1 : -1)
+          : a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
+    Object.assign(income, { placeKnown: L.placeKnown, askPlace: !L.placeKnown, rulesApplied: L.places.length > 0, residenceMatters: L.residenceMatters, places: L.places });
+    return { ideas: out, income };
   } catch {
-    return [];
+    income.error = true;
+    return { ideas: [], income };
   }
 }
-/** The estimator's isUnitOption(). */
-function isUnitOption(o) { return Boolean(o.quantityNeeded) || o.id === 'apartment_unit' || o.quantityKind === 'units'; }
+
+/** One option's money story, as plain data for the page: net, what was taken off (with sources), the cap, or why it is not permitted. */
+function netOf(r, other) {
+  const side = (x) => (!x ? null : x.status === 'estimated' ? { status: 'estimated', netCents: x.netCentsPerYear, lowCents: x.netLowCentsPerYear, highCents: x.netHighCentsPerYear }
+    : x.status === 'not_permitted' ? { status: 'not_permitted', reason: x.notPermitted?.reason ?? '', source: x.notPermitted?.source ?? '', sourceUrl: x.notPermitted?.sourceUrl ?? null }
+      : { status: x.status });
+  return {
+    status: r.status, rules: r.rules, rulesText: r.rulesText, confidence: r.confidenceLabel, defaults: r.defaults,
+    grossCents: r.grossCentsPerYear, netCents: r.netCentsPerYear, netIfTaxOnTopCents: r.netIfTaxOnTopCentsPerYear,
+    deductions: r.deductions.map((d) => ({ kind: d.kind, label: d.label, cents: d.cents, subtracted: d.subtracted, source: d.source ?? '', sourceUrl: d.sourceUrl ?? null, toVerify: d.toVerify === true, planningDefault: d.planningDefault === true })),
+    cap: r.cap ? { nights: r.cap.nights, uncapped: r.cap.uncapped, value: r.cap.value, label: r.cap.label, source: r.cap.source, sourceUrl: r.cap.sourceUrl ?? null } : null,
+    notPermitted: r.notPermitted ? { reason: r.notPermitted.reason, source: r.notPermitted.source, sourceUrl: r.notPermitted.sourceUrl ?? null } : null,
+    ifNotLiving: side(other),
+  };
+}

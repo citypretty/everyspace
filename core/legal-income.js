@@ -18,6 +18,7 @@ import { optimize } from './optimizer.js';
 import { defaultResourceCapacity, identifyOpportunities } from './opportunities.js';
 import { NO_RULES_NOTE } from './regulatory.js';
 import { JURISDICTION_DEFAULTS, JURISDICTIONS } from './data/jurisdictions.js';
+import { assessOptions, feasibleIds, isMultiUnit, unitCount } from './feasibility.js';
 
 /** @typedef {import('./types.js').Opportunity} Opportunity */
 /** @typedef {import('./types.js').OpportunityEstimate} OpportunityEstimate */
@@ -214,8 +215,10 @@ export function poolNightCaps(opps, estimates, scenario = 'baseline') {
  * @param {Opportunity[]} baseOpps
  * @param {{now:string, residence:Residence, overrides?:Record<string, any>, goal?:import('./types.js').OwnerGoal, constraints?:import('./types.js').OwnerConstraints, scenario?:ScenarioName}} opts
  */
-export function legalCase(profile, baseOpps, { now, residence, overrides = {}, goal = 'max_net_income', constraints = {}, scenario = 'baseline', estimate = estimateOpportunity }) {
-  const staged = applyResidence(withStayLengthOptions(baseOpps), residence);
+export function legalCase(profile, baseOpps, { now, residence, overrides = {}, goal = 'max_net_income', constraints = {}, scenario = 'baseline', estimate = estimateOpportunity, only = null, priceFor = null }) {
+  // `only` (a set of option ids, stay variants included) keeps just those options: the realistic net is worked out over the feasible ones
+  const all = applyResidence(withStayLengthOptions(baseOpps), residence);
+  const staged = only ? all.filter((o) => only.has(o.id)).map((o) => ((o.conflictsWith ?? []).every((x) => only.has(x)) ? o : { ...o, conflictsWith: (o.conflictsWith ?? []).filter((x) => only.has(x)) })) : all;
   /** @type {Record<string, OpportunityEstimate>} */
   const estimates = {};
   /** @type {string[]} */
@@ -224,6 +227,10 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
   const badFields = [];
   for (const o of staged) {
     let inputs = defaultInputs(o, profile);
+    // a sourced price for this option (core/sourced-prices.js, behind the feasibility switch): it replaces the planning default, and the
+    // owner's own number still wins over it
+    const sp = priceFor ? priceFor(o) : null;
+    if (sp && sp.priceCents) inputs = { ...inputs, priceCents: sp.priceCents };
     const ov = overrides[o.id];
     if (ov && typeof ov === 'object' && Object.keys(ov).length) {
       try { inputs = withOverrides(inputs, ov, now); } catch {
@@ -314,10 +321,19 @@ const hasAttr = (/** @type {any} */ a) => Boolean(a) && a.tag !== 'unavailable' 
  *   scenario?:ScenarioName}} opts
  */
 export function legalIncomeView(profile, { now, view = null, residence = null, rulePlace = '', overrides = {}, goal = 'max_net_income', includeInvestments = false,
-  onlyKnownRules = false, noStrangers = false, maxUpfrontCents = null, scenario = 'baseline' }) {
+  onlyKnownRules = false, noStrangers = false, maxUpfrontCents = null, scenario = 'baseline', feasibility = null }) {
   const withPlace = withRulePlace(profile, rulePlace, now);
   let opps = identifyOpportunities(withPlace, { now, includeInvestmentIdeas: includeInvestments });
   const allOpps = opps;
+  // Behind the feasibility switch: a lot with two or more homes is never offered as one "entire home" (said, not silently dropped)
+  /** @type {Array<{id:string, label:string, reason:string}>} */
+  const removed = [];
+  // one unit in a building (the owner said so: view 'condo'): their own unit is "the home", so the whole-unit option stays
+  const oneUnit = view === 'condo';
+  if (feasibility && isMultiUnit(withPlace) && !oneUnit) {
+    for (const o of opps.filter((x) => x.categoryKey === 'entire_home')) removed.push({ id: o.id, label: o.label, reason: `This lot has ${unitCount(withPlace) ?? 'several'} homes on it, so "entire home" does not apply: each unit is rented on its own, and units with tenants are not yours to rent out.` });
+    opps = opps.filter((x) => x.categoryKey !== 'entire_home');
+  }
   const hoa = hasAttr(withPlace.attributes.hoa_allows_rentals) ? withPlace.attributes.hoa_allows_rentals.value : null;
   // a condo whose HOA does not allow rentals: those options are ruled out; a building owner who has not said how many units they could
   // offer: the unit option waits for that one answer instead of showing a number
@@ -332,7 +348,8 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
   if (noStrangers) constraints.noStrangersInHome = true;
   if (typeof maxUpfrontCents === 'number' && Number.isFinite(maxUpfrontCents) && maxUpfrontCents >= 0) constraints.maxUpfrontCents = maxUpfrontCents;
   // Not answered: the "you live here" case in full and the "you do not live here" case beside it.
-  const caseOf = (/** @type {Residence} */ r) => legalCase(withPlace, opps, { now, residence: r, overrides, goal, scenario, constraints });
+  const priceFor = feasibility?.priceFor ?? null;
+  const caseOf = (/** @type {Residence} */ r) => legalCase(withPlace, opps, { now, residence: r, overrides, goal, scenario, constraints, priceFor });
   const main = caseOf(residence === 'no' ? 'no' : 'yes');
   const residenceMatters = main.opps.some((o) => primaryResidenceRule(o));
   const other = residence === null && residenceMatters ? caseOf('no') : null;
@@ -352,9 +369,25 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
     return { ...c, ranking, coverage: coverageOf(ranking, c.opt.selected, places) };
   };
   const m = /** @type {ReturnType<typeof legalCase>} */ (mark(main));
+  const o2 = mark(other);
   // true when any figure on show (an estimated row) carries no local rules: the page shows the warning next to it
-  const anyUnchecked = [m, mark(other)].some((c) => c && c.ranking.some((r) => r.status === 'estimated' && !r.rulesApplied));
-  return { profile: withPlace, allOpps, opps: m.opps, hoa, hoaBlocked, hold, main: m, other: mark(other), residenceMatters, places, placeKnown, placeResolved, anyUnchecked };
+  const anyUnchecked = [m, o2].some((c) => c && c.ranking.some((r) => r.status === 'estimated' && !r.rulesApplied));
+  // Feasibility (switch on): assess every option, then work out the best combination over the feasible ones only (no double counting:
+  // the same conflicts and the shared night pool apply). The figure above it, over every option, is kept as the gross potential.
+  const feas = (/** @type {any} */ c, /** @type {Residence} */ r) => {
+    if (!c || !feasibility) return null;
+    const assessments = assessOptions(c, withPlace, { assumptions: feasibility.assumptions ?? {}, demand: feasibility.demand ?? {}, held: hold, priceFor, oneUnit });
+    const ids = new Set(feasibleIds(assessments));
+    const f = legalCase(withPlace, opps, { now, residence: r, overrides, goal, scenario, constraints, only: ids, priceFor });
+    const why = new Map(f.opt.rejected.map((x) => [x.id, x.reason]));
+    const marked = assessments.map((a) => (a.feasible !== 'yes' ? { ...a, inNet: false, notInNet: null }
+      : f.opt.selected.includes(a.id) ? { ...a, inNet: true, notInNet: null }
+        : { ...a, inNet: false, notInNet: f.opt.investments.includes(a.id) ? 'Needs a permit or registration first: shown separately, not added to this total' : String(why.get(a.id) ?? 'Not part of the best combination') }));
+    return { assessments: marked, opt: f.opt, estimates: f.estimates, selected: f.opt.selected, removed };
+  };
+  const feasMain = feas(m, residence === 'no' ? 'no' : 'yes');
+  const feasOther = feas(o2, 'no');
+  return { profile: withPlace, allOpps, opps: m.opps, hoa, hoaBlocked, hold, main: feasMain ? { ...m, feasibility: feasMain } : m, other: o2 && feasOther ? { ...o2, feasibility: feasOther } : o2, residenceMatters, places, placeKnown, placeResolved, anyUnchecked, removed };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

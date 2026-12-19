@@ -1,0 +1,101 @@
+# Hand-off between Everyspace and other apps
+
+How another app (City Pretty first) opens the Everyspace estimator on one property, and how it reads back what the estimator found.
+Nothing in either direction carries personal data: no name, e-mail, account, listing link, guest or host data.
+
+## 1. Into Everyspace: open the estimator on one property
+
+```
+https://citypretty.github.io/everyspace/estimate/?feasible=1&parcel=<AIN>#address=<url-encoded address>
+```
+
+| Part | Required | Meaning |
+|---|---|---|
+| `#address=` (or `?address=`) | yes | The street address, URL-encoded, as the other app shows it (`200 Sample Ave, Los Angeles, CA 90066`). |
+| `parcel=` (query or fragment) | no | The Los Angeles County assessor parcel number (AIN), 10 digits, dashes allowed (`9990-001-001`). |
+| `feasible=1` | no | Turns on "feasibility before price" (section 3). Off by default. |
+| `listed=insideairbnb` | no | Shows the Inside Airbnb listed-asking-price card. Off by default. |
+
+What the estimator does with them:
+
+- **With a parcel number** it opens exactly that parcel from the LA County assessor layer (`core/providers/la-assessor.js`, step 0). It then
+  compares the parcel's own street address (situs) with the address given. If they are the same street address, the property opens with no
+  question. If they differ, or the parcel number is not found, it **asks**: "The parcel number handed over (…) is at …, not at the address
+  given (…). Is … your property?" "Yes" opens that parcel at its own address; "No" goes back to the address box. It never mixes the two
+  and never quietly opens a different property.
+- **Without a parcel number** it looks the address up. A match in a different city from the one typed is never accepted silently: the page
+  says "Outside the area on file: …" and asks the owner to confirm the place found, or to edit the address (`core/place-check.js`).
+- **Settings in the link survive** the address loading: only the switches above are kept in the address bar, exactly as given
+  (`core/url-switches.js`). Anything that would change a number (`price=`, `nights=`, …) is dropped, as before. The parcel number is used for
+  the first lookup only and is not kept.
+
+Only Los Angeles County parcel numbers are understood. Other places open by address only.
+
+## 2. Out of Everyspace: the property summary
+
+With `?feasible=1`, the earnings page ends with "Summary for other apps": a JSON document the owner can copy (button "Copy summary").
+Built by `core/handoff-summary.js` `buildSummary`; schema id `everyspace.property-summary/1`.
+
+```json
+{
+  "schema": "everyspace.property-summary/1",
+  "generatedAt": "2026-12-19T20:00:00.000Z",
+  "address": "200 Sample Avenue, Los Angeles, CA, 90066",
+  "parcelId": "9990001001",
+  "property": { "useType": {"value": "single_family", "tag": "estimated", "source": "…"}, "units": {…}, "bedrooms": {…},
+                "livingAreaSqft": {…}, "lotAreaSqft": {…}, "backYardSqft": {…}, "drivewaySqft": {…}, "garage": null, "pool": null },
+  "ownership": "house",
+  "case": "owner_lives_here",
+  "realisticNet": { "centsPerYear": {"low": 517400, "high": 980600}, "optionIds": ["private_room"], "note": "Feasible options only: …" },
+  "grossPotential": { "centsPerYear": {"low": …, "high": …}, "note": "Before costs, every option with a figure, feasible or not. Not income to count on." },
+  "options": [
+    {
+      "id": "private_room", "label": "Private room", "stay": "short",
+      "feasible": "yes", "excludedBecause": [],
+      "legal": { "status": "allowed", "text": "…" },
+      "physical": { "status": "fits", "text": "3 bedrooms on file: one can be rented while another stays yours." },
+      "grossCentsPerYear": {"low": …, "high": …}, "netCentsPerYear": {"low": …, "high": …},
+      "priceRange": { "lowCents": 8300, "highCents": 16400, "per": "night", "grossCentsPerYear": {…}, "adjustments": ["…"], "caveats": ["…"] },
+      "assumptions": [ {"key": "unitsPerMonth", "label": "Rented per month (occupancy)", "value": 12, "unit": "night", "assumed": true, "source": "…"} ],
+      "costsNotIncluded": ["…"], "conflictsWith": ["entire_home"],
+      "sources": ["https://…"], "confidence": "low"
+    }
+  ],
+  "sources": ["https://…"],
+  "caveats": ["…"]
+}
+```
+
+Field rules:
+
+- Money is in **cents per year**, always a `{low, high}` range or `null` (no figure). Never 0 for "unknown".
+- `feasible` is `yes` (allowed by a verified local rule, physically fits, has a figure), `no` (not allowed, or does not fit) or `unknown`
+  (rules not on file, a fact not on file, or no figure). Only `yes` options can be in `realisticNet`, and options that cannot run together
+  (`conflictsWith`) are never added up.
+- `legal.status` is `allowed`, `not_allowed` or `not_on_file`. `physical.status` is `fits`, `does_not_fit` or `not_known`.
+- `stay`: `short` (under 30 nights), `mid` (30+ day stay), `lease` (12-month lease); the three are separate markets with separate rules.
+- `priceRange` is present only when the price came from listed asking prices (Inside Airbnb, CC BY 4.0). Those are what hosts ask, not
+  earnings; occupancy is always an assumption (`assumptions[].assumed`).
+- `ownership`: what the owner said they own (`house`, `condo` = one unit in a building, `building` = the whole building, `land`), or null.
+- Each `property` fact keeps its `tag` (`measured`, `estimated`, `owner-confirmed`) and `source`.
+
+### Passing it in a link
+
+`encodeSummary(summary)` gives URL-safe text (base64url of the UTF-8 JSON); `decodeSummary(text)` reads it back strictly (wrong schema, not
+JSON or over 16,000 characters gives `null`). Suggested shape for the receiving app: `https://<receiving app>/…#es=<encoded summary>`.
+Put it in the fragment (`#`), never the query (`?`), so it is not sent to any server. City Pretty does not read it yet.
+
+## 3. The feasibility switch (`?feasible=1`)
+
+Default off, so the live default page is unchanged until reviewed. With it on:
+
+- Every option first gets a plain status: rules (allowed / not allowed / rules not on file), physical fit from the records and measured
+  outlines (never assumed), conflicts with other options, running costs on file vs assumed, and demand evidence (listed supply only).
+- The headline is a realistic **net** range from feasible options only; the gross potential is shown separately; the earlier upper
+  estimate stays below with its rule warnings.
+- A lot with two or more homes is never priced as one "entire home". An owner of one unit is asked for their own unit's facts; the
+  building's totals are not shown as the unit's.
+- Accommodation prices use Inside Airbnb listed asking prices (median, middle half as the uncertainty) with every adjustment written out.
+  Nightly options use short-stay listings (minimum stay under 30 nights); 30+ day stays use monthly-stay listings (minimum 30 nights or
+  more). A 12-month lease gets no price from this data. An ADU is compared with listings their hosts called "Entire guesthouse" or "Entire
+  guest suite": Inside Airbnb has no ADU field.

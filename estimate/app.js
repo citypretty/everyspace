@@ -7,6 +7,7 @@
 import { runCountyPath, runOlderPath, sessionFetch, mergeProfile } from './county-path.js';
 import { attachAddressSuggest, getPickedLocation, setPickedLocation } from './address-suggest.js';
 import { createProfile } from '../core/profile.js';
+import { unavailable as unavailableValue } from '../core/provenance.js';
 import { confidenceLabel } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
@@ -24,6 +25,11 @@ import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
+import { keptSearch, switchOn } from '../core/url-switches.js';
+import { cityConflict, outsideAreaText } from '../core/place-check.js';
+import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
+import { sourcedPrice } from '../core/sourced-prices.js';
+import { buildSummary, encodeSummary } from '../core/handoff-summary.js';
 
 // ---------------------------------------------------------------------------------------------------------------
 // helpers
@@ -172,6 +178,7 @@ const S = {
   page: 'property', // which of the two views is showing: 'property' | 'earn' (the same document; the History API links them)
   unit: null, wholeBuilding: false, ownerType: null, roofType: null, unitAsk: null, parcelApn: null, afterBack: null, // condo and building owners: the unit, "I own the whole building", what the owner says they own, the roof type, the open unit question
   dirty: false, discardOk: false, // dirty = the owner has typed a correction this session; discardOk = they were warned that searching again drops it
+  feasAssume: {}, demand: null, demandFor: null, // feasibility switch: the owner's own planning assumptions; demand evidence (listed-prices switch) and the place it was read for
 };
 
 const MAX_ADDRESS = 300; // same cap as the input's maxlength; a street address is never longer
@@ -204,6 +211,21 @@ function announce(msg, isError = false) {
 }
 function recompute() {
   S.profile = S.base ? mergeProfile(S.base, S.extra, S.owner, nowIso()) : null;
+  // Behind the feasibility switch: one unit in a building whose record is the whole building (no record of its own). The record's home
+  // size, bedrooms and bathrooms are the building's totals, never the unit's: they are shown as not known until the owner gives theirs.
+  if (S.profile && feasibleOn() && viewNow().view === 'condo') {
+    const at = S.profile.attributes, bt = S.base.attributes;
+    // the record is the building's when the lookup found a multi-family parcel or two or more homes on it (not a condominium unit record)
+    const n = [at.units, bt.units, at.complex_unit_count].map((x) => (hasValue(x) && x.tag !== 'owner-confirmed' ? Number(x.value) : null)).find((x) => x !== null && x >= 2) ?? null;
+    const recType = hasValue(bt.property_type) ? bt.property_type.value : null;
+    if (n !== null || recType === 'multi_family') {
+      for (const k of ['living_area_sqft', 'bedrooms', 'bathrooms']) {
+        const a = at[k];
+        // replaced outright (not added to the history, where the measured record would win again)
+        if (hasValue(a) && a.tag !== 'owner-confirmed') S.profile = { ...S.profile, attributes: { ...S.profile.attributes, [k]: unavailableValue(`The record is for the whole ${n ? `${n}-unit ` : ''}building (${Number(a.value).toLocaleString('en-US')} in all), not your unit: type your unit's own number.`, a.source) } };
+      }
+    }
+  }
   // the outlines the lookup measured (lot, buildings, street side, zones), for the satellite view; not an attribute, so it rides alongside
   if (S.profile && S.geometry) S.profile.geometry = S.geometry;
 }
@@ -261,7 +283,7 @@ async function lookup(extra = {}) {
   const queryOpts = queryOptions({ ...lookupAnswers(typed.unit) });
   if (!stayOld) {
     try {
-      const c = await runCountyPath(typed.base, { queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
+      const c = await runCountyPath(typed.base, { queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
       if (c.kind === 'ok') { out = c; S.path = 'county'; }
       else if (c.kind === 'confirm') { out = c; S.path = 'county'; S.countyMatched = c.matchedAddress; }
       else if (c.kind === 'unit') { out = c; S.path = 'county'; }
@@ -280,6 +302,19 @@ async function lookup(extra = {}) {
   }
   if (run !== S.run) return;
   S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy');
+  // never accept a match in a different city from the one typed (core/place-check.js): say so instead of showing another property
+  // never accept a match in another city, or a handed-over parcel at another address, without the owner saying so (core/place-check.js):
+  // show what was found and ask; "Yes" uses exactly that answer, "No" goes back to the address
+  const away = S.placeOk ? null : placeConflict(typed.base, out);
+  if (away) {
+    progress.done(); S.phase = 'confirm'; S.base = null; S.extra = {}; recompute();
+    // a handed-over parcel at another address: "Yes" opens that parcel at its own address (the profile is never a mix of the two)
+    S.result = { kind: 'confirm', matchedAddress: away.matched, outside: away.text, pendingOk: out.kind === 'ok' && !away.reopen ? out : null, reopen: away.reopen ? { address: away.reopen, parcel: S.handParcel } : null };
+    S.focusId = 'confirm-yes';
+    announce(away.text, true);
+    renderAll();
+    return;
+  }
   S.result = out;
   if (out.kind === 'unit') {
     // the address is a building with several homes: ask which one is the owner's (a unit typed in the address that the building does not have is said plainly)
@@ -295,10 +330,7 @@ async function lookup(extra = {}) {
     progress.done(); S.phase = 'candidates'; S.base = null; recompute(); S.focusId = 'cand-none';
     announce('Several properties match. Pick yours from the list.');
   } else if (out.kind === 'ok') {
-    S.phase = 'results'; S.notFound = false; S.base = out.profile; S.extra = {}; S.unitDirty = false; recompute();
-    announce('Here is your property. Type over anything that is not right.');
-    S.focusId = extra.focusId ?? 'h-profile';
-    follow(run, out.pending ?? []);
+    acceptOk(out, run, extra, false);
   } else {
     progress.done(); S.phase = 'results'; S.notFound = true; S.base = out.profile ?? createProfile(); S.extra = {}; recompute();
     announce("We couldn't find that address automatically. Add your property details below.");
@@ -306,6 +338,41 @@ async function lookup(extra = {}) {
   }
   S.keepStatus = S.phase === 'results';
   renderAll();
+}
+
+/** Show a found property (the lookup's ok answer). */
+function acceptOk(out, run, extra, render = true) {
+  S.result = out;
+  S.phase = 'results'; S.notFound = false; S.base = out.profile; S.extra = {}; S.unitDirty = false; recompute();
+  announce('Here is your property. Type over anything that is not right.');
+  S.focusId = extra.focusId ?? 'h-profile';
+  follow(run, out.pending ?? []);
+  if (render) { S.keepStatus = true; renderAll(); }
+}
+
+/** The "outside the area on file" sentence when a lookup answer is in another city than the one typed; null when it is fine. */
+function placeConflict(typed, out) {
+  if (!out || !typed) return null;
+  let matched = null, fips = null;
+  if (out.kind === 'confirm' || out.kind === 'unit') matched = out.matchedAddress ?? null;
+  else if (out.kind === 'ok') {
+    const a = out.profile?.attributes?.address;
+    matched = a && a.tag !== 'unavailable' && typeof a.value === 'string' ? a.value : null;
+    const j = out.profile?.attributes?.jurisdiction;
+    fips = j && j.tag !== 'unavailable' ? j.value?.countyFips ?? null : null;
+  }
+  if (!matched) return null;
+  const sameStreet = out.kind === 'ok' && !CORE_PARCEL.addressMismatch(typed, matched);
+  if (S.handParcel && out.kind === 'ok') {
+    const pid = out.profile?.attributes?.parcel_id;
+    const got = pid && pid.tag !== 'unavailable' ? String(pid.value).replace(/-/g, '') : null;
+    if (got !== S.handParcel) return { matched, text: `The parcel number handed over (${S.handParcel}) was not found${got ? `: the lookup opened parcel ${got}` : ''}. Is ${matched} your property?` };
+    const situs = out.parcelSitus ?? null;
+    if (!situs) return { matched, text: `The parcel number handed over (${S.handParcel}) has no street address on file, so it cannot be checked against ${typed}. Is it your property?` };
+    if (CORE_PARCEL.addressMismatch(typed, situs)) return { matched: situs, reopen: situs, text: `The parcel number handed over (${S.handParcel}) is at ${situs}, not at the address given (${typed}). Is ${situs} your property?` };
+  }
+  const c = cityConflict(typed, matched, { countyFips: fips, sameStreet });
+  return c ? { matched, text: outsideAreaText(c, matched) } : null;
 }
 
 /** Fill in the values that arrive after the first screen. Each arrival re-renders without moving focus or typed text. */
@@ -338,7 +405,7 @@ function resetSession() {
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
-  S.path = ''; S.countyMatched = ''; S.picked = null; S.residence = null; S.rulePlace = '';
+  S.path = ''; S.countyMatched = ''; S.picked = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
 }
@@ -377,7 +444,10 @@ els.form.addEventListener('submit', (ev) => {
   if (!q) { announce('Please type an address first.', true); els.input.focus(); return; }
   if (!canRestart()) return;
   if (S.address && q.toLowerCase() !== String(S.address).toLowerCase()) { els.listing.value = ''; showListingStatus(); } // a link belongs to one property
-  resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++; renderAll();
+  resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++;
+  // a handed-over parcel number belongs to the address it came with: it is used for that first lookup only
+  S.handParcel = S.nextParcel && q === S.nextAddress ? S.nextParcel : null; S.nextParcel = null;
+  renderAll();
   lookup();
 });
 $('#manual-start').addEventListener('click', () => {
@@ -456,7 +526,10 @@ function compute() {
   // the verified caps, taxes and fees, the ranking. Not answered: the "you live here" case in full and the "you do not live here" case beside it.
   const L = legalIncomeView(S.profile, { now, view, residence: S.residence === 'no' ? 'no' : S.residence === 'yes' ? 'yes' : null, rulePlace: S.rulePlace, overrides: S.overrides, goal: S.goal,
     includeInvestments: S.includeInvestments, onlyKnownRules: S.onlyKnownRules, noStrangers: S.noStrangers,
-    maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null }); // dollars typed by the owner -> cents
+    maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null, // dollars typed by the owner -> cents
+    feasibility: feasibleOn() ? { assumptions: S.feasAssume, demand: S.demand ?? {},
+      // sourced listed asking prices as the price input of the nightly and 30+ day options (core/sourced-prices.js); occupancy stays an assumption
+      priceFor: S.asking ? (o) => sourcedPrice(o, (o.stay === 'mid' ? S.asking.monthly : S.asking.short)[o.categoryKey] ?? null, now) : null } : null });
   if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(L.allOpps.map((o) => o.categoryKey)); }
   const main = L.main;
   // only the value that could not be used is dropped (and said so); the owner's other numbers for that option stay
@@ -468,7 +541,8 @@ function compute() {
   S.placeResolved = L.placeResolved;
   S.rulePlaces = L.places;
   const byId = Object.fromEntries(main.opps.map((o) => [o.id, o]));
-  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved, coverage: main.coverage };
+  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved, coverage: main.coverage,
+    feas: main.feasibility ?? null, removed: L.removed ?? [] };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -558,6 +632,7 @@ function renderLookup() {
   const parts = [];
   if (S.phase === 'confirm' && S.result) {
     parts.push(`<section class="card" aria-labelledby="h-confirm"><h2 id="h-confirm">Is this your property?</h2>
+      ${S.result.outside ? `<p class="callout warn" id="outside-area" role="alert" style="margin-top:8px">${esc(S.result.outside)}</p>` : ''}
       <p class="stack" style="margin-top:8px">We found <strong id="matched-address">${esc(S.result.matchedAddress)}</strong>. Is this your property?</p>
       <p class="small muted" style="margin-top:6px">You typed: ${esc(S.address)}</p>
       <div class="row" style="margin-top:12px"><button class="btn primary" id="confirm-yes" type="button" data-act="confirm-yes">Yes, that is my property</button>
@@ -1161,6 +1236,142 @@ function earnHeadline(view, hasNextSteps) {
   return `${caseLine}<p class="headline none" id="earn-headline" data-empty="true">No estimate yet</p><p class="small muted">${message}</p>${other}`;
 }
 
+// ---- feasibility before price (behind ?feasible=1: core/feasibility.js) ------------------------------------------------
+const feasibleOn = () => switchOn(location.search, 'feasible');
+const LEGAL_CHIPS = { allowed: ['ok', 'Allowed'], not_allowed: ['bad', 'Not allowed'], not_on_file: ['warn', 'Rules not on file'] };
+const FIT_CHIPS = { fits: ['ok', 'Fits'], does_not_fit: ['bad', 'Does not fit'], not_known: ['warn', 'Not known'] };
+const IN_WORDS = { yes: ['ok', 'In the net'], yesOut: ['warn', 'Feasible, not in this total'], no: ['bad', 'Left out: not feasible'], unknown: ['warn', 'Left out: not known'] };
+const chipOf = (pair, attr = '') => `<span class="chip ${pair[0]}"${attr}>${esc(pair[1])}</span>`;
+/** Net and gross ranges (conservative to optimistic) of a set of options, or null. */
+function rangesOf(estimates, ids) {
+  if (!ids.length) return null;
+  const lo = summarize(estimates, ids, 'conservative'), hi = summarize(estimates, ids, 'optimistic');
+  return { netLo: lo.noiCentsPerYear, netHi: hi.noiCentsPerYear, grossLo: lo.grossCentsPerYear, grossHi: hi.grossCentsPerYear };
+}
+function feasNetBlock(f, id, title) {
+  const r = f ? rangesOf(f.estimates, f.selected) : null;
+  const labels = f ? f.selected.map((x) => f.assessments.find((a) => a.id === x)?.label ?? x) : [];
+  const head = title ? `<p class="small headline-case" id="${id}-case">${esc(title)}</p>` : '';
+  if (!r) {
+    return `${head}<p class="headline none" id="${id}" data-empty="true">No option is confirmed feasible yet</p>
+      <p class="small muted">Every option is left out of this figure until its local rules are on file, the property is known to fit it, and it has a figure. Each one is listed under “Can each option run here?” with the reason.</p>`;
+  }
+  return `${head}<p class="headline" id="${id}" data-low-cents="${r.netLo}" data-high-cents="${r.netHi}"><strong>${money(r.netLo)} to ${money(r.netHi)}</strong> a year, net</p>
+    <p class="small" id="${id}-from">From: ${esc(labels.join(', '))}. Before any cost not on file: cleaning, utilities and insurance are not taken off until you enter them.</p>
+    <p class="small muted" id="${id}-gross" data-low-cents="${r.grossLo}" data-high-cents="${r.grossHi}">Gross of these options (before any cost): ${money(r.grossLo)} to ${money(r.grossHi)} a year.</p>`;
+}
+function feasHeadlineHtml(view) {
+  const f = view.feas;
+  const caseTitle = view.residenceMatters ? CASE_WORDS[S.residence ?? 'both'] : '';
+  const other = view.other?.feasibility ? feasNetBlock(view.other.feasibility, 'earn-feasible-net-other', CASE_WORDS.no) : '';
+  const g = rangesOf(view.estimates, view.opt.selected);
+  const gross = g ? `<p class="small" id="earn-gross-potential" data-low-cents="${g.grossLo}" data-high-cents="${g.grossHi}"><strong>Gross potential:</strong> ${money(g.grossLo)} to ${money(g.grossHi)} a year before any cost, from every option with a figure whether or not it is confirmed feasible (the upper estimate below). Not income to count on.</p>` : '';
+  return `<div class="feas-head" id="feas-headline-block">
+    <p class="earn-goal">Realistic net · feasible options only</p>
+    ${feasNetBlock(f, 'earn-feasible-net', caseTitle)}
+    ${other}
+    ${gross}
+    <p class="small"><a href="#feasibility">Why each option is in or out</a></p>
+  </div>
+  <h3 class="small muted" id="h-upper" style="margin-top:14px">Upper estimate before the feasibility checks (net after the listing-site fee and verified local taxes)</h3>`;
+}
+function feasAssumptionsHtml() {
+  const A = assumptionsWith(S.feasAssume);
+  return `<div class="stack" id="feas-assumptions"><h3 class="small">Assumptions used to check the fit (change them if they do not suit you)</h3>
+    ${Object.entries(A).map(([k, a]) => `<label class="f" for="feas-${k}">${esc(a.label)} (${esc(a.unit)})<input id="feas-${k}" type="number" min="0" step="1" inputmode="numeric" data-change="feasAssume" data-key="${k}" value="${esc(String(a.value))}" aria-describedby="feas-${k}-src"></label>
+      <p class="tiny muted" id="feas-${k}-src" data-assumption="${k}">${a.owner ? 'Your number.' : `Assumption: ${esc(FEASIBILITY_ASSUMPTIONS[k].source)}.`}</p>`).join('')}
+  </div>`;
+}
+function feasRowHtml(a, cards, view) {
+  const conflicts = a.conflicts.length ? `Cannot run with: ${esc(a.conflicts.map((c) => c.label).join(', '))}` : '<span class="muted">No conflict on file</span>';
+  const pr = a.figure?.priceRange ?? null;
+  const prHtml = pr ? `<div class="sourced-price" data-sourced-price="${esc(a.id)}"><div>Price uncertainty: middle half of listed asking prices ${money(pr.loCents)} to ${money(pr.hiCents)} a ${esc(pr.unit)}, so gross about ${money(pr.grossAtLowPrice)} to ${money(pr.grossAtHighPrice)} a year.</div>
+    <details><summary>How the price was made</summary><ul class="plain">${pr.adjustments.map((t) => `<li>${esc(t)}</li>`).join('')}${pr.caveats.map((t) => `<li class="muted">${esc(t)}</li>`).join('')}</ul></details></div>` : '';
+  const fig = a.figure ? `<div>Gross ${money(a.figure.grossLo)} to ${money(a.figure.grossHi)}</div><div>Net ${money(a.figure.netLo)} to ${money(a.figure.netHi)}</div>${prHtml}` : '<span class="muted">No figure</span>';
+  const ass = a.assumptions.map((x) => {
+    const shown = x.key === 'priceCents' ? money(x.value) : x.key === 'platformFeeRate' ? `${Number((x.value * 100).toFixed(2))}%` : `${nf.format(x.value)} ${esc(x.unit)}${x.value === 1 ? '' : 's'}`;
+    const btn = cards.has(a.id) && x.key !== 'platformFeeRate' ? ` <button class="btn sm" type="button" data-act="edit-input" data-oid="${esc(a.id)}" data-key="${esc(x.key)}">Change it</button>` : '';
+    const kind = x.key === 'priceCents' && pr ? 'median listed asking price, Inside Airbnb; not earnings' : x.assumed ? 'assumption' : 'your number';
+    return `<li data-assume="${esc(x.key)}">${esc(x.label)}: ${shown} <span class="muted">(${kind})</span>${btn}</li>`;
+  }).join('');
+  const costs = [...a.costs.onFile.map((t) => `<li>On file: ${esc(t)}</li>`), ...a.costs.assumed.map((t) => `<li>Assumed: ${esc(t)}</li>`), ...a.costs.notIncluded.map((t) => `<li class="muted">${esc(t)}</li>`)].join('');
+  const why = a.excludedBecause.length ? `<ul class="plain tiny">${a.excludedBecause.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
+  return `<li class="feas-item" data-feas-row="${esc(a.id)}" data-feasible="${esc(a.feasible)}" data-legal="${esc(a.legal.status)}" data-physical="${esc(a.physical.status)}">
+    <h3>${esc(a.label)} ${chipOf(IN_WORDS[a.feasible === 'yes' && !a.inNet ? 'yesOut' : a.feasible])}</h3>${why}${a.notInNet ? `<div class="tiny muted" data-not-in-net>${esc(nameize(a.notInNet, view.byId))}</div>` : ''}
+    <div class="feas-grid">
+      <div><h4>Rules</h4>${chipOf(LEGAL_CHIPS[a.legal.status])}<div class="tiny muted">${esc(a.legal.text)}</div></div>
+      <div><h4>Fits the property</h4>${chipOf(FIT_CHIPS[a.physical.status])}<div class="tiny">${esc(a.physical.text)}</div>${a.physical.facts.length ? `<div class="tiny muted">${esc(a.physical.facts.join('; '))}</div>` : ''}</div>
+      <div class="tiny"><h4>Figure and assumptions</h4>${fig}${ass ? `<ul class="plain">${ass}</ul>` : ''}<div class="muted">${esc(CONF_WORDS[a.confidence] ?? a.confidence)} confidence</div></div>
+      <div class="tiny"><h4>Costs</h4><ul class="plain">${costs}</ul></div>
+      <div class="tiny"><h4>Runs with others</h4>${conflicts}</div>
+      <div class="tiny" data-demand="${esc(a.demand.status)}"><h4>Demand</h4>${esc(a.demand.text)}</div>
+    </div></li>`;
+}
+function feasibilityHtml(view) {
+  const f = view.feas;
+  if (!f) return '';
+  const cards = new Set(view.opps.map((o) => o.id));
+  const rank = (a) => (a.inNet ? 0 : a.feasible === 'yes' ? 1 : a.feasible === 'unknown' ? 2 : 3);
+  const rows = [...f.assessments].sort((x, y) => rank(x) - rank(y) || (x.label < y.label ? -1 : 1));
+  const removed = view.removed.length ? `<ul class="plain small" id="feas-removed">${view.removed.map((r) => `<li data-removed="${esc(r.id)}"><strong>${esc(r.label)}: not offered.</strong> ${esc(r.reason)}</li>`).join('')}</ul>` : '';
+  return `<section class="card earn-feasibility" id="feasibility" aria-labelledby="h-feas">
+    <h2 id="h-feas">Can each option run here?</h2>
+    <p class="small muted">Feasibility first, price second. An option counts in the realistic net only when a verified local rule allows it, the property is known to have what it needs, and it has a figure. Options that cannot run together are never added up. ${view.residenceMatters ? `This table is for the case: ${esc(CASE_WORDS[S.residence ?? 'both'])}.` : ''}</p>
+    ${removed}
+    <ul class="feas-list" id="feas-table" aria-label="Feasibility of every option">${rows.map((a) => feasRowHtml(a, cards, view)).join('')}</ul>
+    ${feasAssumptionsHtml()}
+    ${summaryHtml(view)}
+  </section>`;
+}
+/** The copyable hand-off summary for City Pretty and other apps (docs/HANDOFF.md). No personal data. */
+function summaryHtml(view) {
+  const a = S.profile.attributes.address;
+  const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
+  const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null,
+    netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
+  const text = JSON.stringify(summary, null, 1);
+  S.summaryText = text;
+  return dKey('feas-summary', 'Summary for other apps (JSON, no personal data)', `<p class="small muted">The same figures as above, in the shape documented in docs/HANDOFF.md, for City Pretty or any other app. It holds the address, the parcel number and the options; nothing about you.</p>
+    <p><button class="btn sm" type="button" data-act="copy-summary" id="copy-summary">Copy the summary</button> <span class="small muted" id="copy-summary-status" role="status"></span></p>
+    <pre class="tiny" id="feas-summary-json" data-encoded-length="${encodeSummary(summary).length}" style="max-height:320px;overflow:auto;white-space:pre-wrap">${esc(text)}</pre>`, false, 'panel');
+}
+/** Demand evidence from the listed-prices table (only when that switch is on too): a count of similar listings and their review activity, never occupancy. */
+async function loadDemand() {
+  // the listed-price switch shows the reference card; the feasibility switch also feeds the sourced prices into the estimates
+  if (!(switchOn(location.search, 'listed') || feasibleOn()) || S.path !== 'county' || !S.profile) return;
+  const at = S.profile.attributes;
+  const here = hasValue(at.location) ? at.location.value : null;
+  // one unit in a building: only the bedrooms the owner gave for their own unit (the record's are the building's)
+  const oneUnit = viewNow().view === 'condo';
+  const beds = hasValue(at.bedrooms) && (!oneUnit || at.bedrooms.tag === 'owner-confirmed') ? Number(at.bedrooms.value) : null;
+  const multi = viewIsMulti() && !oneUnit;
+  const key = `${here?.lat},${here?.lng},${beds},${multi},${oneUnit}`;
+  if (S.demandFor === key) return;
+  S.demandFor = key;
+  try {
+    const [m, d, f, g] = await Promise.all([import('../core/asking-prices.js'), import('../core/data/asking-prices-la.js'), import('../core/data/feature-values-la.js'), import('../core/geometry.js')]);
+    const out = {};
+    /** @type {{short: Record<string, any>, monthly: Record<string, any>}} */ const asking = { short: {}, monthly: {} };
+    for (const cat of ['entire_home', 'private_room', 'apartment_unit', 'adu']) {
+      // the bedrooms on file for a lot with two or more homes are the building's total, never one unit's: no unit-size match
+      const q = { categoryKey: cat, bedrooms: Number.isFinite(beds) && !multi ? beds : null, lat: here?.lat, lng: here?.lng };
+      const a = m.askingFor(q, d.ASKING_PRICES_LA, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM);
+      const mo = d.ASKING_PRICES_LA_MONTHLY ? m.askingFor({ ...q, stay: 'monthly' }, d.ASKING_PRICES_LA_MONTHLY, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM) : null;
+      if (a) asking.short[cat] = a;
+      if (mo) asking.monthly[cat] = mo;
+      if (a) out[cat] = { text: `Listed supply, not demand: ${a.listings.toLocaleString('en-US')} similar active listings (${a.place}${a.level === 'area' ? ', area-wide' : ''}), median ${a.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
+      if (mo) out[`${cat}:mid`] = { text: `Listed supply, not demand: ${mo.listings.toLocaleString('en-US')} similar active monthly-stay listings, 30+ night minimum (${mo.place}${mo.level === 'area' ? ', area-wide' : ''}), median ${mo.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
+    }
+    if (S.demandFor !== key) return;
+    S.demand = out;
+    S.asking = asking;
+    S.keepStatus = true;
+    renderAll();
+  } catch { /* no demand evidence: the table says so */ }
+}
+const viewIsMulti = () => { const u = S.profile?.attributes?.units; return hasValue(u) && Number(u.value) >= 2; };
+
 function earnHtml(view) {
   const { opt, estimates, byId, opps, hold } = view;
   const err = S.error ? `<div class="callout bad" role="alert" id="input-error">${esc(S.error)}</div>` : '';
@@ -1168,22 +1379,27 @@ function earnHtml(view) {
   const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
   const caution = verifiedLine + (S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
     : `${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
-  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> Prices and bookings are default assumptions, not from local data, unless you enter your own.</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
-  const includedIds = new Set(opt.selected), investmentIds = new Set(opt.investments);
+  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> ${view.feas && S.asking && (Object.keys(S.asking.short).length || Object.keys(S.asking.monthly).length)
+    ? 'Prices of the stay options marked "listed asking price" are what similar Inside Airbnb listings nearby ask (not earnings). How often anything is booked, and every other price, are default assumptions unless you enter your own.'
+    : 'Prices and bookings are default assumptions, not from local data, unless you enter your own.'}</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
+  // behind the feasibility switch the cards follow the realistic net (feasible options only); otherwise the best combination of every option
+  const sel = view.feas ? view.feas.selected : opt.selected;
+  const includedIds = new Set(sel), investmentIds = new Set(opt.investments);
   const otherIdeas = opps.filter((o) => !includedIds.has(o.id) && !investmentIds.has(o.id));
   const notPermitted = otherIdeas.filter((o) => estimates[o.id].prohibited);
   const waiting = otherIdeas.filter((o) => !estimates[o.id].available && !estimates[o.id].prohibited);
   const ready = otherIdeas.filter((o) => estimates[o.id].available);
   const rejected = new Map(opt.rejected.map(({ id, reason }) => [id, reason]));
+  if (view.feas) for (const a of view.feas.assessments) if (!includedIds.has(a.id)) rejected.set(a.id, a.excludedBecause.length ? `Not in the realistic net. ${a.excludedBecause.join(' ')}` : a.notInNet ?? '');
   const heldQuestions = Q.heldHtml();
   const waitingForUnits = holdHtml(hold);
   const nextSteps = waitingForUnits + heldQuestions + waiting.map((o) => earnCard(o, estimates[o.id])).join('');
   const justParking = waiting.length === 1 && waiting[0].id === 'parking_spot' && !waitingForUnits && !heldQuestions;
   const nextLink = nextSteps ? `<a class="earn-next-link" href="#earn-next">${justParking ? 'Add parking hours' : 'See what’s needed'}</a>` : '';
-  const totalsBlock = combinationDetails(opt, estimates);
-  const included = opt.selected.length ? `<section class="earn-included" aria-labelledby="h-incl">
-    <h2 id="h-incl">Included in this total</h2>
-    <div id="combo-selected">${opt.selected.map((id) => earnCard(byId[id], estimates[id])).join('')}</div>
+  const totalsBlock = view.feas ? combinationDetails(view.feas.opt, view.feas.estimates) : combinationDetails(opt, estimates);
+  const included = sel.length ? `<section class="earn-included" aria-labelledby="h-incl">
+    <h2 id="h-incl">${view.feas ? 'Included in the realistic net' : 'Included in this total'}</h2>
+    <div id="combo-selected">${sel.map((id) => earnCard(byId[id], estimates[id])).join('')}</div>
     <div class="earn-summary-links">${totalsBlock}${nextLink}</div>
   </section>` : '';
   const other = ready.length ? `<section class="card earn-group" aria-labelledby="h-left" id="combo-rejected">
@@ -1208,10 +1424,11 @@ function earnHtml(view) {
       ${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
     ${residenceHtml(view)}
     <section class="card earn-overview" aria-label="Summary">
-      <div class="earn-total">${earnHeadline(view, Boolean(nextSteps))}</div>
+      <div class="earn-total">${view.feas ? feasHeadlineHtml(view) : ''}${earnHeadline(view, Boolean(nextSteps))}</div>
       ${included}
     </section>
     ${notice}
+    ${view.feas ? feasibilityHtml(view) : ''}
     ${err}
     ${rankingHtml(view)}
     <div class="earn-columns">
@@ -1282,6 +1499,7 @@ function renderEarn() {
   els.earn.innerHTML = earnHtml(view);
   fillWorthAdding(view);
   fillAskingPrices(view);
+  if (view.feas) loadDemand();
   for (const [id, value] of drafts) {
     const input = document.getElementById(id);
     if (input) input.value = value;
@@ -1316,7 +1534,7 @@ const TITLE_PROPERTY = document.title;
 // what Los Angeles Airbnb listings ASK a night, from the aggregate table (core/asking-prices.js, Inside Airbnb, CC BY 4.0). Behind a
 // switch that is OFF unless the address has ?listed=insideairbnb, so the page is unchanged without it. A listed price is not earnings;
 // occupancy is not known and stays the owner's own assumption. Options a verified rule does not allow get nothing here.
-const listedPricesOn = () => new URLSearchParams(location.search).get('listed') === 'insideairbnb';
+const listedPricesOn = () => switchOn(location.search, 'listed');
 async function fillAskingPrices(view) {
   const slot = $('#asking-prices', els.earn);
   if (!slot || !listedPricesOn() || S.path !== 'county') return;
@@ -1328,7 +1546,11 @@ async function fillAskingPrices(view) {
   try {
     const [m, d, f, g] = await Promise.all([import('../core/asking-prices.js'), import('../core/data/asking-prices-la.js'), import('../core/data/feature-values-la.js'), import('../core/geometry.js')]);
     ap = m; table = d.ASKING_PRICES_LA; centres = f.FEATURE_VALUES_LA.neighbourhoods;
-    const found = rows.map((r) => ({ r, a: ap.askingFor({ categoryKey: r.id, bedrooms: Number.isFinite(beds) ? beds : null, lat: here?.lat, lng: here?.lng }, table, centres, g.distanceM) })).filter((x) => x.a);
+    // a lot with two or more homes: the bedrooms on file are the whole building's, not one unit's, so no unit-size price is matched
+    // to them, and "entire home" is not an option there at all
+    const multi = viewIsMulti();
+    const found = rows.filter((r) => !(multi && r.id === 'entire_home'))
+      .map((r) => ({ r, a: ap.askingFor({ categoryKey: r.id, bedrooms: Number.isFinite(beds) && !multi ? beds : null, lat: here?.lat, lng: here?.lng }, table, centres, g.distanceM) })).filter((x) => x.a);
     if (!found.length || S.view !== view || !slot.isConnected) return;
     const d$ = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
     const items = found.map(({ r, a }) => {
@@ -1350,6 +1572,7 @@ async function fillAskingPrices(view) {
     slot.innerHTML = `<h2 id="h-asking">Listed asking prices nearby</h2>
       <p class="small muted">What Los Angeles Airbnb hosts ask a night for similar places. The figures above still use your price and bookings.</p>
       <ul class="worth-list">${items}</ul>
+      ${multi ? `<p class="small" id="asking-multi">This lot has ${esc(String(S.profile.attributes.units.value))} homes. The bedrooms on file are the building's total, not one unit's, so no whole-unit asking price is matched to them.</p>` : ''}
       <p class="tiny" id="asking-caveat"><strong>${esc(a0.caveat)}</strong> Only listings with a stay of 29 nights or fewer and a review in the last year are counted. The local rules for each option are checked above first.</p>
       <p class="tiny muted" id="asking-source">${esc(a0.attribution)} <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
     slot.hidden = false;
@@ -1406,7 +1629,7 @@ function showProperty(fix) {
   S.page = 'property';
   els.earn.hidden = true; els.viewProperty.hidden = false; els.earn.innerHTML = '';
   document.title = TITLE_PROPERTY;
-  if (fix) { try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname); } catch { /* ignore */ } }
+  if (fix) { try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ } }
   if (was === 'earn') {
     announce('Back to your property. Everything you entered is still here.');
     S.keepStatus = true;
@@ -1536,7 +1759,19 @@ document.addEventListener('click', (ev) => {
     if (history.state && history.state.v === 'earn') history.back(); else showProperty(true);
     return;
   }
-  if (act === 'confirm-yes') { S.confirmed = true; lookup({ confirmMatchedAddress: true }); return; }
+  if (act === 'confirm-yes') {
+    S.confirmed = true;
+    if (S.result?.outside) {
+      // the owner says the place found is theirs: use exactly that answer (an ok answer as it came back; a confirm answer is looked up again)
+      const re = S.result.reopen;
+      if (re) { els.input.value = re.address; S.nextParcel = re.parcel; S.nextAddress = re.address; S.busy = false; els.form.requestSubmit(); return; }
+      S.placeOk = true;
+      const ok = S.result.pendingOk;
+      if (ok) { acceptOk(ok, S.run, {}); return; }
+    }
+    lookup({ confirmMatchedAddress: true });
+    return;
+  }
   if (act === 'confirm-no') { S.phase = 'address'; S.result = null; announce('Edit the address and search again.'); renderAll(); els.input.focus(); els.input.select(); return; }
   if (act === 'pick') { S.parcelApn = b.dataset.apn || null; lookup({ confirmMatchedAddress: S.confirmed, parcelApn: b.dataset.apn }); return; }
   if (act === 'unit-whole') { chooseWhole(); return; }
@@ -1570,7 +1805,12 @@ document.addEventListener('click', (ev) => {
     announce(`${factLabel(key)} is back to the looked-up value.`);
     return;
   }
-  if (act === 'edit-input') { S.editInput = { oppId: b.dataset.oid, key: b.dataset.key }; S.open.add(`as-${b.dataset.oid}`); S.focusId = `ei-${safeId(b.dataset.oid)}-${b.dataset.key}`; renderAll(); return; }
+  if (act === 'copy-summary') {
+    const st = document.getElementById('copy-summary-status');
+    navigator.clipboard?.writeText(S.summaryText ?? '').then(() => { if (st) st.textContent = 'Copied.'; }, () => { if (st) st.textContent = 'Could not copy: select the text below instead.'; });
+    return;
+  }
+  if (act === 'edit-input') { S.editInput = { oppId: b.dataset.oid, key: b.dataset.key }; S.open.add(`as-${b.dataset.oid}`); S.open.add(`det-${b.dataset.oid}`); S.focusId = `ei-${safeId(b.dataset.oid)}-${b.dataset.key}`; renderAll(); return; }
   if (act === 'cancel-input') { const e = S.editInput; S.editInput = null; if (e) S.focusId = `ei-edit-${safeId(e.oppId)}-${e.key}`; renderAll(); return; }
   if (act === 'save-input') { saveInput(b.dataset.oid, b.dataset.key, b.dataset.field); return; }
   if (act === 'reset-input') {
@@ -1676,6 +1916,12 @@ document.addEventListener('change', (ev) => {
     else if (kind === 'onlyKnown') S.onlyKnownRules = t.checked;
     else if (kind === 'residence') { S.residence = t.value === 'yes' || t.value === 'no' ? t.value : null; S.focusId = t.id; }
     else if (kind === 'rulePlace') { S.rulePlace = t.value; S.focusId = t.id; }
+    else if (kind === 'feasAssume') {
+      const v = Number(String(t.value).replace(/[,\s]/g, ''));
+      if (String(t.value).trim() === '' || !Number.isFinite(v) || v < 0) { const { [t.dataset.key]: _x, ...rest } = S.feasAssume; S.feasAssume = rest; }
+      else S.feasAssume = { ...S.feasAssume, [t.dataset.key]: v };
+      S.focusId = t.id;
+    }
     renderAll();
   }, 0);
 });
@@ -1688,7 +1934,7 @@ document.addEventListener('toggle', (ev) => {
 }, true);
 
 // The property is not saved, so arriving at #earn (a reload, a bookmark) has no property to show: start on page 1.
-try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
+try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
 renderAll();
 attachAddressSuggest(els.input);
 
@@ -1702,17 +1948,22 @@ if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
 // An address submitted on the homepage arrives in the URL fragment (#address=...) or, without JavaScript there,
 // the query (?address=...). Start the lookup once, as if the button had been pressed, then clear it from the address bar.
 (function startFromUrl() {
-  let addr = '';
+  let addr = '', handParcel = null;
   /** @type {URLSearchParams|null} */
   let frag = null;
   try {
     frag = new URLSearchParams(location.hash.replace(/^#/, ''));
     addr = frag.get('address') || new URLSearchParams(location.search).get('address') || '';
+    // a Los Angeles County assessor parcel number handed over with the address (10 digits, dashes allowed): opened exactly, then checked
+    const pa = String(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '').replace(/-/g, '').trim();
+    handParcel = /^\d{10}$/.test(pa) ? pa : null;
   } catch { addr = ''; }
   addr = addr.trim().slice(0, MAX_ADDRESS);
   if (!addr) return;
-  try { history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
+  // the address is read once and cleared; only the page switches stay (core/url-switches.js): never a number, never the address
+  try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
   els.input.value = addr;
+  S.nextParcel = handParcel; S.nextAddress = addr;
   // A suggestion chosen on the homepage carries its coordinates in the fragment, so this lookup need not find the address again.
   if (frag && frag.get('lat') !== null && frag.get('lng') !== null) {
     setPickedLocation({ text: addr, lat: Number(frag.get('lat')), lng: Number(frag.get('lng')), precision: frag.get('precision') ?? undefined, source: frag.get('source') ?? undefined });

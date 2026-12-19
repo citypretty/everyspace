@@ -105,3 +105,32 @@ Show three scenarios side by side; show every input with its source tag and an e
 Compare projections with actual `revenue_entries` per space after 3, 6, 12 months from consenting hosts; report median absolute percentage error per category and whether actuals fell inside the conservative-optimistic band; recalibrate defaults only from authorised, aggregated host data (minimum cohort size before any aggregate is used).
 
 **Verified:** the default tables exist in the repo and are uncited (`docs/audit/integrations-booking.md`). **Assumptions:** scenario spreads, effort and privacy scores. **Recommendation:** license one market-data source per category only after owner approval (`docs/costs.md`).
+
+## 10. Feasibility (behind `?feasible=1`, default off)
+
+`core/feasibility.js`, used by `core/legal-income.js` `legalIncomeView(..., { feasibility })`. Before any option counts, it gets:
+
+- **Rules**: `allowed` only when a verified local rule was applied to the figure and allows the use; `not_allowed`; otherwise
+  `not_on_file` (no rule for the place, a rule that does not reach this use, an unverified rule, or a 30+ day stay or lease, whose rules
+  are not on file).
+- **Physical fit**, from the records and measured outlines only: one home on the lot for "entire home"; two or more bedrooms for a
+  private room; a back yard of at least the assumed 200 sq ft for yard uses; a driveway of at least one assumed 153 sq ft stall, a
+  garage or parking spaces for parking. A feature not on file is `not_known`, never assumed. On a lot with two or more homes,
+  "entire home" is not offered, the bedrooms on file are the building's total, and yard, parking, pool and garage are treated as
+  shared until the owner says otherwise. An owner of ONE unit (view `condo`) is asked for their unit's own facts; the building's
+  totals are not shown as the unit's; their own unit can be rented whole.
+- **Conflicts**: options that cannot run together are never added up (the optimizer picks one).
+- **Costs**: listed as on file, assumed, or not included.
+- **Demand evidence**: listed supply from Inside Airbnb (count of similar active listings and median reviews in the last 12 months),
+  stated as a proxy, never as occupancy. Short-stay listings speak only for nightly options, monthly-stay listings only for 30+ day
+  stays; nothing speaks for a 12-month lease.
+
+Only `allowed` + `fits` + a figure counts in the **realistic net** headline. The gross potential (every option with a figure) is shown
+apart and is not income to count on. The two size thresholds are Everyspace planning assumptions, shown and adjustable.
+
+**Sourced prices** (`core/sourced-prices.js`): nightly options use the median Inside Airbnb listed asking price of similar listings
+(same room type and bedroom count, the nearest neighbourhood within 5 km with 10 or more listings, else area-wide) as the price input;
+30+ day stays use the separate monthly-stay table (minimum stay of 30 nights or more) times 30 nights. Each adjustment is written out on
+the page; the middle half of listed prices is the uncertainty range. Occupancy stays a labelled assumption. The owner's own number
+always wins. ADUs are compared with host-labelled "Entire guesthouse" / "Entire guest suite" listings, with a caveat: Inside Airbnb
+has no ADU field.

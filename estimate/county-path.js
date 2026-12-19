@@ -277,7 +277,8 @@ export async function runCountyPath(typed, ctx) {
   // the building outlines.
   stage('records');
   const pctx = (reg) => ({ registry: reg, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs });
-  const qo = ctx.queryOpts;
+  // a parcel number handed over with the address (?parcel=): the assessor opens exactly that parcel (core/providers/la-assessor.js)
+  const qo = ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts;
   const pRecords = buildPropertyProfile(withOpts(query, qo), pctx(recordsOnly(registry)));
   const pFull = buildPropertyProfile(withOpts(query, qo), pctx(registry));
   pFull.catch(() => {});
@@ -303,6 +304,8 @@ export async function runCountyPath(typed, ctx) {
     : Promise.resolve(null);
   return {
     kind: 'ok', profile, summary: `used ${COUNTY_SOURCE}`,
+    // the assessor's own situs address of the parcel opened (checked against the typed address when a parcel number was handed over)
+    parcelSitus: pj.details?.parcel?.situs ?? null,
     pending: [{ keys: buildingKeys, part: 'buildings', promise: buildingsDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }],
   };
 }
@@ -330,7 +333,8 @@ async function runNationwide(typed, ctx, env) {
     }
     query = { address: g.matchedAddress, lat: g.lat, lng: g.lng, pointPrecision: /^\d/.test(g.matchedAddress) ? 'rooftop' : 'street', pointSource: 'OpenStreetMap Nominatim', pointMethod: 'geocoded from the typed address' };
   }
-  query = withOpts(query, ctx.queryOpts);
+  // a parcel number handed over (?parcel=) rides on the query here too: the LA County assessor opens exactly that parcel
+  query = withOpts(query, ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts);
   const point = { lat: query.lat, lng: query.lng };
   setSuggestionBias(point);
   stage('address');
@@ -361,6 +365,7 @@ async function runNationwide(typed, ctx, env) {
     .then(async ([osm, pj]) => (osm.ok ? { attrs: await poolAndTransit(osm, point, pj?.details?.parcel_boundary ?? null, { fetch: ctx.fetch, now: ctx.now }) } : null)).catch(() => null);
   return {
     kind: 'ok', profile, summary: `used ${NATIONAL_SOURCE}`,
+    parcelSitus: first.details?.parcel?.situs ?? null,
     pending: [{ keys: unfilled(NATIONAL_BUILDING_KEYS), part: 'buildings', promise: buildingsDone }, { keys: unfilled(NATIONAL_LOT_KEYS), part: 'lot', promise: lotDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }],
   };
 }

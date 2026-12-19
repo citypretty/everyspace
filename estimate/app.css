@@ -552,3 +552,13 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
 /* partly checked: the place's verified rules applied, some parts have no rule on file (amber, never struck through) */
 .rules-partial, .card-no-rule { margin: 6px 0 0; padding: 8px 10px; border-left: 3px solid var(--warn); background: var(--warn-soft); color: var(--ink); border-radius: 6px; }
 .card-no-rule { color: var(--warn); background: none; padding: 0 0 0 8px; }
+
+/* feasibility before price (behind ?feasible=1) */
+.feas-list { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 10px; }
+.feas-item { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--surface); }
+.feas-item h3 { margin: 0 0 4px; font-size: 1rem; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.feas-item h4 { margin: 0 0 3px; font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+.feas-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 18px; margin-top: 8px; }
+.feas-item ul.plain { margin: 2px 0; }
+.feas-head .headline { margin: 4px 0; }
+#feas-summary-json { background: var(--surface-2); padding: 8px; border-radius: 8px; }

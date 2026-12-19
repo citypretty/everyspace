@@ -277,6 +277,19 @@ for (const [label, url] of PAGES) {
     assert.equal(await page.locator('#h-confirm, #facts').count(), 0, 'Escape starts nothing');
   });
 
+  await scenario(`${label}: ArrowDown and Enter pressed before the suggestions arrive pick the first NEW suggestion, never a stale one`, url, async (page) => {
+    const a = page.locator('#address');
+    await typeSlow(page, '200 N Spring');
+    await page.waitForSelector('[role="option"]');
+    // type more, then press the keys at once, while the next answer is still on its way (delayed 600 ms)
+    await a.pressSequentially(' St', { delay: 10 });
+    await a.press('ArrowDown');
+    await a.press('Enter');
+    assert.notEqual(await a.inputValue(), '200 N Spring #1, Los Angeles, CA', 'a suggestion for the old text is never picked');
+    await page.waitForFunction(() => document.getElementById('address').value === '200 N Spring St #1, Los Angeles, CA', null, { timeout: 4000 });
+    assert.equal(await a.getAttribute('aria-expanded'), 'false');
+  }, { mode: ({ q, n }) => ({ status: 200, delay: n === 0 ? 0 : 600, body: { suggestions: [1, 2].map((i) => ({ text: `${q} #${i}, Los Angeles, CA`, magicKey: `k${i}` })) } }) });
+
   await scenario(`${label}: choosing a suggestion with the pointer fills the field and does not start a lookup`, url, async (page, rec) => {
     await typeSlow(page, '200 N Spring');
     await page.waitForSelector('[role="option"]');

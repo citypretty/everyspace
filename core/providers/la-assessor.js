@@ -281,6 +281,17 @@ async function lookup(/** @type {{address:string, lat?:number, lng?:number, apn?
   const typed = `${s.houseNo} ${s.dir ?? ''} ${s.street} ${s.suffix ?? ''}`.replace(/\s+/g, ' ').trim();
   const reasons = [];
 
+  // 0. a parcel number handed over by another app (?parcel=): exactly that parcel, or nothing. Whether its situs address is the typed
+  // one is recorded (parcel.addressMatches) so the page can ask the owner when they differ; it is never silently swapped.
+  const ain = typeof query?.apn === 'string' ? query.apn.replace(/-/g, '') : '';
+  if (/^\d{10}$/.test(ain)) {
+    const r0 = await callJson(`${QUERY_URL}?` + qs({ where: `AIN='${ain}'`, outFields: '*', returnGeometry: 'true', outSR: '4326', f: 'json' }), deps);
+    const row = r0.ok && Array.isArray(r0.json?.features) ? rowsOf(r0.json.features)[0] : null;
+    if (!row) return fail(`no parcel with the number ${ain} ${r0.ok ? 'in the assessor layer' : `(${r0.reason})`}`, r0.ok ? 'no_match' : 'http_error');
+    const out = done(row.a, ringsToGeoJSON(row.f.geometry?.rings ?? []), CONFIDENCE.parcelId, 'the parcel number handed over with the address (AIN)', 'parcel-id');
+    return { ...out, parcel: { ...out.parcel, addressMatches: situsMatchesAddress(typed, row.situs) } };
+  }
+
   // 1. direct situs query
   const url = `${QUERY_URL}?` + qs({ where: buildSitusWhere(s), outFields: '*', returnGeometry: 'true', outSR: '4326', f: 'json' });
   const r = await callJson(url, deps);

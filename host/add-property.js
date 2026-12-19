@@ -300,6 +300,9 @@ export function mountAddProperty(root, deps) {
     renderAsk({ focus: true });
   }
 
+  // "12 Main St Unit 4B, City" or "12 Main St #4B" -> "4B" (null when the typed address names no unit)
+  function unitIn(text) { const m = /(?:\bunit|\bapt\.?|\bapartment|\bsuite|#)\s*([a-z0-9-]{1,8})\b/i.exec(String(text ?? '')); return m ? m[1].toUpperCase() : null; }
+
   // ---------------------------------------------------------------- moment 2a: scanning
   function stopScan() { seq++; if (ctl) { try { ctl.abort(); } catch { /* already finished */ } ctl = null; } }
 
@@ -309,6 +312,8 @@ export function mountAddProperty(root, deps) {
     ctl = new AbortController();
     const signal = ctl.signal;
     S.result = null;
+    // The unit the owner picked (or "whole building"): kept so the saved address names the unit, not only the building.
+    S.unit = extra.unit ? clean(extra.unit, 20) : null;
 
     const list = h('ol', { class: 'ap-stages', 'data-ap': 'stages' });
     const stages = []; // {key, label, done, row, textEl, stateEl, placeholder}
@@ -490,6 +495,9 @@ export function mountAddProperty(root, deps) {
       street = splitAddress(S.typed).street; city = clean(S.place.city, 80); state = clean(S.place.state, 2).toUpperCase(); zip = clean(S.place.zip, 10);
     }
     street = street || S.typed;
+    // One home in a building: the street must carry the unit, or two units at one address would be saved as the same place.
+    const unit = S.unit || unitIn(S.typed);
+    if (unit && !new RegExp(`(?:\\bunit|#|\\bapt\\.?|\\bsuite)\\s*${unit.replace(/[^a-z0-9]/gi, '')}\\b`, 'i').test(street)) street = `${street} Unit ${unit}`;
     // What the scan learned about the home itself (kind, bedrooms, where it is), so the page can compare it with similar listings.
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     const beds = S.result ? (Array.isArray(S.result.facts) ? S.result.facts : []).find((f) => f?.key === 'bedrooms')?.value : null;

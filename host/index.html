@@ -946,7 +946,9 @@ function todayView() {
       <div class="callout bad"><div class="big">Double booking on “${esc(spaceTitle(c.space_id))}”</div>
         <div>${siteName(c.a?.channel)} ${esc(when(c.a?.starts_at, c.a?.ends_at, c.a?.all_day, tzOf(c.space_id)))} overlaps ${siteName(c.b?.channel)} ${esc(when(c.b?.starts_at, c.b?.ends_at, c.b?.all_day, tzOf(c.space_id)))}. Contact one guest now and help them rebook.</div></div>`).join('')}
       ${S.alerts.map(alertCard).join('')}</div>`
-      : `<div class="callout ok"><div class="big">No double bookings</div><div class="small">Everyspace checks every connected calendar every 15 minutes.</div></div>`}
+      : S.imports.length ? `<div class="callout ok"><div class="big">No double bookings</div><div class="small">Everyspace checks every connected calendar every 15 minutes.</div></div>`
+      // nothing connected yet: nothing is being checked, so a green "no double bookings" would be a promise we can't keep
+      : `<div class="callout" data-nocal><div class="big">No calendars connected yet</div><div class="small">Everyspace can only stop double bookings once each site's calendar is connected. Open a space on Listings to connect one.</div></div>`}
     <div class="stack" style="margin-top:12px">${syncBanners()}</div>
     <div style="margin-top:12px">${cutNote('Today')}</div>
 

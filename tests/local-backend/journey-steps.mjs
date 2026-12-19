@@ -46,6 +46,9 @@ export async function run(J) {
     await page.goto(link);
     await page.getByRole('heading', { name: /Hi Fictional/ }).waitFor();
     await shot('03-first-sign-in');
+    // regression: with nothing connected, Today must not promise "No double bookings"
+    expect(await page.getByText('No double bookings').count() === 0, 'a new account with no calendars is told "No double bookings"');
+    expect(await page.locator('[data-nocal]').count() === 1, 'no "No calendars connected yet" note');
   });
   await step('1f sign out, wrong password refused, forgot password sends one reset email', async () => {
     await page.getByRole('button', { name: 'Sign out' }).click();

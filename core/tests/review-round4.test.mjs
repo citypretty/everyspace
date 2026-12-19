@@ -210,3 +210,16 @@ test('figureRulesApplied: true only for a figure a verified local rule was appli
   const au = legalIncomeView(house(AUSTIN), { now: NOW, view: 'house', residence: 'yes' });
   assert.equal(figureRulesApplied(au.main.opps.find((o) => o.id === 'private_room')), false);
 });
+
+test('HOA: "my HOA does not allow rentals" travels with the link, and the Host Console scan of that condo then shows no rental figure', () => {
+  const condo = { attributes: { property_type: SV('condo'), bedrooms: SV(3), jurisdiction: SV(LA_CITY) }, history: {}, geometry: null };
+  const a = parseAssumptions(encodeAssumptions({ ...noAssumptions(), hoaNo: true }));
+  assert.equal(a.hoaNo, true);
+  assert.match(describeAssumptions(a).join(' '), /HOA does not allow rentals/);
+  const open = summarizeScanProfile(condo, { type: 'condo', now: NOW, residence: 'yes' });
+  assert.ok(open.ideas.some((i) => i.net?.status === 'estimated'), 'without the answer the condo shows figures');
+  const held = summarizeScanProfile(condo, { type: 'condo', now: NOW, residence: 'yes', assumptions: a });
+  assert.equal(held.ideas.filter((i) => i.net?.status === 'estimated').length, 0, 'with it, no rental figure');
+  // only the restrictive answer travels: a link saying "yes" changes nothing
+  assert.equal(parseAssumptions(JSON.stringify({ hoa: 'yes' })).hoaNo, false);
+});

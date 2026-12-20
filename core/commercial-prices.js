@@ -29,7 +29,7 @@ const num = (a) => (a && a.tag !== 'unavailable' && typeof a.value === 'number' 
 
 /**
  * @param {{categoryKey:string, unit:string, stay?:string|null}} o @param {any} profile @param {string} now @param {{view?:string|null}} [ctx]
- * @returns {null|{priceCents:any, range:{loCents:number, hiCents:number, unit:string}, rangeLabel:string, adjustments:string[], caveats:string[], level:'area', kind:'commercial', sourceUrl:string}}
+ * @returns {null|{priceCents:any, range:null, maxGrossCentsPerYear:number, benchmarkLabel:string, adjustments:string[], caveats:string[], level:'area', kind:'commercial', sourceUrl:string}}
  */
 export function commercialPrice(o, profile, now, ctx = {}) {
   if (!o || o.categoryKey !== 'garage_storage' || (o.unit !== 'month' && o.unit !== 'week')) return null;
@@ -41,20 +41,24 @@ export function commercialPrice(o, profile, now, ctx = {}) {
   if (!area) return null; // no area, no price: never a guessed size
   const S = PUBLIC_STORAGE_LA_2025;
   const sqft = Math.round(area.value);
-  const hi = (S.realizedRentPerOccupiedSqftYear / 12) * sqft * per, lo = (S.realizedRentPerAvailableSqftYear / 12) * sqft * per;
+  const hi = (S.realizedRentPerOccupiedSqftYear / 12) * sqft * per;
+  // the most a year at this price can bring: the occupied-space rent for the whole area, all year (review #14)
+  const benchmarkYear = Math.round(S.realizedRentPerOccupiedSqftYear * sqft * 100);
   const adjustments = [
     `Price: Public Storage's realized rent in its Los Angeles market in 2025, $${S.realizedRentPerOccupiedSqftYear} a year per occupied sq ft ($${(S.realizedRentPerOccupiedSqftYear / 12).toFixed(2)} a month), times the garage area ${sqft.toLocaleString('en-US')} sq ft (${area.tag === 'owner-confirmed' ? 'you said' : 'from the outlines'})${o.unit === 'week' ? ', as a weekly price (a month is 52/12 weeks)' : ''}.`,
     'Assumption: the whole garage floor is offered for storage. Change the price if only part of it is.',
     'No discount for a residential garage (access hours, security, climate control, no on-site staff) is taken off: no sourced figure for it exists here. A home garage would likely rent for less than a managed facility; by how much is not known.',
-    `Range: from the same filing, $${S.realizedRentPerAvailableSqftYear} a year per available sq ft (which counts empty space, ${Math.round(S.averageOccupancy * 1000) / 10}% average occupancy) to $${S.realizedRentPerOccupiedSqftYear} per occupied sq ft.`,
+    `Occupancy is separate: the price is what a rented square foot brought; how often the garage is rented is the estimator's own occupancy assumption. The filing's $${S.realizedRentPerAvailableSqftYear} a year per available sq ft already counts empty space (${Math.round(S.averageOccupancy * 1000) / 10}% average occupancy), so it is not used as a lower price (that would count vacancy twice).`,
+    `Ceiling: no estimate here is above $${(benchmarkYear / 100).toLocaleString('en-US', { maximumFractionDigits: 0 })} a year, the occupied-space rent for ${sqft.toLocaleString('en-US')} sq ft rented all year.`,
   ];
   return {
     priceCents: { value: Math.round(hi * 100), unit: 'cents', tag: 'estimated', confidence: COMMERCIAL_CONFIDENCE, source: `${S.source} (commercial comparison)`, sourceUrl: S.sourceUrl, retrievedAt: now,
       method: adjustments.join(' '), note: 'A commercial self-storage comparison, not residential earnings.' },
-    range: { loCents: Math.round(lo * 100), hiCents: Math.round(hi * 100), unit: o.unit },
-    rangeLabel: 'realized self-storage rent per available to per occupied sq ft (Public Storage, Los Angeles, 2025)',
+    range: null,
+    maxGrossCentsPerYear: benchmarkYear,
+    benchmarkLabel: `occupied-space rent for ${sqft.toLocaleString('en-US')} sq ft all year (Public Storage, Los Angeles, 2025)`,
     adjustments,
-    caveats: ['Commercial comparison: what a large self-storage operator collected across 217 Los Angeles facilities, not what a home garage earns.', 'How often it would be rented stays an assumption.'],
+    caveats: ['Commercial comparison: what a large self-storage operator collected across 217 Los Angeles facilities, not what a home garage earns.', 'How often it would be rented stays an assumption.', 'Assumes the whole garage floor is offered.'],
     level: 'area', kind: 'commercial', sourceUrl: S.sourceUrl,
   };
 }

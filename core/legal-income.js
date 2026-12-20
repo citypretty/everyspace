@@ -242,6 +242,8 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
       }
     }
     let e = estimate(o, inputs);
+    // a sourced price with a ceiling (a commercial benchmark): no scenario's gross goes above it (review #14); the owner's own price is not capped
+    if (e.available && sp && typeof sp.maxGrossCentsPerYear === 'number' && inputs.priceCents === sp.priceCents) e = capGross(e, sp.maxGrossCentsPerYear);
     // a figure that could not be computed (an input so large the sum overflows) is not available: never NaN, Infinity or $0
     if (e.available && !estimateFinite(e)) {
       badFields.push({ id: o.id, key: 'result' });
@@ -254,6 +256,29 @@ export function legalCase(profile, baseOpps, { now, residence, overrides = {}, g
   const resourceCapacity = { ...defaultResourceCapacity(profile), ...(constraints.resourceCapacity ?? {}), ...capacity };
   const opt = optimize(opps, estimates, { goal, scenario, constraints: { ...constraints, resourceCapacity } });
   return { residence, opps, estimates, opt, ranking: rankOptions(opps, estimates, { scenario }), badOverrides, badFields };
+}
+
+/**
+ * An estimate whose yearly gross is held at or below `max` in every scenario. What is cut from the gross is cut from the net in full
+ * (never overstating the net: a fee that scales with gross would in fact shrink a little too). Marked `cappedAt`.
+ * @param {any} e @param {number} max
+ */
+export function capGross(e, max) {
+  /** @param {any} r */
+  const cap = (r) => {
+    if (!r || typeof r.grossCentsPerYear !== 'number' || r.grossCentsPerYear <= max) return r;
+    const d = r.grossCentsPerYear - max;
+    const noi = r.noiCentsPerYear - d;
+    return { ...r, grossCentsPerYear: max, grossCentsPerMonth: Math.round(max / 12), noiCentsPerYear: noi, noiCentsPerMonth: Math.round(noi / 12),
+      noiCentsByMonth: Array.isArray(r.noiCentsByMonth) ? r.noiCentsByMonth.map((/** @type {number} */ m) => Math.round(m - d / 12)) : r.noiCentsByMonth,
+      guestPaysCentsPerYear: typeof r.guestPaysCentsPerYear === 'number' ? r.guestPaysCentsPerYear - d : r.guestPaysCentsPerYear,
+      noiIfTaxOnTopCentsPerYear: typeof r.noiIfTaxOnTopCentsPerYear === 'number' ? r.noiIfTaxOnTopCentsPerYear - d : r.noiIfTaxOnTopCentsPerYear,
+      roi: r.upfrontCents > 0 ? noi / r.upfrontCents : r.roi, paybackMonths: r.upfrontCents > 0 ? (noi > 0 ? Math.round((r.upfrontCents / (noi / 12)) * 10) / 10 : null) : r.paybackMonths, cappedAt: max };
+  };
+  const q = e.quantity ?? 1;
+  const scenarios = Object.fromEntries(Object.entries(e.scenarios ?? {}).map(([k, r]) => [k, cap(r)]));
+  const perUnit = e.perUnit ? Object.fromEntries(Object.entries(e.perUnit).map(([k, r]) => [k, q === 1 ? cap(r) : r])) : e.perUnit;
+  return { ...e, scenarios, perUnit };
 }
 
 /**
@@ -381,7 +406,7 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
   // the same conflicts and the shared night pool apply). The figure above it, over every option, is kept as the gross potential.
   const feas = (/** @type {any} */ c, /** @type {Residence} */ r) => {
     if (!c || !feasibility) return null;
-    const assessments = assessOptions(c, withPlace, { assumptions: feasibility.assumptions ?? {}, demand: feasibility.demand ?? {}, held: hold, priceFor, oneUnit });
+    const assessments = assessOptions(c, withPlace, { assumptions: feasibility.assumptions ?? {}, demand: feasibility.demand ?? {}, held: hold, priceFor, benchmarkFor: feasibility.benchmarkFor ?? null, oneUnit });
     const ids = new Set(feasibleIds(assessments));
     const f = legalCase(withPlace, opps, { now, residence: r, overrides, goal, scenario, constraints, only: ids, priceFor });
     const why = new Map(f.opt.rejected.map((x) => [x.id, x.reason]));

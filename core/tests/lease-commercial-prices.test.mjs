@@ -39,12 +39,14 @@ test('lease: one unit uses only the owner\'s own bedrooms; an ADU uses its own r
   assert.equal(leasePrice(lease('adu'), prof({ adu_bedrooms: A(0, 'estimated') }), NOW).priceCents.value, HUD_FMR_LA.monthlyDollars[0] * 100);
 });
 
-test('garage storage: priced by the square foot from the SEC-filed Los Angeles figures, with the published range; no area, no price', () => {
+test('garage storage: priced by the square foot from the SEC-filed Los Angeles figures, with a yearly ceiling; no area, no price', () => {
   const o = { categoryKey: 'garage_storage', unit: 'month' };
   const p = commercialPrice(o, prof({ garage_area_sqft: A(200, 'owner-confirmed') }), NOW);
   assert.equal(p.kind, 'commercial');
   assert.equal(p.priceCents.value, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerOccupiedSqftYear / 12 * 200 * 100));
-  assert.equal(p.range.loCents, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerAvailableSqftYear / 12 * 200 * 100));
+  // one price (when rented); the per-available figure already counts vacancy, so it is no lower price (review #14); a yearly ceiling instead
+  assert.equal(p.range, null);
+  assert.equal(p.maxGrossCentsPerYear, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerOccupiedSqftYear * 200 * 100));
   assert.match(p.priceCents.note, /not residential earnings/);
   assert.equal(commercialPrice(o, prof({}), NOW), null);
   assert.equal(commercialPrice(o, prof({ garage_area_sqft: A(200) }), NOW, { view: 'condo' }), null);
@@ -70,7 +72,7 @@ test('identity attributes: rules city, hidden key, possible ADU only from a seco
 test('garage storage by the week: the monthly figure spread over 52/12 weeks', () => {
   const p = commercialPrice({ categoryKey: 'garage_storage', unit: 'week' }, prof({ garage_area_sqft: A(100, 'owner-confirmed') }), NOW);
   assert.equal(p.priceCents.value, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerOccupiedSqftYear / 12 * 100 * 12 / 52 * 100));
-  assert.equal(p.range.unit, 'week');
+  assert.equal(p.maxGrossCentsPerYear, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerOccupiedSqftYear * 100 * 100));
 });
 
 test('a house with a possible ADU on the record: one main home, the ADU waits for the owner, no second "apartment"', async () => {

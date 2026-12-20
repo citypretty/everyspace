@@ -63,6 +63,7 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
     sources.forEach((s) => all.add(s));
     const priceSource = a.figure?.priceRange ? (a.figure.priceRange.sourceUrl ?? 'https://insideairbnb.com/get-the-data/') : null;
     if (priceSource) all.add(priceSource);
+    if (a.benchmark?.sourceUrl) all.add(a.benchmark.sourceUrl);
     return {
       id: a.id, label: a.label, feasible: a.feasible, excludedBecause: a.excludedBecause,
       legal: { status: a.legal.status, text: a.legal.text },
@@ -79,7 +80,9 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
         grossCentsPerYear: range(a.figure.priceRange.grossAtLowPrice, a.figure.priceRange.grossAtHighPrice), adjustments: a.figure.priceRange.adjustments, caveats: a.figure.priceRange.caveats } : null,
       // where the price itself came from: 'default assumption' (no reusable local price source), 'listed asking price', 'area rent' or 'commercial comparison', or the owner's own
       priceBasis: priceBasisOf(a),
-      sources: [...sources, ...(priceSource ? [priceSource] : [])], confidence: a.confidence,
+      // a benchmark shown beside the option and NOT used as its price (HUD's area gross rent for a lease): kind, source, monthly cents, label
+      benchmark: a.benchmark ? { kind: a.benchmark.kind, source: a.benchmark.source, sourceUrl: a.benchmark.sourceUrl, monthlyCents: a.benchmark.monthlyCents, per: a.benchmark.per, label: a.benchmark.label } : null,
+      sources: [...sources, ...(priceSource ? [priceSource] : []), ...(a.benchmark?.sourceUrl ? [a.benchmark.sourceUrl] : [])], confidence: a.confidence,
     };
   });
   return {
@@ -107,7 +110,7 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
     grossPotential: { centsPerYear: range(grossLo, grossHi), note: 'Before costs, every option with a figure, feasible or not. Not income to count on.' },
     options,
     sources: [...all].sort(),
-    caveats: ['Occupancy is a planning assumption unless the owner entered their own. Prices are planning defaults unless an option has a priceRange (listed asking prices) or the owner entered their own.', 'Listed asking prices (Inside Airbnb, CC BY 4.0) are what hosts ask, not earnings or occupancy.'],
+    caveats: ['Occupancy is a planning assumption unless the owner entered their own. Prices are planning defaults unless an option has a priceRange (listed asking prices, or a commercial comparison) or the owner entered their own.', 'Listed asking prices (Inside Airbnb, CC BY 4.0) are what hosts ask, not earnings or occupancy.', 'A benchmark (HUD Fair Market Rent beside a 12-month lease) is an area-level gross rent including tenant-paid utilities; it is not used in any figure and is not net income.'],
   };
 }
 
@@ -132,6 +135,7 @@ export function compactSummary(full) {
     grossCentsPerYear: o.grossCentsPerYear, netCentsPerYear: o.netCentsPerYear,
     priceBasis: o.priceBasis ?? null,
     priceRange: o.priceRange ? { kind: o.priceRange.kind, lowCents: o.priceRange.lowCents, highCents: o.priceRange.highCents, per: o.priceRange.per } : null,
+    benchmark: o.benchmark ? { kind: o.benchmark.kind, monthlyCents: o.benchmark.monthlyCents, per: o.benchmark.per } : null,
     conflictsWith: o.conflictsWith, confidence: o.confidence,
     sources: [], sourceIds: (o.sources ?? []).map(idOf),
   });

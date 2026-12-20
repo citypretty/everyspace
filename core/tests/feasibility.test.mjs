@@ -263,7 +263,11 @@ test('priceFor: a sourced price replaces the planning default; the owner number 
   assert.equal(v.main.estimates.private_room.inputs.priceCents.value, 11500);
   const a = v.main.feasibility.assessments.find((x) => x.id === 'private_room');
   assert.equal(a.figure.priceRange.loCents, 8300);
-  assert.ok(a.figure.priceRange.grossAtLowPrice < a.figure.grossLo && a.figure.priceRange.grossAtHighPrice > a.figure.grossHi);
+  // at the baseline volume, scaled by price alone (review #14): no scenario multipliers on top
+  const at = v.main.estimates.private_room.scenarios.baseline.grossCentsPerYear;
+  assert.equal(a.figure.priceRange.grossAtPrice, at);
+  assert.equal(a.figure.priceRange.grossAtLowPrice, Math.round(at * 8300 / 11500));
+  assert.equal(a.figure.priceRange.grossAtHighPrice, Math.round(at * 16400 / 11500));
   const own = legalIncomeView(HOUSE3, { now: NOW, view: 'house', residence: 'yes', overrides: { private_room: { priceCents: 9000 } }, feasibility: { priceFor } });
   assert.equal(own.main.estimates.private_room.inputs.priceCents.value, 9000);
   assert.equal(own.main.feasibility.assessments.find((x) => x.id === 'private_room').figure.priceRange, undefined, 'no sourced range once the owner set the price');

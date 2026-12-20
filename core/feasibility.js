@@ -277,7 +277,7 @@ export function figureAssumptions(e) {
  * @param {{assumptions?:Record<string, any>, demand?:Record<string, {text:string}>, held?:Opportunity[]}} [opts] demand: evidence per category key, when
  *   the caller has any (a 30+ day stay reads key '<category>:mid'); priceFor: the sourced price of an option, if any; held: options waiting for one owner answer (a building's units), listed as not known with that reason
  */
-export function assessOptions(c, profile, { assumptions = {}, demand = {}, held = [], priceFor = null, oneUnit = false } = {}) {
+export function assessOptions(c, profile, { assumptions = {}, demand = {}, held = [], priceFor = null, benchmarkFor = null, oneUnit = false } = {}) {
   const A = assumptionsWith(assumptions);
   const byRow = new Map(c.ranking.map((r) => [r.id, r]));
   const labels = new Map(c.opps.map((o) => [o.id, o.label]));
@@ -307,17 +307,24 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
       // a source that publishes no spread has no range (never made up)
       const base = { kind: sourced.kind ?? 'listed', sourceUrl: sourced.sourceUrl ?? 'https://insideairbnb.com/get-the-data/', source: sourced.priceCents.source, priceCents: sourced.priceCents.value,
         adjustments: sourced.adjustments, caveats: sourced.caveats, ...(sourced.rangeLabel ? { rangeLabel: sourced.rangeLabel } : {}) };
-      figure.priceRange = sourced.range
-        ? { ...base, ...sourced.range, grossAtLowPrice: Math.round(figure.grossLo * k(sourced.range.loCents)), grossAtHighPrice: Math.round(figure.grossHi * k(sourced.range.hiCents)) }
-        : { ...base, loCents: null, hiCents: null, unit: o.unit, grossAtLowPrice: null, grossAtHighPrice: null,
-          // the gross at exactly the source's figure (baseline scenario); the conservative-optimistic spread around it is the estimator's
-          // own planning spread (docs/revenue-method.md), not the source's
-          grossAtPrice: sc?.baseline?.grossCentsPerYear ?? null };
+      // price uncertainty is shown at the BASELINE volume, scaled by price alone: the scenario price and volume multipliers are not applied
+      // on top (review #14). grossAtPrice is the gross at exactly the source's figure.
+      const atPrice = sc?.baseline?.grossCentsPerYear ?? null;
+      figure.priceRange = sourced.range && atPrice !== null
+        ? { ...base, ...sourced.range, grossAtPrice: atPrice, grossAtLowPrice: Math.round(atPrice * k(sourced.range.loCents)), grossAtHighPrice: Math.round(atPrice * k(sourced.range.hiCents)) }
+        : { ...base, loCents: null, hiCents: null, unit: o.unit, grossAtLowPrice: null, grossAtHighPrice: null, grossAtPrice: atPrice,
+          // a ceiling the source sets (a commercial benchmark): every gross shown is at or below it
+          ...(typeof sourced.maxGrossCentsPerYear === 'number' ? { benchmarkGrossCentsPerYear: sourced.maxGrossCentsPerYear, benchmarkLabel: sourced.benchmarkLabel ?? null } : {}) };
     }
+    // a benchmark the option is NOT priced from (HUD's area gross rent for a lease, review #15): shown beside it, labelled, never a figure
+    const bm = !sourced && benchmarkFor ? benchmarkFor(o) : null;
+    const benchmark = bm && bm.priceCents ? { kind: bm.kind ?? 'area-rent', source: bm.priceCents.source, sourceUrl: bm.sourceUrl, monthlyCents: bm.priceCents.value, per: o.unit,
+      label: 'Benchmark only, not used as this option\'s price: an area-level gross rent (rent plus utilities a tenant pays), not a prediction for this home and not your net income.',
+      adjustments: bm.adjustments ?? [], caveats: bm.caveats ?? [] } : null;
     const reasons = [];
     if (legal.status !== 'allowed') reasons.push(legal.status === 'not_allowed' ? `Not allowed: ${legal.text}` : `Rules not on file: ${legal.text}`);
     if (physical.status !== 'fits') reasons.push(physical.status === 'does_not_fit' ? `Does not fit: ${physical.text}` : `Not known: ${physical.text}`);
-    if (!figure && legal.status !== 'not_allowed') reasons.push(row?.notAvailable ? `No figure: ${row.notAvailable}` : 'No figure yet: needs your price or rent');
+    if (!figure && legal.status !== 'not_allowed') reasons.push(row?.notAvailable ? `No figure: ${row.notAvailable}` : benchmark ? 'No figure yet: needs your rent (the area rent beside it is a benchmark only)' : 'No figure yet: needs your price or rent');
     const feasible = legal.status === 'allowed' && physical.status === 'fits' && figure ? 'yes'
       : legal.status === 'not_allowed' || physical.status === 'does_not_fit' ? 'no' : 'unknown';
     return {
@@ -326,7 +333,7 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
       conflicts: (o.conflictsWith ?? []).filter((x) => labels.has(x)).map((x) => ({ id: x, label: /** @type {string} */ (labels.get(x)) })),
       costs: costsOf(e),
       demand: d ? { status: 'proxy', text: d.text } : { status: 'none', text: 'No demand or occupancy data on file: how often it is rented is an assumption.' },
-      figure, confidence: e?.confidenceLabel ?? 'low', assumptions: figureAssumptions(e),
+      figure, ...(benchmark ? { benchmark } : {}), confidence: e?.confidenceLabel ?? 'low', assumptions: figureAssumptions(e),
     };
   })];
 }

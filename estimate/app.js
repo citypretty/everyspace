@@ -28,9 +28,7 @@ import { listingStatus } from '../core/listing-status.js';
 import { keptSearch, scopeFrom, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
-import { sourcedPrice } from '../core/sourced-prices.js';
-import { leasePrice } from '../core/lease-prices.js';
-import { commercialPrice } from '../core/commercial-prices.js';
+import { priceInputs } from '../core/price-inputs.js';
 import { buildSummary, cityPrettyLink, encodeSummary } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseParcel, parseTyped } from '../core/property-identity.js';
 import { agreedRulesFrom } from '../core/identity-profile.js';
@@ -607,11 +605,9 @@ function compute() {
     includeInvestments: S.includeInvestments, onlyKnownRules: S.onlyKnownRules, noStrangers: S.noStrangers,
     maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null, // dollars typed by the owner -> cents
     feasibility: feasibleOn() ? { assumptions: S.feasAssume, demand: S.demand ?? {},
-      // sourced listed asking prices as the price input of the nightly and 30+ day options (core/sourced-prices.js); occupancy stays an assumption
-      // a 12-month lease of a whole home: HUD's area-level Fair Market Rent for its bedrooms (core/lease-prices.js); other prices: commercial comparisons
-      priceFor: (o) => (o.stay === 'lease' ? leasePrice(o, S.profile, now, { view })
-        : S.asking && (o.stay === 'mid' || o.unit === 'night') ? sourcedPrice(o, (o.stay === 'mid' ? S.asking.monthly : S.asking.short)[o.categoryKey] ?? null, now)
-          : commercialPrice(o, S.profile, now, { view })) } : null });
+      // the sourced price inputs (core/price-inputs.js): listed asking prices for the nightly and 30+ day options, a commercial comparison
+      // for garage storage; a 12-month lease has none: HUD's area gross rent is shown beside it as a benchmark only. Occupancy stays an assumption
+      ...priceInputs({ profile: S.profile, now, view, asking: S.asking ?? null }) } : null });
   if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(L.allOpps.map((o) => o.categoryKey)); }
   const main = L.main;
   // only the value that could not be used is dropped (and said so); the owner's other numbers for that option stay
@@ -1225,7 +1221,7 @@ function rankingHtml(view) {
     <h2 id="h-rank">Every option, ranked by net income</h2>
     ${rankUncheckedHtml(view)}
     <p class="small muted">Baseline scenario, a year, one option at a time (some cannot run together: the best combination is above). Each row lists what was taken off and where it comes from. Costs not listed (cleaning, utilities, insurance) are not included.</p>
-    ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? '<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent is on file, so they show a figure only once you enter your rent.</p>' : ''}
+    ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? `<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent for this home is on file, so they show a figure only once you enter your rent.${view.feas?.assessments?.some((x) => x.benchmark) ? ' Beside each 12-month lease the feasibility list shows HUD\'s area Fair Market Rent as a benchmark only: a gross rent (utilities a tenant pays included) for the whole metro area, not this home\'s rent and not your net income.' : ''}</p>` : ''}
     ${tables}
   </section>`;
 }
@@ -1406,11 +1402,16 @@ const PRICE_KIND = { listed: 'median listed asking price, Inside Airbnb; not ear
 function feasRowHtml(a, cards, view) {
   const conflicts = a.conflicts.length ? `Cannot run with: ${esc(a.conflicts.map((c) => c.label).join(', '))}` : '<span class="muted">No conflict on file</span>';
   const pr = a.figure?.priceRange ?? null;
-  const rangeWords = !pr ? '' : pr.loCents === null ? `Price uncertainty: the source publishes one figure, not a spread (${esc(PRICE_KIND[pr.kind] ?? pr.kind)}).${pr.grossAtPrice ? ` At exactly that figure the gross is ${money(pr.grossAtPrice)} a year; the wider range above is the estimator's own planning spread, not the source's.` : ''}`
-    : `Price uncertainty: ${esc(pr.rangeLabel ?? 'middle half of listed asking prices')} ${money(pr.loCents)} to ${money(pr.hiCents)} a ${esc(pr.unit)}, so gross about ${money(pr.grossAtLowPrice)} to ${money(pr.grossAtHighPrice)} a year.`;
+  const ceiling = pr && typeof pr.benchmarkGrossCentsPerYear === 'number' ? ` Ceiling: no figure here is above ${money(pr.benchmarkGrossCentsPerYear)} a year, the ${esc(pr.benchmarkLabel ?? 'source benchmark')}.` : '';
+  const rangeWords = !pr ? '' : pr.loCents === null ? `Price uncertainty: the source publishes one figure, not a spread (${esc(PRICE_KIND[pr.kind] ?? pr.kind)}).${pr.grossAtPrice ? ` At exactly that figure the gross is ${money(pr.grossAtPrice)} a year; the wider range above is the estimator's own planning spread, not the source's.` : ''}${ceiling}`
+    : `Price uncertainty: ${esc(pr.rangeLabel ?? 'middle half of listed asking prices')} ${money(pr.loCents)} to ${money(pr.hiCents)} a ${esc(pr.unit)}, so gross about ${money(pr.grossAtLowPrice)} to ${money(pr.grossAtHighPrice)} a year at the baseline number of bookings.`;
+  // a benchmark the option is NOT priced from (HUD's area gross rent beside a lease): labelled, never a figure (review #15)
+  const bm = a.benchmark ?? null;
+  const bmHtml = bm ? `<div class="sourced-price" data-benchmark="${esc(a.id)}" data-price-kind="${esc(bm.kind)}"><div>Benchmark: ${money(bm.monthlyCents)} a ${esc(bm.per)} (${esc(PRICE_KIND[bm.kind] ?? bm.kind)}). ${esc(bm.label)}</div>
+    <details><summary>Where the benchmark comes from</summary><ul class="plain">${bm.adjustments.map((t) => `<li>${esc(t)}</li>`).join('')}${bm.caveats.map((t) => `<li class="muted">${esc(t)}</li>`).join('')}</ul></details></div>` : '';
   const prHtml = pr ? `<div class="sourced-price" data-sourced-price="${esc(a.id)}" data-price-kind="${esc(pr.kind ?? 'listed')}"><div>${rangeWords}</div>
     <details><summary>How the price was made</summary><ul class="plain">${pr.adjustments.map((t) => `<li>${esc(t)}</li>`).join('')}${pr.caveats.map((t) => `<li class="muted">${esc(t)}</li>`).join('')}</ul></details></div>` : '';
-  const fig = a.figure ? `<div>Gross ${money(a.figure.grossLo)} to ${money(a.figure.grossHi)}</div><div>Net ${money(a.figure.netLo)} to ${money(a.figure.netHi)}</div>${prHtml}` : '<span class="muted">No figure</span>';
+  const fig = a.figure ? `<div>Gross ${money(a.figure.grossLo)} to ${money(a.figure.grossHi)}</div><div>Net ${money(a.figure.netLo)} to ${money(a.figure.netHi)}</div>${prHtml}${bmHtml}` : `<span class="muted">No figure</span>${bmHtml}`;
   const ass = a.assumptions.map((x) => {
     const shown = x.key === 'priceCents' ? money(x.value) : x.key === 'platformFeeRate' ? `${Number((x.value * 100).toFixed(2))}%` : `${nf.format(x.value)} ${esc(x.unit)}${x.value === 1 ? '' : 's'}`;
     const btn = cards.has(a.id) && x.key !== 'platformFeeRate' ? ` <button class="btn sm" type="button" data-act="edit-input" data-oid="${esc(a.id)}" data-key="${esc(x.key)}">Change it</button>` : '';
@@ -1506,6 +1507,18 @@ async function loadDemand() {
 }
 const viewIsMulti = () => { const u = S.profile?.attributes?.units; return hasValue(u) && Number(u.value) >= 2; };
 
+/** What the prices on the page come from, said from the price sources actually in use (review #15). */
+function planNote(view) {
+  const rows = view.feas?.assessments ?? [];
+  const kinds = new Set(rows.filter((a) => a.figure?.priceRange).map((a) => a.figure.priceRange.kind ?? 'listed'));
+  const parts = [];
+  if (kinds.has('listed')) parts.push('Prices of the stay options marked "listed asking price" are what similar Inside Airbnb listings nearby ask (not earnings).');
+  if (kinds.has('commercial')) parts.push('The garage storage price is a commercial self-storage comparison (Public Storage, Los Angeles), not residential earnings.');
+  if (rows.some((a) => a.benchmark)) parts.push("HUD's area rent shown beside a 12-month lease is a benchmark only, not used in any figure.");
+  return parts.length ? `${parts.join(' ')} How often anything is booked, and every other price, are default assumptions unless you enter your own.`
+    : 'Prices and bookings are default assumptions, not from local data, unless you enter your own.';
+}
+
 function earnHtml(view) {
   const { opt, estimates, byId, opps, hold } = view;
   const err = S.error ? `<div class="callout bad" role="alert" id="input-error">${esc(S.error)}</div>` : '';
@@ -1513,9 +1526,7 @@ function earnHtml(view) {
   const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
   const caution = verifiedLine + (S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
     : `${!view.places.length && rulesPlaceName() ? `Rules for ${rulesPlaceName()} are not on file here, so no local rule was applied. ` : ''}${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
-  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> ${view.feas && S.asking && (Object.keys(S.asking.short).length || Object.keys(S.asking.monthly).length)
-    ? 'Prices of the stay options marked "listed asking price" are what similar Inside Airbnb listings nearby ask (not earnings). How often anything is booked, and every other price, are default assumptions unless you enter your own.'
-    : 'Prices and bookings are default assumptions, not from local data, unless you enter your own.'}</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
+  const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> ${planNote(view)}</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
   // behind the feasibility switch the cards follow the realistic net (feasible options only); otherwise the best combination of every option
   const sel = view.feas ? view.feas.selected : opt.selected;
   const includedIds = new Set(sel), investmentIds = new Set(opt.investments);

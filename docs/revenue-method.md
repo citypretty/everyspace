@@ -135,15 +135,21 @@ the page; the middle half of listed prices is the uncertainty range. Occupancy s
 always wins. ADUs are compared with host-labelled "Entire guesthouse" / "Entire guest suite" listings, with a caveat: Inside Airbnb
 has no ADU field.
 
-**Area rent for a 12-month lease** (`core/lease-prices.js`, 2026-12-19): a lease of a whole home (a house, an ADU from its own county
-record, or one unit with the bedrooms the owner gave) is priced at HUD's FY2027 Fair Market Rent for the Los Angeles metro area for that
-bedroom count (`core/data/hud-fmr-la.js`; public domain). It is HUD's 40th-percentile gross rent for the whole metro, not a prediction for
-this home, and is labelled so; HUD publishes one figure, so no price range is made from it. The page shows the gross at exactly that figure
-and says the wider range is the estimator's own scenario spread (section 4). No figure for a room, for 5+ bedrooms, or for a building total.
+**Area rent beside a 12-month lease: a benchmark, not a price** (`core/lease-prices.js`, `core/price-inputs.js`; changed 2026-12-19 after
+an outside review): beside a lease of a whole home (a house, an ADU from its own county record, or one unit with the bedrooms the owner
+gave for THAT unit) the page shows HUD's FY2027 Fair Market Rent for the Los Angeles metro area for that bedroom count
+(`core/data/hud-fmr-la.js`; public domain), labelled "benchmark only". It is HUD's 40th-percentile GROSS rent (rent plus utilities a
+tenant pays) for the whole metro, not a prediction for this home and not the host's net, so it is used in no figure, ranking or total: a
+lease shows a figure only once the owner enters their rent. Shown only for a parcel verified to be in Los Angeles County (county FIPS
+06037 and a county parcel on file). Never for a room, for 5+ bedrooms, or for a building total (a building's bedrooms are never one
+apartment's, even when the owner confirmed the total).
 
 **Commercial comparison for garage storage** (`core/commercial-prices.js`): Public Storage's 2025 Form 10-K, Los Angeles same-store
-market, realized rent per occupied sq ft (price) and per available sq ft (low end of the range), times the garage area on file; weekly
-prices spread a month over 52/12 weeks. No residential discount is sourced, so none is applied, and the page says a home garage would
+market, realized rent per occupied sq ft (the price when rented), times the garage area on file; weekly prices spread a month over 52/12
+weeks. Occupancy is the estimator's own assumption, applied once: the filing's per-available-sq-ft figure already counts empty space, so it
+is not used as a lower price. Every scenario's gross is capped at the occupied-space rent for that area all year (`capGross` in
+`core/legal-income.js`; what is cut from the gross is cut from the net in full). Only for a parcel verified to be in Los Angeles County.
+Price uncertainty for any sourced range is shown at the baseline volume, scaled by price alone (no scenario multipliers on top). No residential discount is sourced, so none is applied, and the page says a home garage would
 likely rent for less. Other space kinds keep the planning default, labelled "Default assumption: no reusable local price source found"
 (docs/data-sources.md lists what was checked).
 

@@ -645,6 +645,7 @@ try {
     data.calendar_feeds = [{ id: 'f1', space_id: 's1', for_channel: 'airbnb', token: 'a'.repeat(64), last_fetched_at: iso(now - 1e6) }];
     data.reservations = [{ id: 'r1', space_id: 's1', channel: 'airbnb', kind: 'booking', status: 'confirmed', starts_at: at(40), ends_at: at(42), all_day: true, guest_name: 'Sam', summary: null, payout_cents: null }];
     const b = new Backend(data); const { context, page } = await open(b);
+    await context.addInitScript(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), assistantChat: true }; }); // the paid-model parts are opt-in (D12)
     // ideas from this place's estimate, as the hand-over leaves them in this browser
     await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true },
       // a range that came from a link (no fromScan): never shown; one worked out here with no local rule applied: shown with the warning
@@ -821,6 +822,11 @@ try {
     await o.page.goto(PAGE); await o.page.waitForSelector('#assistant');
     check(await o.page.locator('#ask').count() === 0 && await o.page.locator('#suggest').count() === 0 && off.log.every((l) => !/\/functions\/v1\/(assistant|optimizer)/.test(l.path)), 'switched off by its flag: no box, no suggestions card and no request');
     await o.context.close();
+    // D12: with no flag at all, the paid-model parts are off (no box, no card, no request)
+    const dflt = new Backend(onePlace()); const n = await open(dflt);
+    await n.page.goto(PAGE); await n.page.waitForSelector('#assistant');
+    check(await n.page.locator('#ask').count() === 0 && await n.page.locator('#suggest').count() === 0 && dflt.log.every((l) => !/\/functions\/v1\/(assistant|optimizer)/.test(l.path)), 'off by default: no question box, no “Suggest next steps”, no request to a paid model');
+    await n.context.close();
   }
 
   // ---------------------------------------------------------------- 11. "Suggest next steps": proposals from the optimizer, each one only a proposal
@@ -840,6 +846,7 @@ try {
     ];
     b.fn.optimizer = async (body) => { sent.push(body); return sent.length === 1 ? { body: { proposals: PROPOSALS, summary: '**Two** things', model: 'm', usage: { input_tokens: 1, output_tokens: 1 }, steps: 3 } } : sent.length === 2 ? { status: 429, body: { error: 'You have asked for a lot of suggestions this hour. Try again later.' } } : { status: 503, body: { error: 'optimizer_not_configured' } }; };
     const { context, page } = await open(b);
+    await context.addInitScript(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), assistantChat: true }; }); // the paid-model parts are opt-in (D12)
     await page.goto(PAGE); await page.waitForSelector('#suggest [data-act=suggest]');
     check(/It changes nothing: you do each step yourself\./.test(await page.locator('#suggest').innerText()), 'the card says the assistant only proposes');
     check(sent.length === 0, 'nothing is asked until the button is pressed');

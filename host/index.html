@@ -765,7 +765,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, ai: null, ops: null, money: 'earnings' });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, ai: null, ops: null, opsWanted: false, money: 'earnings' });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -775,7 +775,9 @@ const doorsFor = (spaceId) => S.listings.filter((l) => l.booking_mode === 'insta
 
 async function loadAll() {
   const since = new Date(Date.now() - 86400000).toISOString();
-  const extra = Promise.all([loadOps(), AI_UI ? loadAi().catch(() => {}) : null]); // never throws for a table that is not there
+  // The owner screens' tables load only once the host has opened Inbox or Money (opsWanted), and a table found missing is not asked
+  // for again on this page, so a database without those migrations is not asked four failing questions on every refresh.
+  const extra = Promise.all([S.opsWanted ? loadOps() : null, AI_UI ? loadAi().catch(() => {}) : null]); // never throws for a table that is not there
   const [profile, properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger] = await Promise.all([
     sb.from('profiles').select('id, full_name').eq('id', S.user.id).maybeSingle(),
     sb.from('properties').select('id, title, address, city, state, postal_code, timezone, created_at').order('created_at'),
@@ -846,6 +848,7 @@ function render() {
   const alertCount = S.alerts.length + S.conflicts.length;
   const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length + unanswered();
   if (S.tab === 'manager' && !AI_UI) S.tab = 'today';
+  if (S.tab === 'requests' || S.tab === 'earnings' || (S.tab === 'manager' && AI_UI)) wantOps();
   document.body.classList.toggle('has-manager', AI_UI);
   const header = `<div class="wrap">
       ${brand}
@@ -1437,17 +1440,25 @@ async function aiCheck() {
 const isMissing = (e) => /does not exist|schema cache|PGRST20\d|42P01|42703/.test(`${e?.code ?? ''} ${e?.message ?? ''}`) || e?.status === 404;
 const offYet = (what) => `<div class="callout small" data-off>${esc(what)} isn't switched on for Everyspace yet. Nothing was changed.</div>`;
 async function loadOps() {
-  const q = async (p) => {
-    try { const r = await p; if (!r.error) return { rows: r.data ?? [] }; return isMissing(r.error) ? { missing: true } : { error: prettyError(r.error.message) }; }
+  S.opsWanted = true;
+  const known = S.ops ?? {};
+  const q = async (k, make) => {
+    if (known[k]?.missing) return known[k]; // not there: not asked again until the page is reloaded
+    try { const r = await make(); if (!r.error) return { rows: r.data ?? [] }; return isMissing(r.error) ? { missing: true } : { error: prettyError(r.error.message) }; }
     catch (e) { return { error: e?.message || 'Something went wrong.' }; }
   };
   const [comms, prices, expenses, payouts] = await Promise.all([
-    q(sb.from('communications').select('id, space_id, channel_key, direction, body, status, reply_to, guest_label, sent_at, created_at').order('created_at', { ascending: false }).limit(500)),
-    q(sb.from('pricing_rules').select('id, space_id, channel_key, rule_type, unit, amount_cents, starts_on, ends_on, set_by, note, created_at').order('created_at', { ascending: false }).limit(1000)),
-    q(sb.from('expenses').select('id, property_id, space_id, category, amount_cents, incurred_on, note, created_at').order('incurred_on', { ascending: false }).limit(2000)),
-    q(sb.from('revenue_entries').select('id, property_id, space_id, channel_key, gross_cents, platform_fee_cents, cleaning_cents, tax_cents, net_cents, earned_on, source, created_at').order('earned_on', { ascending: false }).limit(2000)),
+    q('comms', () => sb.from('communications').select('id, space_id, channel_key, direction, body, status, reply_to, guest_label, sent_at, created_at').order('created_at', { ascending: false }).limit(500)),
+    q('prices', () => sb.from('pricing_rules').select('id, space_id, channel_key, rule_type, unit, amount_cents, starts_on, ends_on, set_by, note, created_at').order('created_at', { ascending: false }).limit(1000)),
+    q('expenses', () => sb.from('expenses').select('id, property_id, space_id, category, amount_cents, incurred_on, note, created_at').order('incurred_on', { ascending: false }).limit(2000)),
+    q('payouts', () => sb.from('revenue_entries').select('id, property_id, space_id, channel_key, gross_cents, platform_fee_cents, cleaning_cents, tax_cents, net_cents, earned_on, source, created_at').order('earned_on', { ascending: false }).limit(2000)),
   ]);
   S.ops = { comms, prices, expenses, payouts };
+}
+// first visit to Inbox or Money: load their tables, then draw again
+function wantOps() {
+  if (S.ops || wantOps.busy) return;
+  wantOps.busy = loadOps().catch(() => {}).finally(() => { wantOps.busy = null; if (S.user && S.ready && ['requests', 'earnings', 'today'].includes(S.tab) && !dlg().open) render(); });
 }
 const opsRows = (k) => S.ops?.[k]?.rows ?? null; // null: not loaded, not switched on, or could not be read
 // guest messages with no reply from the host yet (a draft is not a reply), for the dot on Inbox and the note on Today
@@ -1625,7 +1636,7 @@ function ledgerHtml() {
         <div class="card flat"><div class="small muted">Extra, brought in by Everyspace</div><div class="kpi">${money(m.attributed)}</div></div>
         <div class="card flat"><div class="small muted">You keep</div><div class="kpi">${money(m.gross - m.fee)}</div></div></div>
       <div class="list" style="margin-top:12px">${m.rows.map((r) => `<div class="item"><span class="site" style="${siteVar(r.reservation?.channel)}">${siteName(r.reservation?.channel)}</span><div class="grow small">${esc(spaceTitle(r.reservation?.space_id))} · ${esc(r.reservation ? when(r.reservation.starts_at, r.reservation.ends_at, true, tzOf(r.reservation.space_id)) : '')}</div><span class="small">${money(r.gross_cents)}</span>${r.attributed ? `<span class="chip accent">fee ${money(r.fee_cents)}</span>` : '<span class="chip">no fee</span>'}</div>`).join('')}</div>`).join('')
-      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet, so no Everyspace fee. Calendar links carry dates, not prices, so a stay only appears here once its payout is known. The payouts you enter above are your own record and are not charged a fee.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
+      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known. The payouts you enter above are your own record; no Everyspace fee is charged on them.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
 }
 function expensesPart() {
   const wait = opsState('expenses', 'Entering expenses'); if (wait) return wait;

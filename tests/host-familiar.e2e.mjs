@@ -67,6 +67,8 @@ class Backend {
   constructor(data = {}) {
     Backend.all.push(this);
     this.db = structuredClone(data); this.log = []; this.unmocked = []; this.fail = {}; this.fn = {}; this.delay = 0; this.seq = 0;
+    // the owner screens' tables (Inbox, Money) as on a database with the operations migrations applied: empty unless a test fills them
+    for (const t of ['communications', 'pricing_rules', 'expenses', 'revenue_entries']) this.db[t] ??= [];
     this.users = { [EMAIL]: PASSWORD }; this.unconfirmed = new Set(); this.restDown = null; this.jwtExpired = false;
   }
   session(email = EMAIL) { return { access_token: 'mock-token', refresh_token: 'r', expires_in: 3600, user: { id: U, email } }; }

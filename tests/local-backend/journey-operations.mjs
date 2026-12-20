@@ -27,9 +27,9 @@ export async function runOperations(J) {
       expect(r.status === 201, `message not stored: ${r.status} ${r.body?.message ?? ''}`);
     }
     await page.reload(); await page.waitForSelector('.tabs');
-    expect(await page.locator('.tabs [data-tab="requests"] .dot').count() === 1, 'no dot on the Inbox tab');
-    await tab('Inbox');
+    await tab('Inbox'); // guest messages load on the first visit to Inbox or Money
     await page.locator('[data-threads] .thread').first().waitFor();
+    expect(await page.locator('.tabs [data-tab="requests"] .dot').count() === 1, 'no dot on the Inbox tab');
     const states = await page.locator('[data-threads] .thread').evaluateAll((els) => els.map((x) => x.dataset.state));
     expect(states.length === 2 && states.every((x) => x === 'needs_reply'), states.join());
     expect(await page.getByText('Can we check in at 2pm?').count() === 1, 'message text not shown');

@@ -463,7 +463,7 @@ await scenario('candidates: "None of these" -> the list keeps what was found, an
 await scenario('unchecked-rules warning box shows the warning colour in light and dark', async (page) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);
-  await page.waitForSelector('#not-found');
+  await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
   await page.click('#own-house');
   await typeFact(page, 'bedrooms', 3);
   await typeFact(page, 'yard_area_sqft', 800);
@@ -498,7 +498,7 @@ await scenario('unchecked-rules warning box shows the warning colour in light an
 await scenario('partly checked (City of Los Angeles, a backyard with no rule on file): amber note, readable, not struck, in light and dark', async (page) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);
-  await page.waitForSelector('#not-found');
+  await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
   await page.click('#own-house');
   await typeFact(page, 'bedrooms', 3);
   await typeFact(page, 'yard_area_sqft', 800);
@@ -536,8 +536,8 @@ await scenario('partly checked (City of Los Angeles, a backyard with no rule on 
 await scenario('nothing found: one sentence, empty list, owner basics still give estimates equal to core', async (page, rec) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);
-  await page.waitForSelector('#not-found');
-  assert.match(await text(page, '#status'), /couldn't find that address automatically/i);
+  await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
+  assert.match(await text(page, '#status'), /county property service did not answer/i);
   assert.equal(await page.locator('[data-opp-card]').count(), 0);
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   await toEarn(page);
@@ -770,21 +770,23 @@ await scenario('double submit and submit during a lookup: one lookup, the first 
   await page.getByRole('button', { name: 'Change address' }).click();
   await page.fill('#address', FAIL);
   await page.evaluate(() => { document.getElementById('address-form').requestSubmit(); document.getElementById('manual-start').click(); document.getElementById('address-form').requestSubmit(); });
-  await page.waitForSelector('#not-found');
+  await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
   assert.equal(nominatimQs(rec).filter((q) => q.includes('Failville')).length, 1, 'second address looked up once');
 }, { width: 1280, height: 900 }, 1, /^Failed to load resource: the server responded with a status of 503/);
 
 await scenario('lookup failures (geocoder down, parcel service down) show only the actionable sentence', async (page) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);
-  await page.waitForSelector('#not-found');
+  await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   override = (url) => (new URL(url).hostname.endsWith('lacounty.gov') ? { status: 500, body: { error: 'down' } } : undefined);
   try {
     await page.goto(URL_PAGE);
     await search(page, VENICE);
-    await page.waitForSelector('#not-found');
-    assert.equal(await text(page, '#not-found'), "We couldn't find that address automatically. Add your property details below.");
+    await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
+    assert.equal(await text(page, '#service-down p'), 'The county property service did not answer, so this address was not checked. This does not mean the address is wrong. Try again in a moment, or add the details yourself below.');
+    assert.doesNotMatch(await text(page, 'main'), /couldn't find that address/i, 'a county failure is never "not found"');
+    assert.equal(await page.locator('#retry-lookup').count(), 1, 'with a retry button');
     assert.doesNotMatch(await ownerText(page), FORBIDDEN);
     assert.equal(await page.locator('[data-opp-card]').count(), 0, 'no invented ways to earn');
   } finally { override = null; }

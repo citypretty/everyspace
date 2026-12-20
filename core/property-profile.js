@@ -444,11 +444,24 @@ export async function buildPropertyProfile(query, ctx) {
       }
     }
     const lotPoly = boundary ?? estLot?.polygon ?? null;
+    // ---- building outlines that failed or look incomplete (baseline rerun item 7): the yard is then NOT measured, never "the whole lot" ----
+    // Failed: every outline provider answered with an error and none gave a building. Incomplete: the outlines on the lot cover less than
+    // 40% of the footprint the recorded living area needs (living area / recorded floors, else / 2): a garage alone, say, when the house's
+    // outline did not arrive. A planning threshold, stated here.
+    const fpFailed = fpsLoaded && !fp && (S.fps ?? []).some((/** @type {any} */ x) => !x.r.ok);
+    const fpSum = buildings.reduce((/** @type {number} */ a, /** @type {any} */ b) => a + (isNum(b.areaSqft) ? b.areaSqft : 0), 0);
+    const recLiving = fields.house_sqft?.tag !== 'unavailable' && isNum(fields.house_sqft?.value) ? /** @type {number} */ (fields.house_sqft.value) : null;
+    const recFloors = isNum(fields.floors?.value) && /** @type {number} */ (fields.floors.value) >= 1 ? Math.min(6, /** @type {number} */ (fields.floors.value)) : 2;
+    const outlinesShort = !isCondo && Boolean(main) && recLiving !== null && recLiving > 0 && fpSum < (0.4 * recLiving) / recFloors;
+    const outlinesWhy = isCondo ? null : fpFailed ? 'building outlines did not load (the outline service did not answer), so the yard was not measured; try again later'
+      : outlinesShort ? `the building outlines found cover only ${Math.round(fpSum)} sq ft, far less than the recorded ${Math.round(recLiving ?? 0)} sq ft of living area needs, so they look incomplete and the yard was not measured` : null;
+    if (outlinesWhy) warnings.push(`outlines: ${outlinesWhy}`);
     // ---- yard (best street reference: street centrelines, else the locator's street-side point, else none) ----
     /** @type {string|null} */ let yardWhy = null;
     if (isCondo) yardWhy = SHARED_WHY;
     else if (typeof ctx.splitYard !== 'function') yardWhy = 'yard splitter not provided';
     else if (!lotPoly) yardWhy = recsLoaded ? 'no parcel polygon' : 'parcel still loading';
+    else if (outlinesWhy) yardWhy = outlinesWhy;
     else if (!main) yardWhy = fpsLoaded ? 'no building footprint on the parcel' : 'building outlines still loading';
     /** @type {any} */ let yard = null;
     /** @type {'centreline'|'point'|null} */ let yardRef = null;
@@ -565,7 +578,7 @@ export async function buildPropertyProfile(query, ctx) {
     const minW = isNum(ctx.minWidthFt) ? /** @type {number} */ (ctx.minWidthFt) : USABLE_DEFAULTS.MIN_WIDTH_FT;
     /** @type {any} */ let usable = null;
     const USE_KEYS = ['usable_yard_sqft', 'usable_front_yard_sqft', 'usable_back_yard_sqft'];
-    if (lotPoly && main && !isCondo) {
+    if (lotPoly && main && !isCondo && !outlinesWhy) {
       const m = S.useMemo;
       if (m && m.lot === lotPoly && m.yard === yard && m.n === buildings.length && m.drive === drive) usable = m.u;
       else { usable = usableYard({ parcel: lotPoly, buildings: buildings.map((b) => b.polygon), yard, minWidthFt: minW, exclude: drive && driveArea !== null ? [drive.polygon] : [] }); S.useMemo = { lot: lotPoly, yard, n: buildings.length, u: usable, drive }; }
@@ -592,12 +605,15 @@ export async function buildPropertyProfile(query, ctx) {
         }
         if (n) details.usable_yard.photo = { greenShare: Math.round(((tally[1] + tally[2]) / n) * 100) / 100, pavedShare: Math.round((tally[3] / n) * 100) / 100, shadowShare: Math.round((tally[5] / n) * 100) / 100, waterShare: Math.round((tally[4] / n) * 100) / 100 };
       }
-    } else for (const k of USE_KEYS) fields[k] = gone(isCondo ? SHARED_WHY : usable?.reason ?? (lotPoly ? (fpsLoaded ? 'no building outline on the lot' : 'building outlines still loading') : (recsLoaded ? 'no parcel polygon' : 'parcel still loading')), 'Everyspace usable-yard geometry');
+    } else for (const k of USE_KEYS) fields[k] = gone(isCondo ? SHARED_WHY : outlinesWhy ?? usable?.reason ?? (lotPoly ? (fpsLoaded ? 'no building outline on the lot' : 'building outlines still loading') : (recsLoaded ? 'no parcel polygon' : 'parcel still loading')), 'Everyspace usable-yard geometry');
 
     // ---- geometry for a map: everything measured, in WGS84 GeoJSON, so a page can draw it and the owner can adjust it (core/measure.js) ----
     const yardRefArgs = yardRef === 'centreline' && sref ? { streets: sref.streets, streetName: sref.streetName } : null;
     geometry = {
       parcel: lotPoly, parcelSource: boundary ? 'record' : estLot ? 'estimated' : null,
+      // the outlines failed or look incomplete (above): a page re-measuring this bundle leaves the usable yard unmeasured too, until the
+      // owner draws or moves an outline
+      ...(outlinesWhy ? { outlinesWhy } : {}),
       shared: isCondo, // true: the lot and the outlines belong to everyone in the building, not to the owner of one unit
       buildings: buildings.map((b, i) => ({ polygon: b.polygon, main: i === mainIdx && !isCondo, kind: kinds[i].kind, kindSource: kinds[i].source, areaSqft: Math.round(footprintAreaSqft(b.polygon)) })),
       driveway: drive && driveArea !== null ? { polygon: drive.polygon, areaSqft: driveArea, source: drive.source, confidence: drive.confidence } : null,

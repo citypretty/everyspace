@@ -40,6 +40,8 @@ const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const nowIso = () => new Date().toISOString();
+/** What the page says when the county property service did not answer (never "we couldn't find that address"). */
+const SERVICE_DOWN = 'The county property service did not answer, so this address was not checked. This does not mean the address is wrong. Try again in a moment, or add the details yourself below.';
 const safeId = (s) => String(s).replace(/[^A-Za-z0-9_-]/g, '_');
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
@@ -173,7 +175,7 @@ const humanKeys = (t) => t.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (k) => factLabel(k
 const S = {
   run: 0, busy: false, address: '', phase: 'address', // address | confirm | candidates | unit | results
   result: null, confirmed: false, path: '', countyMatched: '', // path: 'county' | 'fallback' (which lookup produced the profile)
-  base: null, extra: {}, owner: {}, profile: null, loading: new Set(), notFound: false, hints: {},
+  base: null, extra: {}, owner: {}, profile: null, loading: new Set(), notFound: false, serviceDown: false, hints: {},
   includeInvestments: false, overrides: {}, editInput: null,
   goal: 'max_net_income', maxUpfront: '', noStrangers: false, onlyKnownRules: false,
   residence: null, rulePlace: '', // "Do you live here?": 'yes' | 'no' | null (not answered or skipped: both cases are shown); the place of rules an owner with no looked-up place chose
@@ -324,8 +326,8 @@ async function lookup(extra = {}) {
         S.result = { kind: 'identity', id }; S.phase = 'identity'; S.focusId = 'id-none';
         announce(id.reason, true);
       } else {
-        S.result = { kind: 'none', id }; S.phase = 'results'; S.notFound = true; S.base = createProfile(); recompute(); S.focusId = 'h-profile';
-        announce(`${id.reason} You can add your property's details yourself below.`, true);
+        S.result = { kind: 'none', id }; S.phase = 'results'; S.notFound = true; S.serviceDown = id.code === 'service_error'; S.base = createProfile(); recompute(); S.focusId = S.serviceDown ? 'retry-lookup' : 'h-profile';
+        announce(S.serviceDown ? SERVICE_DOWN : `${id.reason} You can add your property's details yourself below.`, true);
       }
       renderAll();
       return;
@@ -337,7 +339,7 @@ async function lookup(extra = {}) {
       if (run !== S.run) return;
       if (c.kind === 'ok' || c.kind === 'unit') { out = c; S.path = 'county'; }
     } catch { /* said below */ }
-    if (!out) out = { kind: 'none', profile: createProfile(), pending: [], why: 'The county records for this parcel could not be read just now. Try again, or add the details yourself.' };
+    if (!out) out = { kind: 'none', profile: createProfile(), pending: [], serviceDown: true };
   } else if (!stayOld) {
     // the owner owns the whole condominium complex: the rules city is read from one of its unit records (same lot, same city)
     let rulesFrom = null;
@@ -361,9 +363,10 @@ async function lookup(extra = {}) {
     const query = extra.confirmMatchedAddress && S.countyMatched && !extra.parcelApn ? S.countyMatched : typed.base;
     out = await new Promise((resolve) => {
       const left = MAIN_MAX_MS - (Date.now() - t0);
-      const t = setTimeout(() => resolve({ kind: 'none', profile: createProfile(), pending: [] }), Math.max(500, left));
+      // no answer in time, or the lookup failed: a service failure, not "not found"
+      const t = setTimeout(() => resolve({ kind: 'none', profile: createProfile(), pending: [], serviceDown: true }), Math.max(500, left));
       runOlderPath(query, { fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(extra.confirmMatchedAddress ? { confirmMatchedAddress: true } : {}), ...(extra.parcelApn ? { parcelApn: extra.parcelApn } : {}) })
-        .then((r) => { clearTimeout(t); resolve(r); }, () => { clearTimeout(t); resolve({ kind: 'none', profile: createProfile(), pending: [] }); });
+        .then((r) => { clearTimeout(t); resolve(r); }, () => { clearTimeout(t); resolve({ kind: 'none', profile: createProfile(), pending: [], serviceDown: true }); });
     });
     if (out.kind === 'confirm') S.countyMatched = out.matchedAddress;
   }
@@ -399,9 +402,12 @@ async function lookup(extra = {}) {
   } else if (out.kind === 'ok') {
     acceptOk(out, run, extra, false);
   } else {
+    // the county service did not answer (the parcel lookup, or the records of a parcel it did find): that is said as such, with a retry,
+    // never as "we couldn't find that address" (baseline rerun item 5)
+    S.serviceDown = Boolean(out.serviceDown) || (S.identity?.code === 'service_error' && S.identity?.fellBack === true);
     progress.done(); S.phase = 'results'; S.notFound = true; S.base = out.profile ?? createProfile(); S.extra = {}; recompute();
-    announce(out.why ?? "We couldn't find that address automatically. Add your property details below.");
-    S.focusId = 'h-profile';
+    announce(S.serviceDown ? SERVICE_DOWN : out.why ?? "We couldn't find that address automatically. Add your property details below.", S.serviceDown);
+    S.focusId = S.serviceDown ? 'retry-lookup' : 'h-profile';
   }
   S.keepStatus = S.phase === 'results';
   renderAll();
@@ -478,7 +484,7 @@ function follow(run, pending) {
 }
 
 function resetSession() {
-  S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.hints = {};
+  S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
   S.path = ''; S.countyMatched = ''; S.picked = null; S.pickedDiff = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
@@ -648,6 +654,7 @@ function renderAll() {
     el.value = keep.value;
     if (keep.invalid) el.setAttribute('aria-invalid', keep.invalid);
   }
+  unfold(el); // a target inside a section folded on a phone opens it first
   if (document.activeElement !== el) el.focus({ preventScroll: !explicit });
   if (keep && el instanceof HTMLInputElement) { try { el.setSelectionRange(keep.s, keep.e); } catch { /* not a text field */ } }
 }
@@ -931,7 +938,8 @@ function profileHtml() {
     <div class="prop-head"><h2 id="h-profile" tabindex="-1">${addr ? esc(addr) : 'Your property'}</h2>
       ${apn ? `<p class="small muted" id="prop-parcel">Parcel ${esc(apn)}</p>` : ''}
       <button class="btn primary sm next-top" id="next-earn-top" type="button" data-act="next-earn">Next: see what it could earn</button></div>
-    ${S.notFound ? `<p class="callout" id="not-found">${esc(S.identity && S.identity.status !== 'matched' && !S.identity.fellBack ? `${S.identity.reason} Add your property details below if you want an estimate anyway.` : "We couldn't find that address automatically. Add your property details below.")}</p>` : ''}
+    ${S.notFound && S.serviceDown ? `<div class="callout warn" id="service-down" role="alert"><p>${esc(SERVICE_DOWN)}</p><p><button class="btn primary sm" id="retry-lookup" type="button" data-act="retry-lookup">Try again</button></p></div>` : ''}
+    ${S.notFound && !S.serviceDown ? `<p class="callout" id="not-found">${esc(S.identity && S.identity.status !== 'matched' && !S.identity.fellBack ? `${S.identity.reason} Add your property details below if you want an estimate anyway.` : "We couldn't find that address automatically. Add your property details below.")}</p>` : ''}
     ${identityLineHtml()}
     ${ownHtml()}
     ${condoLine}
@@ -1334,7 +1342,7 @@ function earnHeadline(view, hasNextSteps) {
     const offLine = !r || st === 'full' ? '' : st === 'partial' ? partlyCheckedNote(view, oc, 'earn-other-partial')
       : `<p class="small card-unchecked" id="earn-other-unchecked"><strong>Local rules were NOT applied to this figure${!placeUnchosen(view) && off.length ? ` (no local rules on file here for ${esc(listWords(off))})` : ''}.</strong></p>`;
     return `<p class="small headline-case" id="earn-case-other">If you do not live here (an investment or second home)</p>
-      ${r ? `<p class="headline sub" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${offLine ? ` data-rules-applied="false" data-coverage="${st}"` : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>${offLine}`
+      ${r ? `<p class="headline sub${st === 'none' ? ' unchecked' : ''}" id="earn-headline-other" data-low-cents="${r.lo}" data-high-cents="${r.hi}"${offLine ? ` data-rules-applied="false" data-coverage="${st}"` : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>${offLine}`
         : '<p class="headline sub none" id="earn-headline-other" data-empty="true">No legal estimate yet</p>'}`;
   })() : '';
   const r = rangeOf(view);
@@ -1685,6 +1693,7 @@ function renderEarn() {
   const drafts = [...els.earn.querySelectorAll('.earn-need input, .earn-seasonality input')].map((input) => [input.id, input.value]);
   S.view = view;
   els.earn.innerHTML = earnHtml(view);
+  foldOnPhone();
   fillWorthAdding(view);
   fillAskingPrices(view);
   if (view.feas) loadDemand();
@@ -1723,6 +1732,51 @@ const TITLE_PROPERTY = document.title;
 // switch that is ON by default (aggregated statistics, CC BY 4.0, with attribution); ?listed=0 turns it off. A listed price is not earnings;
 // occupancy is not known and stays the owner's own assumption. Options a verified rule does not allow get nothing here.
 const listedPricesOn = () => switchOn(location.search, 'listed');
+
+// ---- phones: the long secondary sections start folded (baseline rerun item 6: the earnings page was about 23,000 px tall at 390 px) ----
+// The headline, the realistic net, the options in it, the notice and the hand-off stay open. Each folded section keeps its heading as
+// the summary; what the owner opens stays open while the page re-renders; a link to a folded section opens it.
+const PHONE_FOLD = ['feasibility', 'ranking', 'combo-rejected', 'worth-adding', 'asking-prices'];
+const phoneNow = () => { try { return window.matchMedia('(max-width: 680px)').matches; } catch { return false; } };
+/** @type {Record<string, boolean>} */ const foldOpen = {};
+function foldOnPhone() {
+  if (!phoneNow()) return;
+  for (const id of PHONE_FOLD) {
+    const sec = document.getElementById(id);
+    if (!sec || sec.hidden || sec.querySelector(':scope > details.phone-fold')) continue;
+    const headId = sec.getAttribute('aria-labelledby');
+    const head = headId ? document.getElementById(headId) : null;
+    const d = document.createElement('details');
+    d.className = 'phone-fold'; d.open = foldOpen[id] === true; d.dataset.fold = id;
+    const sum = document.createElement('summary');
+    sum.id = `fold-${id}`;
+    // the section's own heading becomes the summary (a heading inside <summary> is allowed), so it is read once
+    const keep = head && head.parentElement === sec ? head : null;
+    if (keep) sum.append(keep); else sum.textContent = 'Details';
+    d.append(sum);
+    for (const ch of [...sec.childNodes]) if (ch !== keep) d.append(ch);
+    sec.append(d);
+    d.addEventListener('toggle', () => { foldOpen[id] = d.open; });
+  }
+}
+/** Open the folded section that holds an element (a link to it, or focus moved into it). */
+function unfold(el) {
+  const d = el?.closest?.('details.phone-fold') ?? el?.querySelector?.(':scope > details.phone-fold');
+  if (d && !d.open) { d.open = true; foldOpen[d.dataset.fold] = true; }
+}
+// An in-page link ("Why each option is in or out", "See what's needed") moves to its section without changing the address bar: a new
+// fragment fires popstate, which would leave the earnings page for the property page. A folded section on a phone opens first.
+document.addEventListener('click', (ev) => {
+  const a = ev.target.closest?.('a[href^="#"]');
+  if (!a || a.dataset.act || ev.defaultPrevented) return;
+  const t = document.getElementById(a.getAttribute('href').slice(1));
+  if (!t || !els.earn.contains(t)) return;
+  ev.preventDefault();
+  unfold(t);
+  t.scrollIntoView({ block: 'start' });
+  if (!t.hasAttribute('tabindex') && !/^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(t.tagName)) t.setAttribute('tabindex', '-1');
+  t.focus({ preventScroll: true });
+}, true);
 async function fillAskingPrices(view) {
   const slot = $('#asking-prices', els.earn);
   if (!slot || !listedPricesOn() || S.path !== 'county') return;
@@ -1763,7 +1817,7 @@ async function fillAskingPrices(view) {
       ${multi ? `<p class="small" id="asking-multi">This lot has ${esc(String(S.profile.attributes.units.value))} homes. The bedrooms on file are the building's total, not one unit's, so no whole-unit asking price is matched to them.</p>` : ''}
       <p class="tiny" id="asking-caveat"><strong>${esc(a0.caveat)}</strong> Only listings with a stay of 29 nights or fewer and a review in the last year are counted. The local rules for each option are checked above first.</p>
       <p class="tiny muted" id="asking-source">${esc(a0.attribution)} <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
-    slot.hidden = false;
+    slot.hidden = false; foldOnPhone();
   } catch { /* the table could not be loaded: the page is complete without it */ }
 }
 const WORTH_KIND = { house: 'house', single_family: 'house', condo: 'unit' }; // the owner's words and the lookup's
@@ -1797,7 +1851,7 @@ async function fillWorthAdding(view) {
       <div class="tiny muted">${n(c.comparedWith.with)} listings with it, ${n(c.comparedWith.without)} without.</div></li>`; }).join('')}</ul>` : ''}
     ${unclear ? `<p class="small" data-worth-notclear>${esc(unclear)}</p>` : ''}
     <p class="tiny muted" id="worth-source">${esc(vc.CAVEAT)} Rates are Airbnb asking prices, not what guests paid. Source: ${esc(src.name)}, ${esc(src.area)}, ${esc(src.snapshot)} (${esc(src.licence)}), <a href="https://insideairbnb.com/get-the-data/" rel="noopener noreferrer" target="_blank">insideairbnb.com</a>.</p>`;
-  slot.hidden = false;
+  slot.hidden = false; foldOnPhone();
 }
 
 function showEarn(push) {
@@ -1942,6 +1996,13 @@ document.addEventListener('click', (ev) => {
   const act = b.dataset.act;
   if (act === 'focus-rules-place') { ev.preventDefault(); const sel = document.getElementById('rules-place'); if (sel) { sel.scrollIntoView({ block: 'center' }); sel.focus(); } return; }
   if (act === 'next-earn') { if (!els.next.disabled) showEarn(true); return; }
+  if (act === 'retry-lookup') {
+    // the same address again, with the parcel number and scope it came with (if any)
+    if (S.busy || !S.address) return;
+    const a = S.address;
+    S.nextParcel = S.handParcel ?? null; S.nextAddress = a; S.nextScope = S.handScope ?? null; S.nextUnit = S.handUnit ?? null;
+    els.input.value = a; els.form.requestSubmit(); return;
+  }
   if (act === 'back-property') {
     ev.preventDefault();
     if (history.state && history.state.v === 'earn') history.back(); else showProperty(true);

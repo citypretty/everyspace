@@ -222,7 +222,6 @@ try {
     await page.waitForFunction(() => /4,500/.test(document.querySelector('[data-feas-row="entire_home--30plus"]')?.textContent ?? ''));
     const rows = await page.locator('table.rank').first().locator('tr[data-rank-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.rankRow, status: e.dataset.status, net: e.dataset.netCents ? Number(e.dataset.netCents) : null })));
     // the realistic net's options (feasible only): what the Host Console link carries and starts ticked
-    if (process.env.DBG) console.log('DBG', JSON.stringify(await page.locator('[data-feas-row]').evaluateAll((els) => els.map((e) => [e.dataset.feasRow, e.dataset.feasible, e.dataset.inNet, e.querySelector('ul.plain.tiny')?.textContent]))));
     // or, when no option is confirmed feasible (rules for long stays are not on file here), the upper estimate's options, flagged as unconfirmed
     const inNet = await page.locator('[data-feas-row][data-in-net="true"]').evaluateAll((els) => els.map((e) => e.dataset.feasRow));
     const inTotal = inNet.length ? inNet : String(await page.getAttribute('#h-upper', 'data-upper-options')).split(' ').filter(Boolean);

@@ -223,11 +223,22 @@ await scenario('a match in another city is never accepted silently: "Outside the
   await page.waitForSelector('#facts');
 });
 
-await scenario('390 px phone, switch on: the feasibility cards fit with no sideways scroll', async (page) => {
+await scenario('390 px phone (item 6): long sections start folded; opened, the feasibility cards fit with no sideways scroll; the page is short', async (page) => {
   await page.goto(entry(PL.house));
   await toEarn(page);
-  await page.waitForSelector('#feas-table');
+  // folded on a phone: the realistic net stays open, the feasibility list and the ranking start closed
+  await page.waitForSelector('details.phone-fold[data-fold="feasibility"]:not([open])');
+  assert.equal(await page.locator('details.phone-fold[data-fold="ranking"]:not([open])').count(), 1);
+  assert.ok(await page.locator('#earn-feasible-net').isVisible());
+  const folded = await page.evaluate(() => document.documentElement.scrollHeight);
+  // a link to a folded section opens it
+  await page.click('a[href="#feasibility"]');
+  await page.waitForSelector('#feas-table', { state: 'visible' });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scroll');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollHeight) > folded, 'opening it shows the list');
+  // the upper estimate is never shown both struck through and not: every copy of it has the same style
+  const strikes = await page.evaluate(() => [...document.querySelectorAll('#earn-headline strong, #earn-headline-other strong')].map((x) => getComputedStyle(x).textDecorationLine));
+  assert.ok(strikes.every((x) => x === strikes[0]), `same style: ${strikes}`);
 }, { viewport: { width: 390, height: 844 } });
 
 await browser.close();

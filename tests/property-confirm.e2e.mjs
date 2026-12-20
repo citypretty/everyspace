@@ -365,10 +365,10 @@ await scenario('re-searching does not silently drop the owner\'s changes', async
 await scenario('every lookup fails: one actionable sentence, the same list with empty inputs, no reasons and no service names', async (page, rec) => {
   await page.goto(URL_PAGE);
   await search(page, FAIL);
-  await page.waitForSelector('#not-found');
+  await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
   await settled(page);
-  assert.equal(await text(page, '#not-found'), "We couldn't find that address automatically. Add your property details below.");
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'h-profile');
+  assert.equal(await text(page, '#service-down p'), 'The county property service did not answer, so this address was not checked. This does not mean the address is wrong. Try again in a moment, or add the details yourself below.');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'retry-lookup');
   const vals = await page.locator('#facts input[data-fact]').evaluateAll((els) => els.map((e) => [e.dataset.fact, e.value, e.placeholder]));
   assert.ok(vals.length >= 12);
   for (const [k, v, ph] of vals) { assert.equal(v, '', `${k} empty`); assert.equal(ph, 'Add', `${k} says Add`); }
@@ -377,7 +377,7 @@ await scenario('every lookup fails: one actionable sentence, the same list with 
   const t = await ownerText(page);
   assert.doesNotMatch(t, FORBIDDEN, `no failure words or service names: ${(t.match(new RegExp(`.{0,60}(${FORBIDDEN.source}).{0,60}`, 'i')) ?? [''])[0]}`);
   assert.doesNotMatch(t, /couldn't .*because|reason/i);
-  assert.equal((t.match(/couldn't find/g) ?? []).length, 2, 'the sentence (in the list and in the status line) and nothing else');
+  assert.equal((t.match(/did not answer/g) ?? []).length, 2, 'the sentence (above the list and in the status line) and nothing else');
   await page.locator('section#property').screenshot({ path: `${SHOTS}/nothing-found-desktop.png` });
   // the owner fills in the basics and gets ideas
   await page.click('#own-house');
@@ -394,7 +394,7 @@ await scenario('nothing found on a 390 px phone: single column, label above inpu
     await page.emulateMedia({ colorScheme: scheme });
     await page.goto(URL_PAGE);
     await search(page, FAIL);
-    await page.waitForSelector('#not-found');
+    await page.waitForSelector('#service-down'); // the harness's county parcel service does not answer: said as such (item 5)
     const m = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
     assert.ok(m.sw <= m.cw, `scrollWidth ${m.sw} > ${m.cw}`);
     const box = await page.evaluate(() => { const r = document.querySelector('.fact[data-key="lot_area_sqft"]'); const l = r.querySelector('.flabel').getBoundingClientRect(), i = r.querySelector('input').getBoundingClientRect(); return { labelBottom: l.bottom, inputTop: i.top, inputW: i.width }; });

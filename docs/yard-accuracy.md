@@ -102,3 +102,10 @@ Tally: right 3, partly right 5, missed 2, clear false positive on a lot with no 
 
 ## Limits and what would make it better
 Image recognition today gives an owner: how much of the open ground is green vs paved/bare, at 60 cm, from a 2024 photo, unvalidated. It does not give: trees vs lawn, pools reliably, fences, slope, sheds missing from outlines. Better: sharper licensed imagery (<= 15 cm county orthophotos or a paid source) or a vision model on the lot crop; both need the owner's approval (licence and per-lookup cost).
+
+## Outlines that failed or look incomplete (2026-12-19, baseline rerun item 7)
+A live run once showed "Usable yard" as nearly the whole lot after the building outlines failed to load. Now the yard split and the
+usable yard are **not measured** (with the reason on the page) when: every outline provider failed; or the outlines on the lot cover
+less than 40% of the footprint the recorded living area needs (living area divided by the recorded floors, else by 2: a planning
+threshold); or, when the lot map re-measures, no building outline is on the lot. The owner drawing or moving an outline on the map
+lifts this (the lot is then measured as drawn). Code: `core/property-profile.js` (`outlinesWhy`), `core/measure.js`.

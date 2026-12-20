@@ -145,6 +145,13 @@ export function measureFromGeometry(g, ctx) {
       out.yardOverrides = { front: Boolean(g.yards.front), back: Boolean(g.yards.back), later: g.yards.later === 'front' ? 'front' : 'back' };
     } catch { out.reasons.push('a yard outline is not a polygon'); }
   }
+  // no building outline on the lot (the outlines failed to load, or none is drawn yet): the usable yard is NOT measured; it would otherwise
+  // be nearly the whole lot (baseline rerun item 7). A lot the owner says is vacant (g.vacant) is measured whole.
+  if ((mainIdx < 0 && g.vacant !== true) || typeof g.outlinesWhy === 'string') {
+    out.reasons.push(`usable yard: ${typeof g.outlinesWhy === 'string' ? g.outlinesWhy : 'no building outline on the lot (outlines unavailable), so it is not measured'}`);
+    out.yard = yard; out.usable = null;
+    return out;
+  }
   const u = usableYard({ parcel: g.parcel, buildings: on.map((b) => b.polygon), yard, ...(ovZone ? { zoneAt: ovZone } : {}), minWidthFt: g.minWidthFt ?? USABLE_DEFAULTS.MIN_WIDTH_FT, exclude: [...(g.exclude ?? []), ...(dvPoly && out.driveway_area_sqft !== null ? [dvPoly] : [])] });
   if (u.ok) { out.usable_yard_sqft = u.usableSqft; out.usable_front_yard_sqft = u.usableFrontSqft; out.usable_back_yard_sqft = u.usableBackSqft; }
   else out.reasons.push(`usable yard: ${u.reason}`);

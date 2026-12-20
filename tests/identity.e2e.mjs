@@ -100,6 +100,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = 
       return route.continue();
     }
     if (url.startsWith('data:')) return route.continue();
+    if (isIdentityRequest(url) && rec.identityDown) { rec.identity.push(url); return route.fulfill({ status: 503, body: '' }); }
     if (isIdentityRequest(url)) { rec.identity.push(url); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(layerAnswer(url)) }); }
     const h = new URL(url).hostname;
     if (h === 'imagery.nationalmap.gov') return route.fulfill({ status: 404, body: '' });
@@ -243,6 +244,24 @@ await scenario('a malformed or repeated parcel in a link is refused with its rea
   await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '?feasible=1&parcel=9990001001', '&parcel=9990001002'));
   await page.waitForFunction(() => /more than one parcel number/.test(document.getElementById('status')?.textContent ?? ''));
   assert.equal(rec.identity.length, 0, 'still no lookup');
+});
+
+await scenario('county service down (item 5): says the service did not answer, never "couldn\'t find that address", and "Try again" opens the parcel once it answers', async (page, rec) => {
+  rec.identityDown = true;
+  await page.goto(at('100 Sample Ave, Los Angeles, CA 90001'));
+  await page.waitForSelector('#service-down', { timeout: 30000 });
+  const said = await page.locator('main').innerText();
+  assert.match(said, /The county property service did not answer, so this address was not checked\. This does not mean the address is wrong/);
+  assert.doesNotMatch(said, /couldn.t find that address/i);
+  assert.equal(await page.locator('#not-found').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'retry-lookup', 'focus is on the retry button');
+  rec.identityDown = false;
+  rec.external.length = 0; // the older path's geocoders were refused on purpose while the service was down
+  await page.click('#retry-lookup');
+  await settled(page);
+  assert.equal(await page.locator('#service-down').count(), 0);
+  assert.match(await page.locator('#h-profile').innerText(), /100 SAMPLE AVE|100 Sample Ave/i);
+  rec.external.length = 0;
 });
 
 await browser.close();

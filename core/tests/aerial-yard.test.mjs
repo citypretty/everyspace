@@ -525,3 +525,35 @@ test('yard + driveway rule in both paths: front/back totals include driveway; us
   assert.ok(none.mExplicit.usable_front_yard_sqft - thruDv.mExplicit.usable_front_yard_sqft >= 180);
   assert.ok(none.mExplicit.usable_back_yard_sqft - thruDv.mExplicit.usable_back_yard_sqft >= 120);
 });
+
+test('outlines failed or incomplete (baseline rerun item 7): the usable yard and the yard split say so; never nearly the whole lot', async () => {
+  // every outline provider fails: usable yard and yards are not measured, with the reason
+  const failFoot = { ...baseP, id: 'f-foot', label: 'Fake outlines', kind: 'footprint', async lookup() { return { ok: false, reason: 'outline service did not answer', code: 'server_error' }; } };
+  const reg1 = [recs(), failFoot, street(), aerial()].reduce((r, p) => r.register(p), createRegistry());
+  const a = await buildPropertyProfile(Q, { registry: reg1, fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
+  for (const k of ['usable_yard_sqft', 'back_yard_sqft']) {
+    assert.equal(a.fields[k].value, null, k);
+    assert.match(a.fields[k].note ?? a.fields[k].reason ?? JSON.stringify(a.fields[k]), /building outlines did not load/, k);
+  }
+  // only a small outline arrives (a garage) while the record says 1,800 sq ft on one floor: incomplete, not measured
+  const bigHouse = { ...recs(), async lookup() { const r = await recs().lookup(); r.fields.house_sqft = sourced(1800, { tag: 'measured', source: 'Fake county', confidence: 0.8, retrievedAt: NOW }); r.fields.floors = sourced(1, { tag: 'measured', source: 'Fake county', confidence: 0.8, retrievedAt: NOW }); return r; } };
+  const garageOnly = { ...baseP, id: 'f-foot', label: 'Fake outlines', kind: 'footprint', async lookup() { return { ok: true, buildings: [{ polygon: garage, areaSqft: footprintAreaSqft(garage) }] }; } };
+  const reg2 = [bigHouse, garageOnly, street(), aerial()].reduce((r, p) => r.register(p), createRegistry());
+  const b = await buildPropertyProfile(Q, { registry: reg2, fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
+  assert.equal(b.fields.usable_yard_sqft.value, null);
+  assert.match(JSON.stringify(b.fields.usable_yard_sqft), /look incomplete/);
+  // the normal case is unchanged: house and garage outlines, a usable yard is measured
+  const c = await buildPropertyProfile(Q, { registry: registry(), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
+  assert.ok(c.fields.usable_yard_sqft.value > 0);
+});
+
+test('measureFromGeometry (item 7): no building outline, or outlines flagged incomplete, leaves the usable yard unmeasured; a vacant lot is measured', async () => {
+  const none = measureFromGeometry({ parcel: L50, buildings: [] }, { now: NOW });
+  assert.equal(none.usable_yard_sqft, null); assert.ok(none.reasons.some((r) => /outlines unavailable/.test(r)));
+  const flagged = measureFromGeometry({ parcel: L50, buildings: [{ polygon: garage }], outlinesWhy: 'the building outlines found look incomplete' }, { now: NOW });
+  assert.equal(flagged.usable_yard_sqft, null); assert.ok(flagged.reasons.some((r) => /look incomplete/.test(r)));
+  const vacant = measureFromGeometry({ parcel: L50, buildings: [], vacant: true }, { now: NOW });
+  assert.ok(vacant.usable_yard_sqft > 0);
+  const house = measureFromGeometry({ parcel: L50, buildings: [{ polygon: H50, main: true }] }, { now: NOW });
+  assert.ok(house.usable_yard_sqft > 0);
+});

@@ -568,3 +568,8 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
 
 /* an area-wide price carries most of a figure (baseline rerun item 4) */
 .warn-line { border-left: 3px solid var(--warn); padding-left: 8px; }
+
+/* phones: long secondary sections start folded; the heading is the summary (baseline rerun item 6) */
+details.phone-fold > summary { cursor: pointer; list-style: revert; padding: 4px 0; }
+details.phone-fold > summary > h2, details.phone-fold > summary > h3 { display: inline; margin: 0; }
+details.phone-fold:not([open]) > summary::after { content: ' (tap to show)'; font-size: 13px; font-weight: 400; color: var(--ink-2); }

@@ -381,6 +381,7 @@ export function initLotMap(opts) {
       rest.roof = { yearBuilt: num(v('year_built')) ? v('year_built') : null, propertyType: typeof v('property_type') === 'string' ? v('property_type') : null, stories: num(v('floors')) ? v('floors') : null, state: rest.roof?.state ?? null };
     }
     const g = { ...rest, parcel: M.lot ? toGeo(M.lot) : null, buildings: live().map((b) => ({ polygon: toGeo(b), main: b.main, kind: b.what ?? null })) };
+    if (M.edited) delete g.outlinesWhy; // the owner drew or moved an outline: the lot as they drew it is measured
     const yf = M.yards.front && !M.yards.front.inert ? M.yards.front : null, yb = M.yards.back && !M.yards.back.inert ? M.yards.back : null;
     if (yf || yb) g.yards = { ...(yf ? { front: toGeo(yf) } : {}), ...(yb ? { back: toGeo(yb) } : {}), later: M.yardLater };
     if (M.drv) { const dg = toGeo(M.drv); g.driveway = dg; if (!core.aware && M.drv.touched) g.exclude = [...(rest.exclude ?? []), dg]; } // core without driveway support: keep the owner's driveway out of the usable yard here

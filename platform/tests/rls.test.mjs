@@ -286,7 +286,7 @@ const AUTHENTICATED_RPC = ['accept_invite', 'availability_conflicts', 'can_manag
   'create_booking', 'create_organization', 'decline_invite', 'dismiss_alert', 'has_org_permission', 'has_property_permission',
   'has_space_permission', 'import_reservations', 'is_org_member', 'org_member_profiles', 'org_role_rank', 'owns_space',
   'place_hold', 'release_hold', 'reschedule_booking'].concat(['agent_decide', 'agent_expire', 'agent_propose', 'agent_run_approved',
-  'agent_set_enabled', 'agent_set_paused', 'agent_set_permission']).sort();
+  'agent_set_enabled', 'agent_set_paused', 'agent_set_permission', 'owner_hold_conflicts']).sort();
 test('every SECURITY DEFINER function is classified, pins search_path and is closed to anon and PUBLIC', async () => {
   const names = async (where) => (await db.query(`select p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and ${where} order by 1`)).rows.map((r) => r.proname);
   assert.deepEqual(await names(`p.prosecdef and has_function_privilege('authenticated', p.oid, 'execute')`), AUTHENTICATED_RPC);

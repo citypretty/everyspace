@@ -270,6 +270,18 @@ export const CASES = [
     expectedKinds: ['overlap', 'overlap'],
   },
   {
+    name: 'dates the owner keeps close every unit of a quantity-3 space (review finding 18)',
+    model: model({ spaces: [sp('kayaks', { quantity: 3 })], reservations: [bk('own', 'kayaks', T(10), T(12), { kind: 'owner_block' })] }),
+    candidate: { spaceId: 'kayaks', startsAt: T(11), endsAt: T(13) },
+    expectedKinds: ['capacity'],
+  },
+  {
+    name: 'one ordinary booking of a quantity-3 space leaves the other units free',
+    model: model({ spaces: [sp('kayaks', { quantity: 3 })], reservations: [bk('b1', 'kayaks', T(10), T(12))] }),
+    candidate: { spaceId: 'kayaks', startsAt: T(11), endsAt: T(13) },
+    expectedKinds: [],
+  },
+  {
     name: 'several reasons at once come back sorted by kind',
     model: model({ spaces: houseSpaces(), resources: [{ id: 'bath', capacity: 1 }],
       spaceResources: [{ spaceId: 'room1', resourceId: 'bath', units: 1 }, { spaceId: 'room2', resourceId: 'bath', units: 1 }],

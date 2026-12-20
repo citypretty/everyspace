@@ -26,6 +26,8 @@ before(async () => {
   const q = await one(`insert into public.properties (host_id, title) values ($1, 'Other host') returning id`, [SAM]);
   samRoom = (await one(`insert into public.spaces (property_id, category, title) values ($1, 'private_room', 'Room') returning id`, [q.id])).id;
   await db.query(`insert into public.channel_listings (space_id, channel, status, booking_mode) values ($1, 'vrbo', 'live', 'request')`, [room]);
+  // the host's own nightly price ($100): price suggestions are measured against it (owner_screens migration)
+  await db.query(`insert into public.pricing_rules (space_id, rule_type, unit, amount_cents) values ($1, 'base', 'night', 10000)`, [room]);
   hold = await as(MAYA, async () => (await one(`select public.place_hold($1, 'vrbo', '2030-02-01T08:00Z', '2030-02-03T08:00Z', true, null, 'Fictional guest') as id`, [room])).id);
 });
 
@@ -50,14 +52,14 @@ test('the agent cannot turn itself on, change a permission, approve or resume', 
 
 test('default "ask me": sending a message, changing a price, accepting a booking wait for the host', async () => {
   await as(MAYA, async () => {
-    for (const [action, payload] of [['send_message', { text: 'x' }], ['price_change', { change_pct: -5, new_cents: 9500 }], ['accept_booking', { hold_id: hold }], ['cleaning_task', { title: 'Clean' }]]) {
+    for (const [action, payload] of [['send_message', { text: 'x' }], ['price_change', { new_cents: 9500, starts_on: '2030-01-10', ends_on: '2030-01-11' }], ['accept_booking', { hold_id: hold }], ['cleaning_task', { title: 'Clean' }]]) {
       const r = await propose(action, payload);
       assert.equal(r.status, 'pending', action);
       const p = await proposal(r.id);
       assert.equal(p.result, null, `${action} did nothing yet`);
     }
   });
-  assert.equal((await one('select count(*)::int n from public.pricing_rules')).n, 0, 'no price was stored');
+  assert.equal((await one(`select count(*)::int n from public.pricing_rules where rule_type = 'seasonal'`)).n, 0, 'no price was stored');
   assert.equal((await one('select count(*)::int n from public.maintenance_tasks')).n, 0, 'no task was added');
 });
 
@@ -68,20 +70,20 @@ test('a rejected proposal never executes, and cannot be approved afterwards', as
     await assert.rejects(one('select public.agent_decide($1, true)', [r.id]), /rejected and cannot be decided/);
     assert.deepEqual(await events(r.id), ['host:proposed', 'host:rejected']);
     // the same suggestion is not offered again
-    assert.equal((await propose('price_change', { change_pct: -10 }, { key: 'reject-me' })).status, 'duplicate');
+    assert.equal((await propose('price_change', { new_cents: 9000, starts_on: '2030-01-01', ends_on: '2030-01-05' }, { key: 'reject-me' })).status, 'duplicate');
   });
-  assert.equal((await one('select count(*)::int n from public.pricing_rules')).n, 0);
+  assert.equal((await one(`select count(*)::int n from public.pricing_rules where rule_type = 'seasonal'`)).n, 0);
 });
 
 test('an unanswered proposal never executes: it expires', async () => {
-  const id = await as(MAYA, async () => (await propose('price_change', { change_pct: -3, new_cents: 9700 })).id);
+  const id = await as(MAYA, async () => (await propose('price_change', { new_cents: 9700, starts_on: '2030-01-20', ends_on: '2030-01-21' })).id);
   await db.query(`update public.agent_proposals set expires_at = now() - interval '1 minute' where id = $1`, [id]);
   await as(MAYA, async () => {
     assert.equal((await one('select public.agent_decide($1, true) as s', [id])).s, 'expired', 'approving too late does nothing');
   });
   assert.equal((await proposal(id)).status, 'expired');
   assert.ok((await events(id)).includes('system:expired'));
-  assert.equal((await one('select count(*)::int n from public.pricing_rules')).n, 0);
+  assert.equal((await one(`select count(*)::int n from public.pricing_rules where rule_type = 'seasonal'`)).n, 0);
 });
 
 test('approved by the host: a price change is stored (and says the sites must be changed by hand)', async () => {
@@ -92,7 +94,7 @@ test('approved by the host: a price change is stored (and says the sites must be
     assert.equal(p.decided_by, 'host'); assert.match(p.result.note, /Change it on each site too/);
     assert.deepEqual(await events(r.id), ['host:proposed', 'host:approved', 'host:executed']);
   });
-  assert.equal((await one(`select amount_cents::int a from public.pricing_rules where space_id = $1`, [room])).a, 9200);
+  assert.equal((await one(`select amount_cents::int a from public.pricing_rules where space_id = $1 and rule_type = 'seasonal'`, [room])).a, 9200);
 });
 
 test('"never": a blocked action is recorded and cannot be approved', async () => {
@@ -114,10 +116,11 @@ test('"allowed up to a limit": inside the limit it runs at once, over the limit 
     assert.equal(small.status, 'executed');
     assert.equal((await proposal(small.id)).decided_by, 'policy');
     assert.deepEqual(await events(small.id), ['host:proposed', 'system:approved_by_policy', 'system:executed']);
-    const big = await propose('price_change', { change_pct: -25, new_cents: 7500 });
+    const big = await propose('price_change', { new_cents: 7500, starts_on: '2030-04-03', ends_on: '2030-04-04' });
     assert.equal(big.status, 'pending');
     assert.ok((await events(big.id)).includes('system:over_limit_needs_approval'));
-    const none = await propose('price_change', { new_cents: 7500 }); // no stated change: cannot be checked against the limit
+    // no hourly price of the host's to measure against: cannot be checked against the limit
+    const none = await propose('price_change', { unit: 'hour', new_cents: 7500, starts_on: '2030-04-05', ends_on: '2030-04-05' });
     assert.equal(none.status, 'pending');
   });
 });
@@ -187,7 +190,7 @@ test('turning the manager off stops new proposals', async () => {
 test('hosts are kept apart: no proposals on another host\'s space, no reading or deciding theirs', async () => {
   await as(SAM, () => one('select public.agent_set_enabled(true)'));
   await as(SAM, async () => {
-    await assert.rejects(propose('price_change', { change_pct: -1 }, { space: room }), /Space not found/);
+    await assert.rejects(propose('price_change', { new_cents: 9900, starts_on: '2030-06-01', ends_on: '2030-06-02' }, { space: room }), /Space not found/);
     assert.equal((await one('select count(*)::int n from public.agent_proposals')).n, 0, 'Sam sees none of Maya\'s');
     assert.equal((await one('select count(*)::int n from public.agent_audit_log')).n, 1, 'only his own "manager on"');
     const mayas = (await db.query(`select id from public.agent_proposals limit 1`)).rows;

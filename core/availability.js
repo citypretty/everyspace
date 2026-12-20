@@ -18,7 +18,8 @@
 //     units must stay <= capacity.
 //   - Holds in the model count as occupancy. The database also drops expired holds; here the caller passes only live
 //     holds (this module never reads `now`).
-//   - Cancelled reservations never count; kinds 'block' and 'owner_block' occupy like bookings.
+//   - Cancelled reservations never count; kinds 'block' and 'owner_block' occupy like bookings, except that on a space with
+//     quantity n an 'owner_block' (dates the owner keeps) takes all n units.
 // Result rows are sorted by kind, spaceId, reservationId, holdId, resourceId (nulls last), the same order as SQL.
 
 /**
@@ -129,9 +130,9 @@ export function findConflicts(model, candidate) {
   // Every live occupancy, with raw and buffered (own-space) ranges.
   const occ = [
     ...(model.reservations ?? []).filter((r) => (r.status ?? 'confirmed') === 'confirmed' && r.id !== ignore)
-      .map((r) => ({ reservationId: r.id, holdId: null, spaceId: r.spaceId, startsAt: r.startsAt, endsAt: r.endsAt })),
+      .map((r) => ({ reservationId: r.id, holdId: null, spaceId: r.spaceId, startsAt: r.startsAt, endsAt: r.endsAt, ownerHold: r.kind === 'owner_block' })),
     ...(model.holds ?? []).filter((h) => h.id !== ignore)
-      .map((h) => ({ reservationId: null, holdId: h.id, spaceId: h.spaceId, startsAt: h.startsAt, endsAt: h.endsAt })),
+      .map((h) => ({ reservationId: null, holdId: h.id, spaceId: h.spaceId, startsAt: h.startsAt, endsAt: h.endsAt, ownerHold: false })),
   ].map((o) => {
     const s = toMs(o.startsAt, 'startsAt'), e = toMs(o.endsAt, 'endsAt');
     const [su, cl] = buf(spaceOf(model, o.spaceId));
@@ -153,7 +154,8 @@ export function findConflicts(model, candidate) {
       else add('buffer', o, null, 'inside setup or cleaning time');
     }
   } else {
-    const top = peak(same.map((o) => ({ s: o.bs, e: o.be, units: 1 })), cbs, cbe);
+    // dates the owner keeps for themself close every unit of the space (an owner hold counts as all `qty` units)
+    const top = peak(same.map((o) => ({ s: o.bs, e: o.be, units: o.ownerHold ? qty : 1 })), cbs, cbe);
     if (top + 1 > qty) for (const o of same) add('capacity', o, null, `all ${qty} units in use`);
   }
 

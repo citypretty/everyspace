@@ -17,7 +17,7 @@
 // so the answer is the assessor's parcel, never a point on a street. Every value placed in a `where` clause is validated, never escaped.
 // Pure apart from the injected fetch; the clock is injected (deps.now). Never throws.
 
-import { parseStreet, stripUnit, cleanUnit, unitsMatch, normalizeUnit, compareUnits, ringsToGeoJSON, text, pos } from './parcel.js';
+import { parseStreet, streetLeftover, stripUnit, cleanUnit, unitsMatch, normalizeUnit, compareUnits, ringsToGeoJSON, text, pos } from './parcel.js';
 import { pointInPolygon, centroid, polygonAreaSqft } from './geometry.js';
 import { callJson, qs, isoNow } from './providers/util.js';
 import { summarizeImprovements, classifyRecord } from './providers/la-assessor.js';
@@ -81,6 +81,9 @@ export function parseTyped(address) {
   if (!p) return bad('the address has no house number');
   if (!/^\d{1,6}$/.test(p.num)) return bad('house numbers with letters or fractions are not supported');
   if (!p.core.length || !p.core.every((w) => /^[A-Z0-9]+$/.test(w))) return bad('the street name may contain only letters, digits and spaces');
+  // words after the street that are not part of it (a city typed without its comma) are refused, never dropped
+  const left = streetLeftover(parts[0]);
+  if (left.length) return bad(`"${left.join(' ')}" after the street name could not be read; put a comma before the city`);
   let state = null, zip = null, city = null;
   const rest = parts.slice(1);
   for (let i = rest.length - 1; i >= 0; i--) {
@@ -112,17 +115,24 @@ function streetDiff(a, rec) {
   return d;
 }
 
-/** @param {{city:string|null, zip:string|null}} a @param {any} rec @param {Set<string>} communities typed names read as a community */
-function placeDiff(a, rec, communities) {
+/**
+ * How the typed place differs from the record's. A typed city must be the record's postal city or its tax-rate city: a name the record
+ * does not carry (a neighbourhood, a misspelling, a city elsewhere) is a difference to confirm, never read as a neighbourhood inside the ZIP.
+ * @param {{city:string|null, zip:string|null}} a @param {any} rec
+ */
+function placeDiff(a, rec) {
   const d = [];
   const rz = String(rec.SitusZIP ?? '').slice(0, 5);
   if (a.zip && rz !== a.zip) d.push('zip');
   if (a.city) {
     const names = [cityOfRecord(rec.SitusCity), upper(rec.TaxRateCity)];
-    if (!names.includes(a.city) && !(communities.has(a.city) && (!a.zip || rz === a.zip))) d.push('city');
+    if (!names.includes(a.city)) d.push('city');
   }
   return d;
 }
+
+/** Does a requested unit conflict with the record's unit? Only when both have one and they differ. @param {string|null} unit @param {any} rec */
+const unitDiff = (unit, rec) => (unit && cleanUnit(rec.SitusUnit) && !unitsMatch(rec.SitusUnit, unit) ? ['unit'] : []);
 
 const siteAddressOf = (/** @type {any} */ rec) => (text(rec.SitusFullAddress) ?? [text(rec.SitusHouseNo), text(rec.SitusDirection), text(rec.SitusStreet), text(rec.SitusUnit), text(rec.SitusCity), text(rec.SitusZIP)].filter(Boolean).join(' ')).replace(/\s+/g, ' ');
 const ainOf = (/** @type {any} */ rec) => (typeof rec.AIN === 'number' ? String(rec.AIN) : text(rec.AIN));
@@ -225,6 +235,19 @@ export async function resolveProperty(input, deps = {}) {
       return { ok: true, json: r.json };
     };
     const rows = (/** @type {any} */ j) => (Array.isArray(j?.features) ? j.features.filter((f) => f?.attributes) : []);
+    /**
+     * Does the point given agree with this parcel? Inside its outline: yes. Inside ANOTHER parcel: no (that parcel is returned as a
+     * candidate). On no parcel (a street, a geocoder's street point): yes only within POINT_AGREE_M of the outline.
+     * @param {{lat:number,lng:number}} p @param {any} outline @param {string|null} ain
+     * @returns {Promise<{ok:boolean, others:any[]}>}
+     */
+    const pointAgrees = async (p, outline, ain) => {
+      if (outline && pointInPolygon(p, outline)) return { ok: true, others: [] };
+      const under = await ask({ geometry: `${p.lng},${p.lat}`, geometryType: 'esriGeometryPoint', inSR: '4326', spatialRel: 'esriSpatialRelIntersects', outFields: OUT_FIELDS, returnGeometry: 'false' }, 'the parcel under the point given');
+      const others = under.ok ? rows(under.json).filter((x) => ainOf(x.attributes) !== ain).map((x) => candidate(x.attributes, ['given as point'])) : [];
+      if (others.length) return { ok: false, others };
+      return { ok: Boolean(under.ok && outline && nearOutline(p, outline)), others: [] };
+    };
     const byAin = async (/** @type {string} */ ain, /** @type {string} */ purpose) => ask({ where: `AIN='${ain}'`, outFields: OUT_FIELDS, returnGeometry: 'true', outSR: '4326' }, purpose);
     /** Build the matched answer from one feature with geometry. @param {any} f @param {string} why */
     const matched = (f, why, extra = {}) => {
@@ -256,23 +279,35 @@ export async function resolveProperty(input, deps = {}) {
     const unit = q.unit ? cleanUnit(q.unit) : T?.unit ?? null;
 
     // --- a parcel number ----------------------------------------------------------------------------------------------
+    // Every identifier given must agree: the parcel's own address (street, place, unit) and the point. Any disagreement asks; neither
+    // the parcel nor another one is chosen silently.
     if (parcel) {
       const r = await byAin(parcel, 'open the parcel number given');
       if (!r.ok) return out('not_found', 'service_error', `The county parcel service did not answer (${r.reason}). Nothing is assumed.`);
       const f = rows(r.json)[0];
       if (!f) return out('not_found', 'no_such_parcel', `No Los Angeles County parcel has the number ${parcel}.`);
-      if (!T && !pt) return matched(f, 'the parcel number given');
-      if (T) {
-        const sd = streetDiff(T, f.attributes);
-        const pd = placeDiff(T, f.attributes, new Set());
-        if (!sd.length && !pd.length) return matched(f, 'the parcel number given, at the address given');
-        const alt = await resolveProperty({ address: q.address, unit: q.unit }, deps);
-        sources.push(...alt.sources);
-        if (alt.status === 'matched' && alt.property?.parcelId === parcel) return matched(f, 'the parcel number given, at the address given');
-        const cands = [candidate(f.attributes, ['given as parcel number', ...sd, ...pd]),
-          ...(alt.property ? [{ key: alt.property.key, parcelId: alt.property.parcelId, siteAddress: alt.property.siteAddress, unit: alt.property.unit, city: alt.property.jurisdiction.city ?? alt.property.jurisdiction.postalCity, useDescription: alt.property.characteristics.useType.description, lat: alt.property.lat, lng: alt.property.lng, differsBy: ['given as address'] }] : alt.candidates)];
-        return out('needs_confirmation', 'inputs_disagree', `The parcel number ${parcel} is at ${siteAddressOf(f.attributes)}, not at the address given. Which property did you mean?`, { candidates: cands.slice(0, MAX_CANDIDATES), candidateCount: cands.length });
+      const outline = ringsToGeoJSON(f.geometry?.rings ?? []);
+      const pa = pt ? await pointAgrees(pt, outline, parcel) : { ok: true, others: [] };
+      const ptD = pa.ok ? [] : ['point'];
+      const uD = unitDiff(unit, f.attributes);
+      const sd = T ? streetDiff(T, f.attributes) : [];
+      const pd = T ? placeDiff(T, f.attributes) : [];
+      const why = T ? 'the parcel number given, at the address given' : 'the parcel number given';
+      if (!ptD.length && !uD.length && !sd.length && !pd.length) {
+        if (unit && !cleanUnit(f.attributes.SitusUnit)) notes.push(`Unit ${unit} is not a separate parcel: the parcel is the whole building. Say whether you own the whole property or one unit.`);
+        return matched(f, why);
       }
+      /** @type {any[]} */
+      let others = [];
+      if (T && (sd.length || pd.length || uD.length)) {
+        const alt = await resolveProperty({ address: q.address, ...(q.unit ? { unit: q.unit } : {}) }, deps);
+        sources.push(...alt.sources);
+        others = alt.property ? [{ key: alt.property.key, parcelId: alt.property.parcelId, siteAddress: alt.property.siteAddress, unit: alt.property.unit, city: alt.property.jurisdiction.city ?? alt.property.jurisdiction.postalCity, useDescription: alt.property.characteristics.useType.description, lat: alt.property.lat, lng: alt.property.lng, differsBy: ['given as address'] }] : alt.candidates;
+      }
+      others.push(...pa.others);
+      const cands = dedupe([candidate(f.attributes, ['given as parcel number', ...sd, ...pd, ...uD, ...ptD]), ...others]);
+      const what = [...(sd.length || pd.length ? ['the address given'] : []), ...(uD.length ? [`unit ${unit}`] : []), ...(ptD.length ? ['the point given'] : [])].join(' or ');
+      return out('needs_confirmation', 'inputs_disagree', `The parcel number ${parcel} is at ${siteAddressOf(f.attributes)}, which does not agree with ${what}. Which property did you mean?`, { candidates: cands.slice(0, MAX_CANDIDATES), candidateCount: cands.length });
     }
 
     // --- a point alone ------------------------------------------------------------------------------------------------
@@ -299,13 +334,8 @@ export async function resolveProperty(input, deps = {}) {
       if (!T.zip && T.city && (await countWhere(`SitusCity LIKE '${T.city}%' OR TaxRateCity='${T.city}'`, 'is the city in the county?')) === 0) return `No Los Angeles County parcel has the city name ${title(T.city)} (or it is misspelt): the address is outside the area covered (Los Angeles County only).`;
       return null;
     };
-    // a place name typed that is no incorporated city (a community such as a neighbourhood name) is read inside the ZIP typed
-    const communities = new Set();
-    const placeOk = (/** @type {any} */ a) => !placeDiff(T, a, communities).length;
-    if (T.city && T.zip && sameStreet.length && !sameStreet.some(placeOk) && sameStreet.some((a) => String(a.SitusZIP ?? '').startsWith(T.zip))) {
-      const n = await countWhere(`TaxRateCity='${T.city}'`, 'is the place name an incorporated city?');
-      if (n === 0) { communities.add(T.city); notes.push(`${title(T.city)} is not an incorporated city in the county records; it is read as a community inside the ZIP ${T.zip} typed.`); }
-    }
+    // a place name the record does not carry (a neighbourhood name, a city elsewhere) is never read as being inside the ZIP: it is asked
+    const placeOk = (/** @type {any} */ a) => !placeDiff(T, a).length;
     if (!sameStreet.length) {
       const away = await placeOutside();
       if (away) return out('outside_coverage', 'outside_coverage', away);
@@ -328,22 +358,31 @@ export async function resolveProperty(input, deps = {}) {
     if (!placed.length) {
       const away = await placeOutside();
       if (away) return out('outside_coverage', 'outside_coverage', away);
-      const cands = dedupe(sameStreet.map((a) => candidate(a, placeDiff(T, a, communities))));
-      return out('needs_confirmation', 'different_city', `That address was found only in another place than the one typed (${cands.slice(0, 3).map((c) => c.city).join(', ')}). It is never assumed: choose one or check the address.`, { candidates: cands.slice(0, MAX_CANDIDATES), candidateCount: cands.length });
+      const cands = dedupe(sameStreet.map((a) => candidate(a, placeDiff(T, a))));
+      const typedPlace = [T.city ? title(T.city) : null, T.zip].filter(Boolean).join(' ');
+      return out('needs_confirmation', 'different_city', `That address was found only with another place on the county record than the one typed (${typedPlace} typed; on record: ${cands.slice(0, 3).map((c) => [c.city, c.siteAddress.match(/\b\d{5}$/)?.[0]].filter(Boolean).join(' ')).join(', ')}). It is never assumed: choose one if it is yours, or check the address.`, { candidates: cands.slice(0, MAX_CANDIDATES), candidateCount: cands.length });
     }
     const ains = [...new Set(placed.map(ainOf))];
     const open = async (/** @type {string} */ ain, /** @type {string} */ why) => {
       const g = await byAin(ain, 'the outline of the matched parcel');
       const f = g.ok ? rows(g.json)[0] : null;
       if (!f) return out('not_found', 'service_error', `The county parcel service did not return the outline of parcel ${ain}. Nothing is assumed.`);
-      const res = matched(f, why);
-      if (pt && res.property?.outline && !nearOutline(pt, res.property.outline)) {
-        return out('needs_confirmation', 'inputs_disagree', 'The point given is not on the parcel at the address given. Which property did you mean?', { candidates: [candidate(f.attributes, ['given as address'])], candidateCount: 1 });
+      if (pt) {
+        const pa = await pointAgrees(pt, ringsToGeoJSON(f.geometry?.rings ?? []), ain);
+        if (!pa.ok) {
+          const cands = dedupe([candidate(f.attributes, ['given as address']), ...pa.others]);
+          return out('needs_confirmation', 'inputs_disagree', 'The point given is not on the parcel at the address given. Which property did you mean?', { candidates: cands, candidateCount: cands.length });
+        }
       }
-      return res;
+      return matched(f, why);
     };
     if (ains.length === 1) {
       const rec = placed[0];
+      // a condominium unit record for ANOTHER unit is never this unit
+      if (unitDiff(unit, rec).length) {
+        const c = candidate(rec, ['unit']);
+        return out('needs_confirmation', 'unit_not_found', `No unit ${unit} is on file at this address; the only record here is unit ${c.unit}. It is never assumed: choose it if it is yours, or check the unit.`, { candidates: [c], candidateCount: 1 });
+      }
       if (unit && !cleanUnit(rec.SitusUnit)) notes.push(`Unit ${unit} is not a separate parcel: the parcel is the whole building. Say whether you own the whole property or one unit.`);
       return open(/** @type {string} */ (ains[0]), 'one assessor parcel at exactly this address');
     }

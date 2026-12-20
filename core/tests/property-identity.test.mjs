@@ -23,6 +23,8 @@ const F = [
   { a: rec({ AIN: '9990005001', SitusHouseNo: '200', SitusDirection: 'E', SitusStreet: 'CENTER ST', SitusCity: 'ALPHA CA', SitusZIP: '91801', TaxRateCity: 'ALPHA' }), g: sq(-118.1, 34.05) },
   { a: rec({ AIN: '9990005002', SitusHouseNo: '200', SitusDirection: 'E', SitusStreet: 'CENTER ST', SitusCity: 'BETA CA', SitusZIP: '91776', TaxRateCity: 'BETA' }), g: sq(-118.09, 34.05) },
   // condo units
+  // one condominium unit record alone at its address (unit 1); unit 2 has no record here
+  { a: rec({ AIN: '9990007001', SitusHouseNo: '300', SitusStreet: 'SAMPLE AVE', SitusUnit: 'UNIT 1', SitusCity: 'LOS ANGELES CA', SitusZIP: '90001', TaxRateCity: 'LOS ANGELES', UseCode: '010C', SQFTmain1: 700, Bedrooms1: 1, Units1: 1 }), g: sq(-118.312, 34.01) },
   ...[1, 2, 3].map((u) => ({ a: rec({ AIN: `999000600${u}`, SitusHouseNo: '7700', SitusStreet: 'SAMPLE CT', SitusUnit: `UNIT   ${u}`, SitusCity: 'LOS ANGELES CA', SitusZIP: '91304', TaxRateCity: 'LOS ANGELES', UseCode: '010C', SQFTmain1: 800, Bedrooms1: 2, Units1: 1 }), g: sq(-118.5, 34.2, 0.0006) })),
 ];
 
@@ -88,11 +90,14 @@ test('34-unit building: units and bedrooms are the building totals; a typed unit
   assert.equal(r.property.characteristics.secondDwelling.value, null);
 });
 
-test('community name: read inside the ZIP when it is no incorporated city; rules city is the tax-rate city', async () => {
+test('community name: a place name the record lacks is asked (review #7); the chosen parcel gives the tax-rate city', async () => {
   const r = await resolveProperty('7 Dune St, Seaside, CA 90002', deps());
-  assert.equal(r.status, 'matched');
-  assert.equal(r.property.jurisdiction.city, 'Los Angeles');
-  assert.ok(r.notes.some((n) => /community/.test(n)));
+  assert.equal(r.status, 'needs_confirmation');
+  assert.equal(r.code, 'different_city');
+  assert.deepEqual(r.candidates.map((c) => c.parcelId), ['9990003001']);
+  const chosen = await resolveProperty({ parcel: r.candidates[0].parcelId }, deps());
+  assert.equal(chosen.status, 'matched');
+  assert.equal(chosen.property.jurisdiction.city, 'Los Angeles');
 });
 
 test('unincorporated: no city, unincorporated true', async () => {
@@ -105,8 +110,9 @@ test('unincorporated: no city, unincorporated true', async () => {
 
 test('different city is never matched; another incorporated city typed', async () => {
   const r = await resolveProperty('200 E Center St, Alpha Hills, CA 91801', deps());
-  // Alpha Hills is not an incorporated city, ZIP 91801 matches Alpha: community rule applies
-  assert.equal(r.status, 'matched');
+  // Alpha Hills is on no record: asked, even though the ZIP is Alpha's (review #7)
+  assert.equal(r.status, 'needs_confirmation');
+  assert.deepEqual(r.candidates.map((c) => c.parcelId), ['9990005001', '9990005002']);
   const r2 = await resolveProperty('200 E Center St, Gamma, CA 91777', deps());
   assert.equal(r2.status, 'outside_coverage'); // no parcel has 91777
   const r3 = await resolveProperty('200 E Center St, Beta, CA', deps());
@@ -129,7 +135,7 @@ test('house number that does not exist: nearest numbers offered, none chosen', a
   const r = await resolveProperty('102 Sample Ave, Los Angeles, CA 90001', deps());
   assert.equal(r.status, 'needs_confirmation');
   assert.equal(r.code, 'number_not_found');
-  assert.deepEqual(r.candidates.map((c) => c.parcelId).sort(), ['9990001001', '9990001002']);
+  assert.deepEqual(r.candidates.map((c) => c.parcelId).sort(), ['9990001001', '9990001002', '9990007001']);
 });
 
 test('outside coverage: another state needs no request; a ZIP no county parcel has', async () => {
@@ -192,4 +198,62 @@ test('characteristics: zero and blank are not on file, never 0', () => {
   assert.equal(c.bedrooms.status, 'not on file');
   assert.equal(c.livingAreaSqft.value, null);
   assert.equal(c.yearBuilt.value, null);
+});
+
+// ---- outside review findings (#5, #6, #7): each written to fail before the fix ----------------------------------------------------------
+
+test('#5 a parcel number with a point inside ANOTHER parcel is never matched to either: it asks', async () => {
+  // point inside 9990001002 (104 Sample Ave), parcel number 9990001001
+  const r = await resolveProperty({ parcel: '9990001001', lat: 34.0101, lng: -118.3104 }, deps());
+  assert.equal(r.status, 'needs_confirmation');
+  assert.equal(r.code, 'inputs_disagree');
+  assert.equal(r.property, null);
+  assert.ok(r.candidates.some((c) => c.parcelId === '9990001001'));
+});
+
+test('#5 parcel number and its own address agree, but the point is elsewhere: asks instead of ignoring the point', async () => {
+  const r = await resolveProperty({ parcel: '9990001001', address: '100 Sample Ave, Los Angeles, CA 90001', lat: 34.0101, lng: -118.3104 }, deps());
+  assert.equal(r.status, 'needs_confirmation');
+  assert.equal(r.code, 'inputs_disagree');
+  const ok = await resolveProperty({ parcel: '9990001001', address: '100 Sample Ave, Los Angeles, CA 90001', lat: 34.0101, lng: -118.3099 }, deps());
+  assert.equal(ok.status, 'matched');
+  assert.equal(ok.property.parcelId, '9990001001');
+});
+
+test('#6 a different condominium unit is never matched: alone at the address, and through its parcel number', async () => {
+  const r = await resolveProperty('300 Sample Ave Unit 2, Los Angeles, CA 90001', deps());
+  assert.notEqual(r.status, 'matched');
+  assert.equal(r.status, 'needs_confirmation');
+  assert.equal(r.code, 'unit_not_found');
+  assert.equal(r.candidates[0].unit, '1');
+  const r2 = await resolveProperty({ parcel: '9990007001', unit: '2' }, deps());
+  assert.equal(r2.status, 'needs_confirmation');
+  assert.equal(r2.code, 'inputs_disagree');
+  const r3 = await resolveProperty({ parcel: '9990007001', address: '300 Sample Ave Unit 2, Los Angeles, CA 90001' }, deps());
+  assert.equal(r3.status, 'needs_confirmation');
+  // the same unit is matched; a parcel that is the whole building is not a conflict with a unit (it is noted)
+  assert.equal((await resolveProperty({ parcel: '9990007001', unit: 'Unit 1' }, deps())).status, 'matched');
+  const whole = await resolveProperty({ parcel: '9990002001', unit: '12' }, deps());
+  assert.equal(whole.status, 'matched');
+  assert.ok(whole.notes.some((n) => /not a separate parcel/.test(n)));
+});
+
+test('#7 a city name the record does not have is never read as a neighbourhood: it asks', async () => {
+  const r = await resolveProperty('100 Sample Ave, Santa Ana, CA 90001', deps());
+  assert.equal(r.status, 'needs_confirmation');
+  assert.equal(r.code, 'different_city');
+  assert.equal(r.property, null);
+  assert.ok(r.candidates.every((c) => c.differsBy.includes('city')));
+});
+
+test('#7 words after the street that are not part of it are refused, never dropped', async () => {
+  const t = parseTyped('100 Sample Ave Pasadena, CA 90001');
+  assert.equal(t.ok, false);
+  assert.match(t.why, /PASADENA/);
+  const r = await resolveProperty('100 Sample Ave Pasadena, CA 90001', deps());
+  assert.equal(r.status, 'not_found');
+  assert.equal(r.code, 'bad_query');
+  // a direction or a second street word after the street name is part of it
+  assert.equal(parseTyped('100 Sample Ave N, Los Angeles, CA 90001').ok, true);
+  assert.equal(parseTyped('100 Park View Ave, Los Angeles, CA 90001').ok, true);
 });

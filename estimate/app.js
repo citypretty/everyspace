@@ -291,9 +291,16 @@ async function lookup(extra = {}) {
   let resolved = null;
   if (!queryOpts.ownsWholeBuilding) {
     const pick = extra.identityParcel ?? null;
-    const input = pick ? { parcel: pick } : { address: typed.base, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(queryOpts.unit ? { unit: queryOpts.unit } : {}) };
-    const id = await resolveProperty(input, { fetch: lookupFetch, now, timeoutMs: 8000 });
+    // every identifier the visitor gave rides on the one lookup, so they are checked together (review #5, #6): the address, a handed-over
+    // parcel number, the coordinates of a chosen suggestion, and the unit (typed, answered, or carried by a reopen link)
+    const unit = queryOpts.unit ?? (S.handScope === 'unit' && S.handUnit ? S.handUnit : null);
+    const at = S.picked && Number.isFinite(S.picked.lat) && Number.isFinite(S.picked.lng) ? { lat: S.picked.lat, lng: S.picked.lng } : {};
+    const input = pick ? { parcel: pick } : { address: typed.base, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(unit ? { unit } : {}), ...at };
+    let id = await resolveProperty(input, { fetch: lookupFetch, now, timeoutMs: 8000 });
     if (run !== S.run) return;
+    // a match must be the parcel asked for: a handed-over or picked parcel number is never swapped for another one
+    const wanted = pick ?? S.handParcel ?? null;
+    if (id.status === 'matched' && wanted && id.property?.parcelId !== wanted) id = { ...id, status: 'needs_confirmation', code: 'inputs_disagree', reason: `The parcel opened (${id.property?.parcelId}) is not the parcel number given (${wanted}). Which property did you mean?`, candidates: [], candidateCount: 0, property: null };
     S.identity = id;
     if (id.status === 'matched') resolved = id.property;
     // the county parcel service did not answer at all: the earlier lookup runs instead, which never accepts another city silently either

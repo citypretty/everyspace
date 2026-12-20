@@ -111,6 +111,19 @@ const SUFFIXES = /** @type {Record<string,string>} */ ({ ST: 'ST', STREET: 'ST',
   SQUARE: 'SQ', ALY: 'ALY', ALLEY: 'ALY', TRL: 'TRL', TRAIL: 'TRL', PLZ: 'PLZ', PLAZA: 'PLZ' });
 
 /**
+ * Words of a street line that parseStreet did not read (after the suffix): "100 Sample Ave Pasadena" -> ['PASADENA']. A direction or a
+ * street-type word there is part of the street ("100 Park View Ave", "100 Main St N") and is not returned.
+ * @param {string} line
+ */
+export function streetLeftover(line) {
+  const t = String(line ?? '').toUpperCase().replace(/[.,#]/g, ' ').split(/\s+/).filter(Boolean);
+  const p = parseStreet(line);
+  if (!p) return [];
+  const used = 1 + (p.dir ? 1 : 0) + p.core.length + (p.suffix ? 1 : 0);
+  return t.slice(used).filter((w) => !DIRS[w] && !SUFFIXES[w]);
+}
+
+/**
  * Splits a street line ("200 S SPRING ST", or a situs "145 S SPRING ST LOS ANGELES CA 90012") into house number,
  * directional prefix, street-name words and normalised suffix. Null when it does not start with a house number.
  * @param {string|null|undefined} line

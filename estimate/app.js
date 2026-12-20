@@ -33,6 +33,7 @@ import { leasePrice } from '../core/lease-prices.js';
 import { commercialPrice } from '../core/commercial-prices.js';
 import { buildSummary, cityPrettyLink, encodeSummary } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseParcel, parseTyped } from '../core/property-identity.js';
+import { agreedRulesFrom } from '../core/identity-profile.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -289,7 +290,9 @@ async function lookup(extra = {}) {
   // number handed over or picked), else the owner chooses, else the page says why. Never another city, never a default. "I own the whole
   // building" for a condominium complex keeps the address path below (the complex has no single parcel).
   let resolved = null;
-  if (!queryOpts.ownsWholeBuilding) {
+  // "I own the whole building" still goes through the identity (review #8): a building on one parcel is that parcel, with the record's
+  // rules city; only a condominium complex (several unit parcels) continues below, its rules city read from its unit records if they agree
+  {
     const pick = extra.identityParcel ?? null;
     // every identifier the visitor gave rides on the one lookup, so they are checked together (review #5, #6): the address, a handed-over
     // parcel number, the coordinates of a chosen suggestion, and the unit (typed, answered, or carried by a reopen link)
@@ -303,6 +306,7 @@ async function lookup(extra = {}) {
     if (id.status === 'matched' && wanted && id.property?.parcelId !== wanted) id = { ...id, status: 'needs_confirmation', code: 'inputs_disagree', reason: `The parcel opened (${id.property?.parcelId}) is not the parcel number given (${wanted}). Which property did you mean?`, candidates: [], candidateCount: 0, property: null };
     S.identity = id;
     if (id.status === 'matched') resolved = id.property;
+    else if (queryOpts.ownsWholeBuilding && (id.code === 'several_units' || id.code === 'unit_not_found')) { /* the whole complex: below */ }
     // the county parcel service did not answer at all: the earlier lookup runs instead, which never accepts another city silently either
     // (core/place-check.js) and asks before any different address (docs/HANDOFF.md); it is said on the page that the parcel was not confirmed
     else if (id.code === 'service_error' && !pick) { S.identity = { ...id, fellBack: true }; }
@@ -339,13 +343,16 @@ async function lookup(extra = {}) {
   } else if (!stayOld) {
     // the owner owns the whole condominium complex: the rules city is read from one of its unit records (same lot, same city)
     let rulesFrom = null;
-    const unitCand = queryOpts.ownsWholeBuilding && (S.identity?.code === 'several_units' || S.identity?.code === 'unit_not_found') ? S.identity.candidates?.[0]?.parcelId : null;
+    const complex = queryOpts.ownsWholeBuilding && (S.identity?.code === 'several_units' || S.identity?.code === 'unit_not_found');
+    // every unit record must name the same city; otherwise the rules stay not known (core/identity-profile.js agreedRulesFrom)
+    const unitCand = complex ? agreedRulesFrom(S.identity.candidates ?? []) : null;
+    const rulesDisagree = complex && !unitCand;
     if (unitCand) {
       try { const u = await resolveProperty({ parcel: unitCand }, { fetch: lookupFetch, now, timeoutMs: 8000 }); if (u.status === 'matched') rulesFrom = u.property; } catch { /* rules then stay not chosen */ }
       if (run !== S.run) return;
     }
     try {
-      const c = await runCountyPath(typed.base, { rulesFrom, queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
+      const c = await runCountyPath(typed.base, { rulesFrom, rulesDisagree, queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
       if (c.kind === 'ok') { out = c; S.path = 'county'; }
       else if (c.kind === 'confirm') { out = c; S.path = 'county'; S.countyMatched = c.matchedAddress; }
       else if (c.kind === 'unit') { out = c; S.path = 'county'; }

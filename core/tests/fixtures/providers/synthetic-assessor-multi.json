@@ -15,6 +15,7 @@
     "SitusUnit": " ",
     "SitusStreet": "EXAMPLE AVE",
     "SitusCity": "LOS ANGELES CA",
+    "TaxRateCity": "LOS ANGELES",
     "SitusZIP": "90099-1234",
     "SitusFullAddress": "4321 EXAMPLE AVE LOS ANGELES CA 90099",
     "UseCode": "0200",

@@ -17,6 +17,7 @@
     "SitusStreet": "SAMPLE CT",
     "SitusAddress": "7700 SAMPLE CT   NO 18",
     "SitusCity": "LOS ANGELES CA",
+    "TaxRateCity": "LOS ANGELES",
     "SitusZIP": "90098-0001",
     "SitusFullAddress": "7700 SAMPLE CT NO 18 LOS ANGELES CA 90098",
     "UseCode": "010C",

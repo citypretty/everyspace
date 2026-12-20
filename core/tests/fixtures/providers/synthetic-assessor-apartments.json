@@ -17,6 +17,7 @@
     "SitusStreet": "FIXTURE WAY",
     "SitusAddress": "8800 FIXTURE WAY",
     "SitusCity": "LOS ANGELES CA",
+    "TaxRateCity": "LOS ANGELES",
     "SitusZIP": "90097-0002",
     "SitusFullAddress": "8800 FIXTURE WAY LOS ANGELES CA 90097",
     "UseCode": "0500",

@@ -8,7 +8,7 @@
 
 import { sourced } from './provenance.js';
 import { setAttribute } from './profile.js';
-import { PARCEL_SERVICE } from './property-identity.js';
+import { PARCEL_SERVICE, jurisdictionOf } from './property-identity.js';
 
 /** Confidence of "possible ADU" from a second improvement record (a rule, not validated against permits). */
 export const SECOND_DWELLING_CONFIDENCE = 0.4;
@@ -20,15 +20,10 @@ export const SECOND_DWELLING_CONFIDENCE = 0.4;
  */
 export function identityAttributes(property, now) {
   if (!property || !property.parcelId) return {};
-  const j = property.jurisdiction ?? {};
   const meta = (/** @type {number} */ confidence, /** @type {any} */ extra = {}) => ({ tag: /** @type {const} */ ('measured'), source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence, ...extra });
   /** @type {Record<string, any>} */
   const out = {};
-  out.jurisdiction = sourced({ country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County',
-    ...(j.unincorporated ? { unincorporated: true } : j.city ? { city: j.city } : {}), ...(j.postalCity ? { postalCity: j.postalCity } : {}) },
-  meta(0.95, { method: j.unincorporated ? 'assessor record: tax-rate area outside every incorporated city (unincorporated Los Angeles County)'
-    : `assessor record: tax-rate city ${j.city ?? 'not given'}${j.postalCity && j.city && j.postalCity !== j.city ? ` (postal city ${j.postalCity})` : ''}`,
-  note: 'The city whose rules apply is the incorporated city on the assessor record, not the name in the mailing address.' }));
+  out.jurisdiction = jurisdictionAttribute(property.jurisdiction ?? {}, now);
   out.property_key = { ...sourced(property.key, meta(0.95, { method: 'property-identity/1: one assessor parcel at exactly this address' })), hidden: true }; // carried in the summary, not listed as a fact
   // the lot area every app shows for this parcel: the shared resolver's value (the county's stored outline area, Shape.STArea()), not an
   // area re-measured from the outline here; a condominium unit's lot is the shared lot, so it is not set for one
@@ -46,6 +41,55 @@ export function identityAttributes(property, now) {
       method: `bedrooms of the second improvement record (Bedrooms${sd.value.record})` });
   }
   return out;
+}
+
+/**
+ * The jurisdiction attribute from an assessor jurisdiction (jurisdictionOf): the tax-rate city, or unincorporated.
+ * @param {any} j @param {string} now
+ */
+export function jurisdictionAttribute(j, now) {
+  return sourced({ country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County',
+    ...(j.unincorporated ? { unincorporated: true } : j.city ? { city: j.city } : {}), ...(j.postalCity ? { postalCity: j.postalCity } : {}) },
+  { tag: 'measured', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: 0.95,
+    method: j.unincorporated ? 'assessor record: tax-rate area outside every incorporated city (unincorporated Los Angeles County)'
+      : `assessor record: tax-rate city ${j.city ?? 'not given'}${j.postalCity && j.city && j.postalCity !== j.city ? ` (postal city ${j.postalCity})` : ''}`,
+    note: 'The city whose rules apply is the incorporated city on the assessor record, not the name in the mailing address.' });
+}
+
+/** Is a jurisdiction value inside Los Angeles County (by FIPS or by the county's name)? @param {any} v */
+const inLaCounty = (v) => v?.countyFips === '06037' || /^los angeles( county)?$/i.test(String(v?.county ?? '').trim());
+
+/**
+ * The rules place of a profile that did NOT come through the shared identity (review #8). In order:
+ *   1. rulesFrom: a matched identity property (one unit record of a condominium complex whose unit records agree) -> its jurisdiction;
+ *   2. record: the assessor record the lookup read, when it carries a tax-rate city -> that city, or unincorporated;
+ *   3. otherwise, inside Los Angeles County, the city from an address or a geocoder is a POSTAL city, not the city whose rules apply:
+ *      it is kept as postalCity only, and the local rules are marked not known (the owner may choose the place on the page).
+ * Outside Los Angeles County nothing is changed. An owner-confirmed jurisdiction is never changed.
+ * @param {any} profile @param {{rulesFrom?:any, record?:any, now:string}} o
+ */
+export function withRulesJurisdiction(profile, { rulesFrom = null, record = null, now }) {
+  if (rulesFrom?.jurisdiction) return setAttribute(profile, 'jurisdiction', jurisdictionAttribute(rulesFrom.jurisdiction, now));
+  if (record && typeof record.TaxRateCity === 'string' && record.TaxRateCity.trim()) return setAttribute(profile, 'jurisdiction', jurisdictionAttribute(jurisdictionOf(record), now));
+  const a = profile?.attributes?.jurisdiction;
+  if (!a || a.tag === 'unavailable' || a.tag === 'owner-confirmed' || !a.value || typeof a.value !== 'object') return profile;
+  const v = a.value;
+  if (!inLaCounty(v) || (!v.city && !v.unincorporated)) return profile;
+  const { city, unincorporated: _u, ...rest } = v;
+  return setAttribute(profile, 'jurisdiction', { ...a, value: { ...rest, countyFips: '06037', county: 'Los Angeles County', ...(city ? { postalCity: city } : {}) },
+    method: `${a.method ? `${a.method}; ` : ''}the city in the address is a postal city, not necessarily the city whose rules apply`,
+    note: 'The city whose rules apply was not read from the county record this time, so local rules are not known: choose the place yourself, or check with the county.' });
+}
+
+/**
+ * The unit record to read a condominium complex's rules city from: only when every unit record names the same city (review #8); else null.
+ * @param {Array<{parcelId?:string|null, city?:string|null}>} cands
+ */
+export function agreedRulesFrom(cands) {
+  const list = (cands ?? []).filter((c) => c && c.parcelId);
+  if (!list.length) return null;
+  const cities = new Set(list.map((c) => String(c.city ?? '').trim()));
+  return cities.size === 1 && !cities.has('') ? /** @type {string} */ (list[0].parcelId) : null;
 }
 
 /**

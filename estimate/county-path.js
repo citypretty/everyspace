@@ -29,7 +29,7 @@ import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profi
 import { sourced } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
 import { unitRequest } from './unit-adapter.js';
-import { withIdentity, identityAttributes } from '../core/identity-profile.js';
+import { withIdentity, withRulesJurisdiction } from '../core/identity-profile.js';
 
 /** Per-request timeout for the county services and the older path. */
 export const REQUEST_TIMEOUT_MS = 5000;
@@ -286,8 +286,10 @@ export async function runCountyPath(typed, ctx) {
   // a parcel number handed over with the address (?parcel=): the assessor opens exactly that parcel (core/providers/la-assessor.js)
   const qo = R ? { ...(ctx.queryOpts ?? {}), apn: R.parcelId } : ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts;
   // the whole of a condominium complex: the rules city comes from one of its own unit records (they share the lot and the city); no key
-  const rulesOnly = (/** @type {any} */ p) => (ctx.rulesFrom ? setAttribute(p, 'jurisdiction', identityAttributes(ctx.rulesFrom, ctx.now).jurisdiction) : p);
-  const asProfile = (pj) => (R ? withIdentity(countyProfile(pj, ctx.now), R, ctx.now) : rulesOnly(countyProfile(pj, ctx.now)));
+  // without the identity: the tax-rate city of the record read here, else the local rules are not known (never the postal city; review #8).
+  // Unit records of a complex that disagree on their city (ctx.rulesDisagree): not known either.
+  const rulesOnly = (/** @type {any} */ p, /** @type {any} */ pj) => withRulesJurisdiction(p, { rulesFrom: ctx.rulesFrom ?? null, record: ctx.rulesDisagree ? null : pj?.details?.parcel?.raw ?? null, now: ctx.now });
+  const asProfile = (pj) => (R ? withIdentity(countyProfile(pj, ctx.now), R, ctx.now) : rulesOnly(countyProfile(pj, ctx.now), pj));
   const pRecords = buildPropertyProfile(withOpts(query, qo), pctx(recordsOnly(registry)));
   const pFull = buildPropertyProfile(withOpts(query, qo), pctx(registry));
   pFull.catch(() => {});
@@ -368,10 +370,10 @@ async function runNationwide(typed, ctx, env) {
   const ask = unitRequest(first);
   if (ask) { stopAll.abort(); return { kind: 'unit', ...ask, matchedAddress: query.address }; }
   if (!first || !first.fields?.address || first.fields.address.value === null) { stopAll.abort(); return null; }
-  const profile = countyProfile(first, ctx.now);
+  const profile = withRulesJurisdiction(countyProfile(first, ctx.now), { now: ctx.now });
   if (first.details?.county?.countyFips === '06037' && !how.picked) { stopAll.abort(); return null; } // Los Angeles County: the classic path has the richer records
   const unfilled = (keys) => keys.filter((k) => !(profile.attributes[k] && profile.attributes[k].value !== null));
-  const asProfile = (pj) => (pj ? { profile: countyProfile(pj, ctx.now), geometry: pj.geometry ?? null } : null); // geometry: the measured outlines, for the satellite view
+  const asProfile = (pj) => (pj ? { profile: withRulesJurisdiction(countyProfile(pj, ctx.now), { now: ctx.now }), geometry: pj.geometry ?? null } : null); // geometry: the measured outlines, for the satellite view
   const buildingsDone = within(buildingsP.then(asProfile), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
   const extrasDone = Promise.all([osmP, within(finalP, ctx.lotMs ?? LOT_MAX_MS, null)])
@@ -400,7 +402,8 @@ export async function runOlderPath(address, ctx) {
   if (!res.ok && res.candidates?.length) return { kind: 'candidates', candidates: res.candidates, profile: res.profile };
   if (!res.ok) return { kind: 'none', profile: res.profile ?? createProfile(), pending: [] };
   stage('buildings');
-  const profile = res.profile;
+  // the geocoder's city is a postal city: inside Los Angeles County it never picks the rules (review #8); the record's tax-rate city does
+  const profile = withRulesJurisdiction(res.profile, { record: res.profile?.attributes?.parcel_raw?.value ?? null, now: ctx.now });
   const point = profile.attributes.location?.value ?? null;
   const boundary = profile.attributes.parcel_boundary?.value ?? null;
   const deps = { fetch: ctx.fetch, now: ctx.now };

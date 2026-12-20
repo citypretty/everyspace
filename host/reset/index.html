@@ -85,8 +85,13 @@ input:focus, .btn:focus-visible, a:focus-visible { outline: 2px solid var(--acce
 <script>
 'use strict';
 // Public connection values, the same as in host/index.html (a unit test keeps them equal). Access is enforced by row-level security.
-const SUPABASE_URL = 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
-const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuemN3ZnZ4cGZzeWpwYmViZXZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3OTc1OTQsImV4cCI6MjExMDM3MzU5NH0.1f_cTQkLdy4_yph68M-AcTNhbEfmPtMotia-zZPoDCE';
+// On localhost only, a tab that opened the Host Console with ?backend=local keeps using the repo's local stand-in backend
+// (platform/scripts/local-backend.mjs), so a local reset link never reaches the hosted service.
+const LOCAL_BACKEND = (() => {
+  try { return /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && sessionStorage.getItem('everyspace.backend') === 'local' ? location.origin : null; } catch { return null; }
+})();
+const SUPABASE_URL = LOCAL_BACKEND ?? 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
+const ANON_KEY = LOCAL_BACKEND ? 'local-anon-key' : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuemN3ZnZ4cGZzeWpwYmViZXZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3OTc1OTQsImV4cCI6MjExMDM3MzU5NH0.1f_cTQkLdy4_yph68M-AcTNhbEfmPtMotia-zZPoDCE';
 const MIN_LEN = 8; // the Host Console's sign-up rule
 const FLASH = 'everyspace-auth-flash'; // a one-time message the Host Console shows after we send the host there
 const RECOVERING = 'everyspace-recovering'; // this tab proved a reset link, so a reload still shows the form

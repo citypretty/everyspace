@@ -237,7 +237,7 @@ export function mountPhotos(root, store, deps) {
   const pick = h('label', { class: 'btn primary ph-pick', for: input.id }, 'Choose photos');
   const notes = [
     h('p', { class: 'ph-note tiny muted', 'data-ph': 'privacy' }, 'To suggest what each photo shows, Everyspace sends a smaller copy to Claude. It is not kept. You can change any label.'),
-    deps.cloud ? null : h('p', { class: 'ph-note tiny muted', 'data-ph': 'local' }, 'For now photos stay on this page. They are not saved to your account yet, so add them again if you reload.'),
+    deps.cloud ? null : h('p', { class: 'ph-note small', 'data-ph': 'local', role: 'note' }, h('b', {}, 'Not saved: kept on this device only. '), 'Photos stay on this page until you leave or reload it. Everyspace does not store them in your account yet, so keep your originals and add them again next time.'),
   ];
   const aiLine = h('p', { class: 'ph-note tiny muted', 'data-ph': 'ai', hidden: true });
 

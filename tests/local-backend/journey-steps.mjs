@@ -72,7 +72,7 @@ export async function run(J) {
   await step('1g the reset link sets a new password; the old one stops working', async () => {
     const link = (await outbox()).find((m) => m.kind === 'reset_password').link;
     await page.goto(link);
-    await page.getByRole('heading', { name: 'Set a new password' }).waitFor();
+    await page.getByRole('heading', { name: 'Choose a new password' }).waitFor(); // the dedicated reset page (host/reset/)
     await page.getByLabel('New password').fill(OWNER.newPassword);
     await page.getByLabel('Type it again').fill(OWNER.newPassword);
     await page.getByRole('button', { name: 'Save new password' }).click();

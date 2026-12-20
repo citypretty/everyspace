@@ -246,9 +246,9 @@ try {
     const nav = await page.evaluate(() => { const t = document.querySelector('.tabs'); const h = document.querySelector('header.top').getBoundingClientRect(); const r = t.getBoundingClientRect();
       return { keys: [...t.querySelectorAll('button')].map((x) => x.dataset.tab), labels: [...t.querySelectorAll('button')].map((x) => x.innerText.trim()), position: getComputedStyle(t).position, inHeader: r.top >= h.top && r.bottom <= h.bottom + 1,
         icons: [...t.querySelectorAll('button svg')].filter((x) => getComputedStyle(x).display !== 'none').length, current: t.querySelector('[aria-current=page]')?.dataset.tab }; });
-    check(same(nav.keys, TAB_KEYS) && same(nav.labels, ['Today', 'Calendar', 'Listings', 'Requests', 'Earnings']), `the tabs read Today, Calendar, Listings, Requests, Earnings, with the same keys as before (${nav.labels.join(', ')})`);
+    check(same(nav.keys, TAB_KEYS) && same(nav.labels, ['Today', 'Calendar', 'Listings', 'Inbox', 'Money']), `the tabs read Today, Calendar, Listings, Inbox, Money, with the same keys as before (${nav.labels.join(', ')})`);
     check(nav.position !== 'fixed' && nav.inHeader && nav.icons === 0, '1280 px: the tabs sit in the header as words, and there is no bottom bar');
-    check(nav.current === 'today' && await page.locator('.tabs [data-tab=requests] .dot').count() === 1 && await page.locator('.tabs [data-tab=today] .dot').count() === 0, 'the current tab is marked, and a waiting request still puts a dot on Requests');
+    check(nav.current === 'today' && await page.locator('.tabs [data-tab=requests] .dot').count() === 1 && await page.locator('.tabs [data-tab=today] .dot').count() === 0, 'the current tab is marked, and a waiting request still puts a dot on the Inbox');
     check(await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('main')).paddingBottom)) === 60, '1280 px: the page keeps its usual bottom padding');
   }
 
@@ -360,7 +360,7 @@ try {
         current: cur.dataset.tab, curColor: getComputedStyle(cur).color, otherColor: getComputedStyle(other).color, curPill: getComputedStyle(cur.querySelector('svg')).backgroundColor, otherPill: getComputedStyle(other.querySelector('svg')).backgroundColor,
         pad: parseFloat(getComputedStyle(document.querySelector('main')).paddingBottom) }; });
     check(bar.position === 'fixed' && bar.left === 0 && bar.right === bar.vw && Math.abs(bar.bottom - bar.vh) < 1 && bar.belowHeader, `390 px: the tabs are a bar fixed along the bottom, out of the header (${JSON.stringify({ bottom: bar.bottom, vh: bar.vh, header: bar.headerHeight })})`);
-    check(bar.btn.length === 5 && bar.btn.every((x) => x.h >= 44 && x.w >= 44 && x.icon && x.above) && same(bar.btn.map((x) => x.label), ['Today', 'Calendar', 'Listings', 'Requests', 'Earnings']), `each of its five buttons is at least 44 px with a drawn icon above its label (${JSON.stringify(bar.btn.map((x) => [x.w, x.h]))})`);
+    check(bar.btn.length === 5 && bar.btn.every((x) => x.h >= 44 && x.w >= 44 && x.icon && x.above) && same(bar.btn.map((x) => x.label), ['Today', 'Calendar', 'Listings', 'Inbox', 'Money']), `each of its five buttons is at least 44 px with a drawn icon above its label (${JSON.stringify(bar.btn.map((x) => [x.w, x.h]))})`);
     check(bar.current === 'today' && bar.curColor !== bar.otherColor && bar.curPill !== bar.otherPill && bar.curColor === 'rgb(15, 118, 110)', `the current tab is marked in the Everyspace colour (${bar.curColor})`);
     check(bar.pad >= bar.height + 16 && parseFloat(bar.safe) >= 4, `the page leaves room under its last line for the bar (${bar.pad} px for a ${Math.round(bar.height)} px bar)`);
     check(await p.evaluate(() => /viewport-fit=cover/.test(document.querySelector('meta[name=viewport]').content)) && await p.evaluate(() => [...document.styleSheets[0].cssRules].some((r) => r.cssText.includes('.tabs') && r.cssText.includes('safe-area-inset-bottom'))), "the bar's bottom padding follows the phone's safe area");

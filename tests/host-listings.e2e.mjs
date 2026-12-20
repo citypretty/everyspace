@@ -290,7 +290,7 @@ try {
         check(a.w >= 44 && a.h >= 44 && a.circle[0] >= 44 && a.icon && same(a.label, ['Add']) && a.name === 'Add listing' && a.tabsW >= 44 && a.tabsH >= 44, `${width} px ${k}: it is at least 44 px, a plus over the label “Add”, and the five tabs keep their size (${JSON.stringify([a.w, a.h, a.tabsW, a.tabsH])})`);
         check(await hscroll(p) <= 0, `${width} px ${k}: no horizontal scroll`);
       }
-      check(same(await p.locator('.tabs button').evaluateAll((els) => els.map((x) => x.innerText.trim())), ['Today', 'Calendar', 'Listings', 'Requests', 'Earnings']), `${width} px: the five tabs stay, in the same order`);
+      check(same(await p.locator('.tabs button').evaluateAll((els) => els.map((x) => x.innerText.trim())), ['Today', 'Calendar', 'Listings', 'Inbox', 'Money']), `${width} px: the five tabs stay, in the same order`);
       if (width === 390) { await goTab(p, 'today'); await shot(p, 'add-button-today'); }
       // the chooser, the add form and the editor fit a small screen
       await p.click('header [data-act=addlisting]'); await p.waitForSelector('dialog[open] [data-act=addlisting-property]');

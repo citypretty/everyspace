@@ -140,7 +140,7 @@ export async function runCalendar(J) {
     expect(r.status === 200, `owner hold refused: ${r.status} ${JSON.stringify(r.body)}`);
     const q = await api('/functions/v1/booking-guard', { action: 'hold', space_id: room, channel: 'vrbo', start: '2027-02-21', end: '2027-02-23' });
     expect(q.status === 409, `request over the owner hold answered ${q.status}: ${q.body?.message}`);
-    return 'works through the database function only: the Host Console has no "block these dates" control (no create_booking / owner_block call in host/index.html)';
+    return 'set through the database function here; the Calendar screen\'s "Keep dates for myself" is tested in part 4';
   });
   await step('3k back-to-back: a request starting the day an Airbnb stay ends is allowed (held)', async () => {
     const q = await api('/functions/v1/booking-guard', { action: 'hold', space_id: room, channel: 'vrbo', start: '2027-01-15', end: '2027-01-17' });

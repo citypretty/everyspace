@@ -426,6 +426,33 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 .where-sites li { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; max-width: 100%; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; }
 .where-sites li span.note { color: var(--muted); font-size: 12px; }
 .place, .lcard, .where { scroll-margin-top: 4.5rem; }
+/* owner screens: Inbox messages, Money (earnings, expenses, prices), dates kept for the owner, the Manager tab */
+.subnav { margin: 0 0 16px; }
+.subnav button { min-height: 38px; padding-inline: 14px; }
+.thread { padding: 14px; border: 1px solid var(--line); border-radius: var(--card-radius); background: var(--surface); scroll-margin-top: 4.5rem; }
+.thread + .thread { margin-top: 12px; }
+.thread[data-state="needs_reply"] { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.thread .meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 13px; color: var(--muted); }
+.thread blockquote { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); white-space: pre-wrap; }
+.reply { margin-top: 10px; padding: 10px 12px; border-inline-start: 3px solid var(--ok); border-radius: 0 10px 10px 0; background: var(--ok-soft); white-space: pre-wrap; }
+.suggested { margin-top: 10px; padding: 10px 12px; border: 1px dashed var(--accent); border-radius: 10px; }
+.rform { margin-top: 12px; display: grid; gap: 8px; }
+.money-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr)); gap: 10px; }
+.money-kpis .card { padding: 12px; }
+.money-kpis .kpi { font-size: 22px; }
+.mrow b { display: block; }
+.mrow .net { font: 700 1.0625rem/1.2 var(--display); white-space: nowrap; }
+.market { padding: 14px 0 4px; border-top: 1px solid var(--line); margin-top: 12px; }
+.market .kpi { font-size: 24px; }
+.refbox { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); }
+.pastebox textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; min-height: 7rem; }
+.mbar.o { color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.legend i.o { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+@media (max-width: 800px) {
+  /* with the Manager tab: six tabs and the Add button, seven across */
+  body.has-manager .tabs { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  body.has-manager .btn.addbtn { left: calc(var(--bl) + (100% - var(--bl) - var(--br)) * 3 / 7); width: calc((100% - var(--bl) - var(--br)) / 7); }
+}
 </style>
 <link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">
@@ -595,6 +622,7 @@ const must = ({ data, error }) => { if (error) throw fail(error); return data; }
 
 // ------------------------------------------------------------------ state
 const S = { user: null, profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, authMode: 'signin', ready: false, loadError: null, notice: null, cut: {}, recovering: false, signingOut: false, pending: null, advice: [], chat: { on: true, busy: false, turns: [] }, suggest: { on: true, busy: false, list: null, note: '' },
+  ops: null, money: 'earnings', // the owner screens' rows (guest messages, prices, expenses, payouts), each {rows} or {missing} or {error}; which part of Money shows
   resFilter: null, calSpace: null, calMonth: null, // which reservations Today lists, and the listing and month the calendar shows
   justAdded: [], guide: null,
   ai: null }; // the AI manager panel's data, loaded when the Account page opens (only where the panel is switched on) // justAdded: the spaces added a moment ago, for the "Where to list it" card. guide: {placeId, skipped} for "Set up <place>"
@@ -605,14 +633,15 @@ const RESERVATION_LIMIT = 1000;
 const MODS = { advisor: null, caps: null, kit: null, siteHelp: null, plan: null, guide: null, photos: null, tags: null };
 let modsLoading = null;
 function loadMods() {
-  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', '../core/data/feature-values-la.js'].map((u) => import(u).catch(() => null)))
-    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv }); if (S.user && S.ready && !dlg().open) render(); });
+  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', '../core/data/feature-values-la.js',
+    '../core/owner-ops.js', '../core/asking-prices.js', '../core/data/asking-prices-la.js', '../core/geometry.js'].map((u) => import(u).catch(() => null)))
+    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
 // Questions in the host's own words and "Suggest next steps" use the `assistant` and `optimizer` server functions (docs/assistant.md,
-// docs/optimizer.md). They are on; window.EVERYSPACE_FLAGS.assistantChat = false hides both (tests that are about other things do).
-// If a function is not there or has no key, its part hides itself and says so once.
-const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat !== false;
+// docs/optimizer.md), which call a paid model. They are OFF unless switched on: window.EVERYSPACE_FLAGS.assistantChat = true, or
+// localStorage 'everyspace.assistant' = 'on' in one browser. If a function is not there or has no key, its part hides itself and says so once.
+const ASSISTANT_CHAT = window.EVERYSPACE_FLAGS?.assistantChat === true || (window.EVERYSPACE_FLAGS?.assistantChat !== false && (() => { try { return localStorage.getItem('everyspace.assistant') === 'on'; } catch { return false; } })());
 // Ideas from the owner's estimate, kept in this browser per place so the assistant can point at the ones not added yet.
 const IDEAS_KEY = 'everyspace.ideas';
 function readIdeas() { try { const o = JSON.parse(localStorage.getItem(IDEAS_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
@@ -736,7 +765,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
 function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
-const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, ai: null });
+const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, ai: null, ops: null, money: 'earnings' });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
 function descendants(spaceId) { const out = new Set(); let grew = true; while (grew) { grew = false; for (const s of S.spaces) if ((s.parent_space_id === spaceId || out.has(s.parent_space_id)) && !out.has(s.id)) { out.add(s.id); grew = true; } } return out; }
@@ -746,6 +775,7 @@ const doorsFor = (spaceId) => S.listings.filter((l) => l.booking_mode === 'insta
 
 async function loadAll() {
   const since = new Date(Date.now() - 86400000).toISOString();
+  const extra = Promise.all([loadOps(), AI_UI ? loadAi().catch(() => {}) : null]); // never throws for a table that is not there
   const [profile, properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger] = await Promise.all([
     sb.from('profiles').select('id, full_name').eq('id', S.user.id).maybeSingle(),
     sb.from('properties').select('id, title, address, city, state, postal_code, timezone, created_at').order('created_at'),
@@ -762,6 +792,7 @@ async function loadAll() {
   for (const r of [properties, spaces, listings, imports, feeds, reservations, holds, alerts, conflicts, ledger]) if (r.error) throw fail(r.error);
   Object.assign(S, { cut: { reservations: (reservations.data ?? []).length >= RESERVATION_LIMIT, ledger: (ledger.data ?? []).length >= RESERVATION_LIMIT }, profile: profile.data, properties: properties.data, spaces: spaces.data, listings: listings.data, imports: imports.data, feeds: feeds.data,
     reservations: reservations.data, holds: holds.data, alerts: alerts.data, conflicts: conflicts.data, ledger: ledger.data });
+  await extra;
 }
 async function refresh(quiet = true) {
   try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); }
@@ -779,7 +810,8 @@ async function endSession() { try { await sb.auth.signOut({ scope: 'local' }); }
 const brand = $('#app .logo').outerHTML;
 const ESTIMATE_LINK = '<a class="btn sm toplink" href="../" data-nav="estimate">Estimate a property</a>';
 const authHeader = `<header class="top"><div class="wrap">${brand}<nav class="toplinks" aria-label="Everyspace">${ESTIMATE_LINK}</nav></div></header>`;
-const TABS = [['today', 'Today'], ['calendar', 'Calendar'], ['places', 'Listings'], ['requests', 'Requests'], ['earnings', 'Earnings']];
+// The keys stay as they were ('requests' is the Inbox, 'earnings' is Money). The Manager tab shows only where the AI manager panel is switched on (AI_UI).
+const tabList = () => [['today', 'Today'], ['calendar', 'Calendar'], ['places', 'Listings'], ['requests', 'Inbox'], ['earnings', 'Money'], ...(AI_UI ? [['manager', 'Manager']] : [])];
 // Small line drawings, made for this page. The tab ones show only in the phone's bottom bar.
 const icon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 const PLUS = '<svg class="plus" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>';
@@ -791,6 +823,7 @@ const TAB_ICONS = {
   places: 'M4 11.5 12 4l8 7.5M6 10v10h12V10M10 20v-5h4v5',
   requests: 'M4 13.5 6.5 6h11L20 13.5V19H4zM4 13.5h4.5l1 2h5l1-2H20',
   earnings: 'M5 20v-7M12 20V5M19 20v-10M3 20h18',
+  manager: 'M12 3.5 19 6.5v5c0 4.3-2.9 7.6-7 9-4.1-1.4-7-4.7-7-9v-5zM9 12l2.2 2.2L15.5 10',
 };
 const KIND_ICONS = {
   entire_home: 'M4 11.5 12 4l8 7.5M6 10v10h12V10M10 20v-5h4v5', adu: 'M5 12.5 12 6l7 6.5M7 11v9h10v-9M11 20v-4h2v4M3 20h18',
@@ -811,10 +844,12 @@ function render() {
   if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
   if (!S.ready) { app.innerHTML = statusView(); return; }
   const alertCount = S.alerts.length + S.conflicts.length;
-  const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length;
+  const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length + unanswered();
+  if (S.tab === 'manager' && !AI_UI) S.tab = 'today';
+  document.body.classList.toggle('has-manager', AI_UI);
   const header = `<div class="wrap">
       ${brand}
-      <nav class="tabs" aria-label="Sections">${TABS.map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
+      <nav class="tabs" aria-label="Sections">${tabList().map(([k, label]) => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ''}>${icon(TAB_ICONS[k])}<span>${label}</span>${(k === 'today' && alertCount) || (k === 'requests' && waiting) ? '<span class="dot" aria-label="needs attention"></span>' : ''}</button>`).join('')}</nav>
       <button class="btn primary addbtn" data-act="addlisting" data-from="top" aria-label="Add listing"><i aria-hidden="true">${PLUS}</i><span class="long">Add listing</span><span class="short">Add</span></button>
       <div class="who">${ESTIMATE_LINK}<span class="name small muted">${esc(S.profile?.full_name || S.user.email)}</span><button class="btn sm" data-tab="account" ${S.tab === 'account' ? 'aria-current="page"' : ''}>Account</button><button class="btn sm" data-act="signout">Sign out</button></div>
     </div>`;
@@ -825,7 +860,7 @@ function render() {
     app.querySelector('header.top').innerHTML = header;
   } else {
     app.innerHTML = `<header class="top">${header}</header>
-      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView, account: accountView })[S.tab]()}</div></main>`;
+      <main><div class="wrap">${({ today: todayView, requests: requestsView, calendar: calendarView, places: placesView, earnings: earningsView, account: accountView, manager: managerView })[S.tab]()}</div></main>`;
   }
   enhanceAddress();
   inlinePanel();
@@ -952,7 +987,7 @@ function todayView() {
       : S.imports.length ? `<div class="callout ok"><div class="big">No double bookings</div><div class="small">Everyspace checks every connected calendar every 15 minutes.</div></div>`
       // nothing connected yet: nothing is being checked, so a green "no double bookings" would be a promise we can't keep
       : `<div class="callout" data-nocal><div class="big">No calendars connected yet</div><div class="small">Everyspace can only stop double bookings once each site's calendar is connected. Open a space on Listings to connect one.</div></div>`}
-    <div class="stack" style="margin-top:12px">${syncBanners()}</div>
+    <div class="stack" style="margin-top:12px">${syncBanners()}${unanswered() ? `<div class="callout warn small" data-msgs-waiting>${unanswered() === 1 ? 'A guest message has' : `${unanswered()} guest messages have`} no reply from you yet. <a href="#" data-tab="requests">Open the Inbox</a></div>` : ''}</div>
     <div style="margin-top:12px">${cutNote('Today')}</div>
 
     ${reservationsHtml()}
@@ -1085,11 +1120,12 @@ function requestsView() {
   const open = S.holds.filter((h) => ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > Date.now());
   const past = S.holds.filter((h) => !open.includes(h));
   return `
-    <div class="section-title"><div><h1>Requests</h1><p class="muted small" style="margin:4px 0 0">Got a request on a request-to-book site? Add it here before accepting. Everyspace holds the dates and tells you when it's safe.</p></div><button class="btn primary" data-act="newreq">New request</button></div>
+    <div class="section-title"><div><h1>Inbox</h1><p class="muted small" style="margin:4px 0 0">Booking requests and guest messages, for every space. Everyspace never sends a message or accepts a booking on another site: you do that there.</p></div><div class="row"><button class="btn" data-act="addmsg">Add a guest message</button><button class="btn primary" data-act="newreq">New request</button></div></div>
     ${verdictCard(S.verdict)}
-    <div class="section-title"><h2>Open</h2></div>
-    ${open.length ? `<div class="list">${open.map(holdRow).join('')}</div>` : '<div class="card flat empty">No open requests.</div>'}
-    ${past.length ? `<div class="section-title"><h2>Earlier</h2></div><div class="list">${past.slice(0, 20).map(holdRow).join('')}</div>` : ''}
+    <div class="section-title"><div><h2>Booking requests</h2><p class="muted small" style="margin:4px 0 0">Got a request on a request-to-book site? Add it here before accepting. Everyspace holds the dates and tells you when it's safe.</p></div></div>
+    ${open.length ? `<div class="list" aria-label="Open requests">${open.map(holdRow).join('')}</div>` : '<div class="card flat empty">No open requests.</div>'}
+    ${messagesHtml()}
+    ${past.length ? `<div class="section-title"><h2>Earlier requests</h2></div><div class="list">${past.slice(0, 20).map(holdRow).join('')}</div>` : ''}
     <details class="more" style="margin-top:22px"><summary>How this keeps double bookings from happening</summary>
       <div class="steps" style="margin-top:12px">
         <div class="step"><h4>One site books instantly</h4><div class="small muted">For each space, only one site (usually Airbnb) has Instant Book on. Every other site is set to request-to-book.</div></div>
@@ -1140,8 +1176,8 @@ function monthView() {
   };
   for (const r of S.reservations) if (fam.has(r.space_id)) { if (r.kind === 'booking') add(isHourly(r) ? 'p' : 'b', r, siteName(r.channel) + (isHourly(r) ? ` ${timeRange(r.starts_at, r.ends_at, tz)}` : '')); }
   for (const h of S.holds) if (fam.has(h.space_id) && ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now) add('h', h, 'Request held');
-  for (const r of S.reservations) if (fam.has(r.space_id) && r.kind !== 'booking') add('k', r, 'Closed');
-  const rank = { b: 0, p: 0, h: 1, k: 2 };
+  for (const r of S.reservations) if (fam.has(r.space_id) && r.kind !== 'booking') add(r.kind === 'owner_block' ? 'o' : 'k', r, r.kind === 'owner_block' ? 'Kept for you' : 'Closed');
+  const rank = { b: 0, p: 0, h: 1, k: 2, o: 2 };
   items.sort((p, q) => rank[p.kind] - rank[q.kind] || p.a - q.a);
   const lanes = []; // each lane holds bars that do not share a day
   for (const it of items) { let l = 0; while (lanes[l]?.some((o) => o.from <= it.to && o.to >= it.from)) l++; (lanes[l] ??= []).push(it); it.lane = l; }
@@ -1159,7 +1195,7 @@ function monthView() {
     const bars = items.filter((it) => it.lane < MONTH_LANES && it.from <= first + 6 && it.to >= first).map((it) => {
       const from = Math.max(it.from, first, 0), to = Math.min(it.to, first + 6, count - 1);
       const cls = ['mbar', it.kind, from === it.from && it.opens ? 's' : '', to === it.to && it.closes ? 'e' : ''].filter(Boolean).join(' ');
-      const tip = it.kind === 'k' ? `Closed: ${when(it.row.starts_at, it.row.ends_at, it.row.all_day, tz)}` : `${it.text}: ${when(it.row.starts_at, it.row.ends_at, it.row.all_day, tz)}`;
+      const tip = it.kind === 'k' ? `Closed: ${when(it.row.starts_at, it.row.ends_at, it.row.all_day, tz)}` : it.kind === 'o' ? `Kept for you: ${keptWhen(it.row)}` : `${it.text}: ${when(it.row.starts_at, it.row.ends_at, it.row.all_day, tz)}`;
       return `<div class="${cls}" aria-hidden="true" data-kind="${it.kind}" data-from="${days[from]}" data-to="${days[to]}" ${it.row.channel ? `data-site="${esc(it.row.channel)}"` : ''} style="grid-column:${from - first + 1} / ${to - first + 2};grid-row:${it.lane + 2};${it.kind === 'b' || it.kind === 'p' ? siteVar(it.row.channel) : ''}" title="${esc(tip)}">${esc(it.text)}</div>`;
     }).join('');
     return `<div class="week">${cells}${bars}</div>`;
@@ -1174,6 +1210,7 @@ function monthView() {
         <button class="btn sm" data-act="calnext" aria-label="Next month">${arrow('m9.5 6 6 6-6 6')}</button><button class="btn sm" data-act="caltoday">Today</button></div></div>
     <div class="mcal" role="group" aria-label="${esc(`${monthName(ym)}, ${s.title}`)}" style="--lanes:${shownLanes}"><div class="wds" aria-hidden="true">${WEEKDAYS.map((w) => `<div>${w}</div>`).join('')}</div>${grid}</div>
     <div class="legend"><span><i style="background:repeating-linear-gradient(135deg,var(--line),var(--line) 3px,var(--surface-2) 3px,var(--surface-2) 6px)"></i>Closed</span>
+      <span><i class="o"></i>Kept for you</span>
       <span><i style="outline:2px dashed var(--warn);outline-offset:-2px;background:var(--warn-soft)"></i>Request held</span>
       <span><i style="outline:2px solid var(--bad);outline-offset:-2px;background:var(--surface-2)"></i>Double booked</span>
       <span>Days are in ${esc(tz.replace(/_/g, ' '))} time.</span></div></div>`;
@@ -1205,6 +1242,7 @@ function calendarView() {
     <div class="stack" style="margin-bottom:14px">${syncBanners()}</div>
     ${cutNote('the calendar')}
     ${monthView()}
+    ${ownerHoldsHtml(calSpace())}
     <div class="section-title"><div><h2>All listings</h2><p class="muted small" style="margin:4px 0 0">Next ${N} days across every site. A booking on the whole home also shows on the rooms inside it.</p></div></div>
     ${byProp}
     <div class="legend">${used.map((c) => `<span><i style="background:var(--s-${c in { airbnb: 1, vrbo: 1, booking_com: 1, expedia: 1, swimply: 1, peerspace: 1, neighbor: 1, direct: 1, everyspace: 1 } ? c : 'other'})"></i>${siteName(c)}</span>`).join('')}
@@ -1213,7 +1251,7 @@ function calendarView() {
       <span><i style="outline:2px dashed var(--warn);outline-offset:-2px;background:var(--surface-2)"></i>Request held</span>
       <span><i style="outline:2px solid var(--bad);outline-offset:-2px;background:var(--surface-2)"></i>Double booked</span></div>
     <div class="section-title"><h2>Upcoming</h2></div>
-    ${list.length ? `<div class="list">${list.map((r) => `<div class="item"><span class="site" style="${siteVar(r.channel)}">${siteName(r.channel)}</span><div class="grow"><div style="font-weight:600">${esc(when(r.starts_at, r.ends_at, r.all_day, tzOf(r.space_id)))}</div><div class="small muted">${esc(spaceTitle(r.space_id))}${r.guest_name ? ` · ${esc(r.guest_name)}` : ''}</div></div><span class="chip ${r.kind === 'booking' ? 'accent' : ''}">${r.kind === 'booking' ? 'Booking' : 'Closed'}</span></div>`).join('')}</div>` : '<div class="card flat empty">Nothing booked yet.</div>'}`;
+    ${list.length ? `<div class="list">${list.map((r) => `<div class="item"><span class="site" style="${siteVar(r.channel)}">${siteName(r.channel)}</span><div class="grow"><div style="font-weight:600">${esc(when(r.starts_at, r.ends_at, r.all_day, tzOf(r.space_id)))}</div><div class="small muted">${esc(spaceTitle(r.space_id))}${r.guest_name ? ` · ${esc(r.guest_name)}` : ''}</div></div><span class="chip ${r.kind === 'booking' ? 'accent' : ''}">${r.kind === 'booking' ? 'Booking' : r.kind === 'owner_block' ? 'Kept for you' : 'Closed'}</span></div>`).join('')}</div>` : '<div class="card flat empty">Nothing booked yet.</div>'}`;
 }
 
 function placesView() {
@@ -1363,23 +1401,27 @@ function aiPanel() {
   </section>`;
 }
 function accountView() {
-  if (AI_UI && !S.ai) loadAi().then(() => { if (S.tab === 'account') render(); }).catch(() => {});
   return `<div class="section-title"><h1>Account</h1></div>
     <div class="card"><div class="small muted">Signed in as</div><div>${esc(S.user.email)}</div></div>
-    ${aiPanel()}
+    ${AI_UI ? `<section class="card" style="margin-top:14px" id="ai-link"><h2>AI manager</h2><p class="small">What it may do, what waits for your approval, the activity log and the pause switch are on the Manager tab.</p><button class="btn sm" data-tab="manager">Open the Manager</button></section>` : ''}
     <section class="card" style="margin-top:14px" id="delete-account"><h2>Delete my account</h2>
-      <p class="small">This deletes your account and everything in it: places, spaces, listings, calendar links, reservations, requests and alerts. It can't be undone.</p>
+      <p class="small">This deletes your account and everything in it: places, spaces, listings, calendar links, reservations, requests, guest messages, prices, expenses, payouts and alerts. It can't be undone.</p>
       <p class="small muted">It does not cancel anything on Airbnb, Vrbo or other sites. Calendar links you gave them stop working.</p>
       <button class="btn danger" data-act="delaccount">Delete my account…</button></section>`;
+}
+// The AI manager's own tab: permissions (never / ask me / allowed up to a limit), the approval queue, the activity log and the pause.
+function managerView() {
+  if (AI_UI && !S.ai) loadAi().then(() => { if (S.tab === 'manager') render(); }).catch(() => {});
+  return `<div class="section-title"><div><h1>Manager</h1><p class="muted small" style="margin:4px 0 0">What the AI manager may do for you, what waits for your approval, and everything it did. Its reply drafts also show in the Inbox, and its price suggestions under Money → Prices.</p></div></div>${aiPanel()}`;
 }
 async function aiCheck() {
   const m = await aiMod();
   const ids = S.spaces.map((x) => x.id);
-  const [msgs, prices] = await Promise.all([
-    ids.length ? sb.from('communications').select('id, space_id, direction, created_at').in('space_id', ids).order('created_at').limit(500) : { data: [] },
-    ids.length ? sb.from('pricing_rules').select('space_id, unit, amount_cents, rule_type').in('space_id', ids).eq('rule_type', 'base') : { data: [] },
-  ]);
-  const list = m.proposeActions({ now: new Date().toISOString(), spaces: S.spaces, holds: S.holds, reservations: S.reservations, messages: msgs.error ? [] : msgs.data, prices: prices.error ? [] : prices.data });
+  // the rows the screens already loaded; a table that is not there gives the rules nothing to work from
+  const comms = S.ops?.comms?.rows ?? [], rules = S.ops?.prices?.rows ?? [];
+  const messages = MODS.ops ? MODS.ops.managerMessages(comms.filter((x) => ids.includes(x.space_id))) : [];
+  const prices = MODS.ops ? MODS.ops.latestBasePrices(rules.filter((x) => ids.includes(x.space_id))) : [];
+  const list = m.proposeActions({ now: new Date().toISOString(), spaces: S.spaces, holds: S.holds, reservations: S.reservations, messages, prices });
   let fresh = 0;
   for (const p of list) {
     const { data, error } = await sb.rpc('agent_propose', { p_action: p.action, p_space: p.space_id, p_payload: p.payload, p_reason: p.reason, p_figures: p.figures, p_key: p.key });
@@ -1389,19 +1431,404 @@ async function aiCheck() {
   return fresh;
 }
 
+// ------------------------------------------------------------------ owner screens: guest messages, Money (earnings, expenses, prices), dates kept for the owner
+// Their tables come from database updates that may not be applied where this page runs. A table (or column) that is not there is
+// shown as "isn't switched on yet", and nothing is written.
+const isMissing = (e) => /does not exist|schema cache|PGRST20\d|42P01|42703/.test(`${e?.code ?? ''} ${e?.message ?? ''}`) || e?.status === 404;
+const offYet = (what) => `<div class="callout small" data-off>${esc(what)} isn't switched on for Everyspace yet. Nothing was changed.</div>`;
+async function loadOps() {
+  const q = async (p) => {
+    try { const r = await p; if (!r.error) return { rows: r.data ?? [] }; return isMissing(r.error) ? { missing: true } : { error: prettyError(r.error.message) }; }
+    catch (e) { return { error: e?.message || 'Something went wrong.' }; }
+  };
+  const [comms, prices, expenses, payouts] = await Promise.all([
+    q(sb.from('communications').select('id, space_id, channel_key, direction, body, status, reply_to, guest_label, sent_at, created_at').order('created_at', { ascending: false }).limit(500)),
+    q(sb.from('pricing_rules').select('id, space_id, channel_key, rule_type, unit, amount_cents, starts_on, ends_on, set_by, note, created_at').order('created_at', { ascending: false }).limit(1000)),
+    q(sb.from('expenses').select('id, property_id, space_id, category, amount_cents, incurred_on, note, created_at').order('incurred_on', { ascending: false }).limit(2000)),
+    q(sb.from('revenue_entries').select('id, property_id, space_id, channel_key, gross_cents, platform_fee_cents, cleaning_cents, tax_cents, net_cents, earned_on, source, created_at').order('earned_on', { ascending: false }).limit(2000)),
+  ]);
+  S.ops = { comms, prices, expenses, payouts };
+}
+const opsRows = (k) => S.ops?.[k]?.rows ?? null; // null: not loaded, not switched on, or could not be read
+// guest messages with no reply from the host yet (a draft is not a reply), for the dot on Inbox and the note on Today
+function unanswered() {
+  const rows = opsRows('comms'); if (!rows || !MODS.ops) return 0;
+  return MODS.ops.inboxThreads(rows.filter((m) => S.spaces.some((s) => s.id === m.space_id))).filter((t) => t.state !== 'answered').length;
+}
+// the AI manager's waiting suggestions of one kind (only where its panel is switched on and its data loaded)
+const aiWaiting = (action, pred = () => true) => (S.ai?.proposals ?? []).filter((p) => p.action === action && p.status === 'pending' && Date.parse(p.expires_at) > Date.now() && pred(p));
+const shortDay = (iso, tz) => new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(iso));
+const dayTime = (iso, tz) => new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso));
+const spaceOptions = (selected) => S.properties.map((p) => `<optgroup label="${esc(p.title)}">${placeSpaces(p.id).map((s) => `<option value="${esc(s.id)}" ${s.id === selected ? 'selected' : ''}>${esc(s.title)}</option>`).join('')}</optgroup>`).join('');
+const siteOptions = (selected, blank = '') => `${blank ? `<option value="">${esc(blank)}</option>` : ''}${SITE_GROUPS.map(([g, cs]) => `<optgroup label="${esc(g)}">${cs.map((c) => `<option value="${c}" ${c === selected ? 'selected' : ''}>${esc(c === 'direct' ? 'Direct (text, email, a friend)' : SITES[c])}</option>`).join('')}</optgroup>`).join('')}`;
+const firstSite = (spaceId) => S.listings.find((l) => l.space_id === spaceId && liveListing(l))?.channel ?? 'airbnb';
+function download(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+// ---- Inbox: guest messages. The host adds what a guest wrote on a site; replies are kept as drafts, or marked as sent by the host there.
+const THREAD_STATE = { needs_reply: ['warn', 'Needs a reply'], draft: ['accent', 'Draft saved, not sent'], answered: ['ok', 'You replied'] };
+function messagesHtml() {
+  const c = S.ops?.comms;
+  const head = `<div class="section-title"><div><h2 id="msgs-h">Guest messages</h2><p class="muted small" style="margin:4px 0 0">Add what a guest wrote to you on a site, keep your reply here, and mark it once you have sent it there yourself.</p></div></div>`;
+  if (!c || (c.rows && !MODS.ops)) return `${head}<p class="small muted" role="status">Loading…</p>`;
+  if (c.missing) return head + offYet('Keeping guest messages');
+  if (c.error) return `${head}<div class="callout bad small">${esc(c.error)}</div>`;
+  const threads = MODS.ops.inboxThreads(c.rows.filter((m) => S.spaces.some((s) => s.id === m.space_id)));
+  if (!threads.length) return `${head}<div class="card flat empty" data-msgs-empty>No guest messages yet. When a guest writes to you on Airbnb, Vrbo or anywhere else, add it with “Add a guest message”. Everyspace cannot read other sites' inboxes.</div>`;
+  return `${head}<div data-threads aria-labelledby="msgs-h">${threads.map(threadHtml).join('')}</div>`;
+}
+function threadHtml(t) {
+  const m = t.message, tz = tzOf(m.space_id), [tone, label] = THREAD_STATE[t.state];
+  const site = m.channel_key ? (m.channel_key === 'direct' ? 'directly' : siteName(m.channel_key)) : 'the site';
+  const on = m.channel_key === 'direct' ? 'myself' : `on ${site} myself`;
+  const sent = t.replies.filter((r) => r.status === 'sent_elsewhere');
+  const draft = [...t.replies].reverse().find((r) => r.status === 'draft');
+  const id = esc(m.id);
+  return `<article class="thread" id="msg-${id}" data-thread="${id}" data-state="${t.state}" aria-labelledby="msg-h-${id}">
+    <div class="meta"><span class="chip ${tone}">${label}</span>${m.channel_key ? `<span class="site" style="${siteVar(m.channel_key)}">${esc(siteName(m.channel_key))}</span>` : ''}<span>${esc(spaceTitle(m.space_id))}</span><span>Received ${esc(dayTime(m.sent_at, tz))}</span></div>
+    <h3 id="msg-h-${id}" style="margin-top:8px">${esc(m.guest_label || 'A guest')}</h3>
+    <blockquote data-body>${esc(m.body)}</blockquote>
+    ${sent.map((r) => `<div class="reply" data-reply="${esc(r.id)}"><div class="tiny muted">You sent this ${esc(m.channel_key === 'direct' ? 'yourself' : `on ${site} yourself`)}, ${esc(dayTime(r.sent_at, tz))}. Everyspace sent nothing.</div>${esc(r.body)}</div>`).join('')}
+    ${aiWaiting('reply_draft', (p) => p.payload?.message_id === m.id).map((p) => `<div class="suggested" data-ai-reply="${esc(p.id)}"><div class="small"><b>The AI manager suggests a reply.</b> Approving saves it here as a draft. Nothing is sent.</div>
+      <div style="margin-top:6px;white-space:pre-wrap">${esc(p.payload?.text ?? '')}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="aidecide" data-id="${esc(p.id)}" data-v="yes">Approve as a draft</button><button class="btn sm" data-act="aidecide" data-id="${esc(p.id)}" data-v="no">Reject</button></div></div>`).join('')}
+    <form class="rform" data-form="reply" data-msg="${id}" ${draft ? `data-draft="${esc(draft.id)}"` : ''} novalidate>
+      <label class="f">${draft ? 'Your draft reply (not sent)' : sent.length ? 'Another reply' : 'Your reply'}<textarea name="body" maxlength="20000">${esc(draft?.body ?? '')}</textarea></label>
+      <div class="row"><button class="btn sm primary" type="submit" value="draft">Save draft</button><button class="btn sm" type="submit" value="sent">I sent this ${esc(on)}</button><button class="btn sm" type="button" data-act="copyreply">Copy</button>${draft ? `<button class="btn sm ghost danger" type="button" data-act="deldraft" data-id="${esc(draft.id)}">Delete draft</button>` : ''}</div>
+      <p class="tiny muted" style="margin:0" data-nosend>Everyspace does not send replies. Copy it, send it ${esc(m.channel_key === 'direct' ? 'yourself' : `on ${site}`)}, then press “I sent this…”.</p>
+      <p class="small" role="alert" data-reply-msg style="margin:0;color:var(--bad)"></p>
+    </form>
+    <div class="row" style="margin-top:6px"><button class="btn sm ghost danger" data-act="delmsg" data-id="${id}">Remove this message</button></div>
+  </article>`;
+}
+function addMessageDialog() {
+  if (!S.spaces.length) { toast('First add a place and what you rent there (Listings).', true); return; }
+  if (!opsRows('comms')) { toast(S.ops?.comms?.missing ? "Keeping guest messages isn't switched on for Everyspace yet. Nothing was changed." : 'Guest messages could not be loaded. Try again in a minute.', true); return; }
+  const first = S.spaces[0].id, today = localDay(Date.now(), tzOf(first));
+  openDialog(`<form method="dialog" data-form="addmsg" novalidate>
+    <div class="dh"><h2>Add a guest message</h2><p class="small muted" style="margin:4px 0 0">Paste what a guest wrote to you. Everyspace keeps it with the space; it cannot read other sites' inboxes and never sends anything.</p></div>
+    <div class="db stack">
+      <label class="f">Space<select name="space_id" required data-act="msgspace">${spaceOptions(first)}</select></label>
+      <label class="f">Where it came from<select name="channel">${siteOptions(firstSite(first))}</select></label>
+      <label class="f">Guest <span class="muted" style="font-weight:400">(optional: a first name or how you know them)</span><input type="text" name="guest" maxlength="80" autocomplete="off"></label>
+      <label class="f">Received on<input type="date" name="day" value="${today}" max="${today}" required></label>
+      <label class="f">Message<textarea name="body" maxlength="20000" required></textarea></label>
+      <p class="small" id="msgMsg" role="alert" style="margin:0;color:var(--bad)"></p>
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add message</button></div></form>`);
+}
+
+// ---- Calendar: dates the owner keeps for themselves (create_booking kind owner_block), and what the booking check says for this listing
+function keptWhen(r) {
+  const tz = tzOf(r.space_id), a = localDay(Date.parse(r.starts_at), tz), b = addDays(localDay(Date.parse(r.ends_at), tz), -1);
+  const f = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return a >= b ? f(a) : `${f(a)} – ${f(b)}`;
+}
+function ownerHoldsHtml(s) {
+  if (!s) return '';
+  const now = Date.now(), fam = related(s.id);
+  const mine = S.reservations.filter((r) => r.space_id === s.id && r.kind === 'owner_block' && Date.parse(r.ends_at) > now);
+  const held = S.holds.filter((h) => fam.has(h.space_id) && ['holding', 'safe'].includes(h.status) && Date.parse(h.expires_at) > now);
+  const clashes = S.conflicts.filter((c) => fam.has(c.space_id));
+  const tz = tzOf(s.id);
+  return `<section class="card" id="keep" style="margin-bottom:14px" aria-labelledby="keep-h">
+    <div class="section-title" style="margin-top:0"><div><h2 id="keep-h">Dates you keep for yourself</h2><p class="small muted" style="margin:4px 0 0">For “${esc(s.title)}”. Everyspace checks the bookings it has from every connected calendar first. The Everyspace link your sites read shows these dates as busy; on a site that does not read it, close the dates there too.</p></div>
+      <button class="btn primary" data-act="keepdates" data-id="${esc(s.id)}">Keep dates for myself</button></div>
+    ${mine.length ? `<div class="list">${mine.map((r) => `<div class="item" data-owner-hold="${esc(r.id)}"><span class="chip accent">Kept for you</span><div class="grow"><div style="font-weight:600">${esc(keptWhen(r))}</div>${r.summary ? `<div class="small muted">${esc(r.summary)}</div>` : ''}</div><button class="btn sm ghost danger" data-act="unkeep" data-id="${esc(r.id)}">Remove</button></div>`).join('')}</div>`
+      : '<p class="small muted" style="margin:0" data-kept-none>No dates kept for yourself.</p>'}
+    ${clashes.length ? `<div class="callout bad small" style="margin-top:12px" data-cal-conflicts><b>Double booked:</b> ${clashes.map((c) => `${esc(siteName(c.a?.channel))} ${esc(when(c.a?.starts_at, c.a?.ends_at, c.a?.all_day, tz))} overlaps ${esc(siteName(c.b?.channel))} ${esc(when(c.b?.starts_at, c.b?.ends_at, c.b?.all_day, tz))}`).join('; ')}. Contact one guest now and help them rebook.</div>` : ''}
+    <h3 style="margin-top:16px">Requests and what the booking check says</h3>
+    ${held.length ? `<div class="list" style="margin-top:8px" data-guard-list>${held.map(holdRow).join('')}</div>` : '<p class="small muted" style="margin:6px 0 0">No requests are held for this listing.</p>'}
+  </section>`;
+}
+function keepDatesDialog(spaceId) {
+  const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
+  const today = localDay(Date.now(), tzOf(s.id));
+  openDialog(`<form method="dialog" data-form="keep" data-space="${esc(s.id)}" novalidate>
+    <div class="dh"><h2>Keep dates for myself</h2><p class="small muted" style="margin:4px 0 0">“${esc(s.title)}” is not offered on these days. Nothing is changed on other sites.</p></div>
+    <div class="db stack">
+      <div class="fields"><label class="f">First day<input type="date" name="from" value="${today}" min="${today}" required></label><label class="f">Last day<input type="date" name="to" value="${addDays(today, 1)}" min="${today}" required></label></div>
+      <label class="f">Note <span class="muted" style="font-weight:400">(optional, only you see it)</span><input type="text" name="note" maxlength="120" autocomplete="off"></label>
+      <div class="callout small" id="keepCheck" role="status" aria-live="polite">Checking the bookings Everyspace has for these days…</div>
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit" disabled>Keep these dates</button></div></form>`);
+  keepCheck();
+}
+function keepRange(f) {
+  const from = f.elements.from.value, to = f.elements.to.value, tz = tzOf(f.dataset.space);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || to < from) return null;
+  return { starts: new Date(zoned(from, '00:00', tz)).toISOString(), ends: new Date(zoned(addDays(to, 1), '00:00', tz)).toISOString() };
+}
+const conflictText = (rows) => MODS.ops ? MODS.ops.conflictWords(rows, { reservations: S.reservations, holds: S.holds, siteName, when: (r) => (r.kind === 'owner_block' ? keptWhen(r) : when(r.starts_at, r.ends_at, r.all_day, tzOf(r.space_id))) }) : [];
+async function keepCheck() {
+  const f = dlg().querySelector('form[data-form="keep"]'); if (!f) return;
+  const out = f.querySelector('#keepCheck'), btn = f.querySelector('button[type=submit]');
+  const say = (tone, html, ok) => { out.className = `callout small ${tone}`.trim(); out.innerHTML = html; btn.disabled = !ok; };
+  const range = keepRange(f);
+  if (!range) return say('warn', 'The last day can’t be before the first day.', false);
+  const n = (keepCheck.n = (keepCheck.n ?? 0) + 1);
+  say('', 'Checking the bookings Everyspace has for these days…', false);
+  await loadMods();
+  const { data, error } = await sb.rpc('availability_conflicts', { p_space: f.dataset.space, p_starts: range.starts, p_ends: range.ends });
+  if (n !== keepCheck.n || !f.isConnected) return;
+  if (error) {
+    if (isAuthError(error)) { closeDialog(); await endSession(); return; }
+    if (isMissing(error)) { f.dataset.off = '1'; return say('', "Keeping dates for yourself isn't switched on for Everyspace yet. Nothing was changed.", false); }
+    return say('bad', esc(prettyError(error.message)), false);
+  }
+  if (!data?.length) return say('ok', '<b>Free.</b> Nothing Everyspace knows of is booked or held then (as of the last calendar sync). Keeping these days refuses new requests for them.', true);
+  return say('bad', `<b>Not free.</b> ${conflictText(data).map(esc).join(' ')}`, false);
+}
+
+// ---- Money: Earnings (from the owner's own entries), Expenses, Prices
+const MONEY_PARTS = [['earnings', 'Earnings'], ['expenses', 'Expenses'], ['prices', 'Prices']];
+const fmtMonth = (p) => new Date(`${p.slice(0, 7)}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 function earningsView() {
+  const part = MONEY_PARTS.some(([k]) => k === S.money) ? S.money : 'earnings';
+  const sub = { earnings: 'What you earned and spent, per space and month, from your own entries.', expenses: 'What each place and space costs you. Entered by you.', prices: 'Your price for each space, with listed asking prices for comparison where Everyspace has them.' }[part];
+  return `<div class="section-title"><div><h1>Money</h1><p class="muted small" style="margin:4px 0 0">${sub}</p></div></div>
+    <div class="seg subnav" role="group" aria-label="Money">${MONEY_PARTS.map(([k, l]) => `<button data-act="money" data-v="${k}" aria-pressed="${k === part}">${l}</button>`).join('')}</div>
+    <div data-money="${part}">${({ earnings: earningsPart, expenses: expensesPart, prices: pricesPart })[part]()}</div>`;
+}
+const opsState = (k, what) => { const x = S.ops?.[k]; if (!x || (x.rows && !MODS.ops)) return '<p class="small muted" role="status">Loading…</p>'; if (x.missing) return offYet(what); if (x.error) return `<div class="callout bad small">${esc(x.error)}</div>`; return ''; };
+function earningsPart() {
+  const wait = opsState('payouts', 'Entering payouts') || opsState('expenses', 'Entering expenses');
+  let mine = wait;
+  if (!wait) {
+    const sum = MODS.ops.earningsSummary({ payouts: opsRows('payouts'), expenses: opsRows('expenses'), spaces: S.spaces, properties: S.properties });
+    const pay = opsRows('payouts');
+    mine = `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addpayout">Add a payout</button><button class="btn" data-act="pastecsv" data-kind="payouts">Paste payouts (CSV)</button>${sum.length ? '<button class="btn" data-act="exportcsv" data-kind="totals">Download totals (CSV)</button><button class="btn" data-act="exportcsv" data-kind="entries">Download entries (CSV)</button>' : ''}</div>
+      ${sum.length ? sum.map(monthHtml).join('') : '<div class="card flat empty" data-money-empty>Nothing entered yet. Add what each site paid you (from its payout or transaction report) and your costs under Expenses; the totals per space and month appear here.</div>'}
+      ${pay.length ? `<details class="more" style="margin-top:14px" data-payout-list><summary>Payouts you entered (${pay.length})</summary><div class="list" style="margin-top:8px">${pay.map((r) => `<div class="item" data-payout="${esc(r.id)}"><div class="grow small"><b>${esc(shortDay(`${r.earned_on}T12:00:00Z`, 'UTC'))} · ${esc(r.space_id ? spaceTitle(r.space_id) : 'Whole place')}</b>${r.channel_key ? `${esc(siteName(r.channel_key))} · ` : ''}gross ${money(r.gross_cents)}, site fee ${money(r.platform_fee_cents)}, cleaning ${money(r.cleaning_cents)}, tax ${money(r.tax_cents)}${r.source === 'csv' ? ' · from a pasted CSV' : ''}</div><span class="small" style="font-weight:700">net ${money(r.net_cents ?? (r.gross_cents - r.platform_fee_cents - r.cleaning_cents - r.tax_cents))}</span><button class="btn sm ghost danger" data-act="delpayout" data-id="${esc(r.id)}">Remove</button></div>`).join('')}</div></details>` : ''}`;
+  }
+  return `<div class="callout" data-nopayout style="margin-bottom:14px"><div class="big">From your own entries</div><div class="small">Calendar links carry dates, not payouts, so Everyspace does not know what a stay paid. Every figure here comes from the payouts and expenses you enter; nothing is estimated.</div></div>
+    ${mine}
+    <div class="section-title" style="margin-top:30px"><h2>Everyspace's fee</h2><span class="small muted">Finished stays are added once a day.</span></div>
+    ${ledgerHtml()}`;
+}
+function monthHtml(m) {
+  const k = (label, v, extra = '') => `<div class="card flat"><div class="small muted">${label}</div><div class="kpi" ${extra}>${money(v)}</div></div>`;
+  return `<section class="mmonth" data-month="${esc(m.month)}" aria-labelledby="m-${esc(m.month)}" style="margin-top:18px"><h2 id="m-${esc(m.month)}" style="margin-bottom:10px">${fmtMonth(m.month)}</h2>
+    <div class="money-kpis">${k('Gross', m.total.gross)}${k('Site fees', m.total.siteFees)}${k('Cleaning and tax passed on', m.total.passedOn)}${k('Your expenses', m.total.expenses)}${k('Net', m.total.net, 'data-net')}</div>
+    <div class="list" style="margin-top:10px">${m.rows.map((r) => `<div class="item mrow" data-mrow="${esc(r.key)}"><div class="grow small"><b>${esc(r.label)}</b>gross ${money(r.gross)} · site fees ${money(r.siteFees)} · cleaning and tax ${money(r.passedOn)} · expenses ${money(r.expenses)}</div><span class="net">net ${money(r.net)}</span></div>`).join('')}</div></section>`;
+}
+function ledgerHtml() {
   const months = new Map();
   for (const r of S.ledger) { const m = months.get(r.period) ?? { gross: 0, attributed: 0, fee: 0, rows: [] }; m.gross += r.gross_cents; if (r.attributed) m.attributed += r.gross_cents; m.fee += r.fee_cents; m.rows.push(r); months.set(r.period, m); }
-  const fmtMonth = (p) => new Date(`${p}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  return `<div class="section-title"><div><h1>Earnings</h1><p class="muted small" style="margin:4px 0 0">Finished stays are added once a day.</p></div></div>
-    <div class="callout"><div class="big">How Everyspace gets paid</div>
+  return `<div class="callout"><div class="big">How Everyspace gets paid</div>
       <div class="small">Only on money Everyspace brings you: spaces or sites it added for you, and bookings through Everyspace. Never on Airbnb bookings you already had. Each month it's 10% until the fee reaches $30, then 3% on the rest. For example, $1,000 of extra bookings in a month comes to $51. No monthly fee.</div></div>
-    ${months.size ? [...months].map(([p, m]) => `<div class="section-title"><h2>${fmtMonth(p)}</h2><span class="small muted">Everyspace fee ${money(m.fee)}</span></div>
+    ${months.size ? [...months].map(([p, m]) => `<div class="section-title"><h3>${fmtMonth(p)}</h3><span class="small muted">Everyspace fee ${money(m.fee)}</span></div>
       <div class="grid2"><div class="card flat"><div class="small muted">Total from finished stays</div><div class="kpi">${money(m.gross)}</div></div>
         <div class="card flat"><div class="small muted">Extra, brought in by Everyspace</div><div class="kpi">${money(m.attributed)}</div></div>
         <div class="card flat"><div class="small muted">You keep</div><div class="kpi">${money(m.gross - m.fee)}</div></div></div>
       <div class="list" style="margin-top:12px">${m.rows.map((r) => `<div class="item"><span class="site" style="${siteVar(r.reservation?.channel)}">${siteName(r.reservation?.channel)}</span><div class="grow small">${esc(spaceTitle(r.reservation?.space_id))} · ${esc(r.reservation ? when(r.reservation.starts_at, r.reservation.ends_at, true, tzOf(r.reservation.space_id)) : '')}</div><span class="small">${money(r.gross_cents)}</span>${r.attributed ? `<span class="chip accent">fee ${money(r.fee_cents)}</span>` : '<span class="chip">no fee</span>'}</div>`).join('')}</div>`).join('')
-      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet. Calendar links carry dates, not prices, so a stay only appears here once its payout is known.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
+      : `<div class="blank" style="margin-top:14px">${ART.earnings}<p>No finished stays with a known payout yet, so no Everyspace fee. Calendar links carry dates, not prices, so a stay only appears here once its payout is known. The payouts you enter above are your own record and are not charged a fee.</p></div>`}${S.cut.ledger ? '<div class="callout warn small" data-cut="ledger" style="margin-top:14px">Only the most recent 1,000 earnings rows are loaded, so older months may be incomplete.</div>' : ''}`;
+}
+function expensesPart() {
+  const wait = opsState('expenses', 'Entering expenses'); if (wait) return wait;
+  const rows = opsRows('expenses'), cat = Object.fromEntries(MODS.ops.EXPENSE_CATEGORIES);
+  const total = rows.reduce((t, r) => t + Number(r.amount_cents), 0);
+  const forWhat = (r) => (r.space_id ? `${esc(spaceTitle(r.space_id))}` : `Whole place: ${esc(S.properties.find((p) => p.id === r.property_id)?.title ?? 'a removed place')}`);
+  return `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addexpense">Add an expense</button><button class="btn" data-act="pastecsv" data-kind="expenses">Paste expenses (CSV)</button></div>
+    ${rows.length ? `<p class="small" data-expense-total>${rows.length} ${rows.length === 1 ? 'expense' : 'expenses'} entered, ${money(total)} in all. They count against each space's earnings, month by month.</p>
+      <div class="list" data-expenses>${rows.map((r) => `<div class="item" data-expense="${esc(r.id)}"><div class="grow small"><b>${esc(shortDay(`${r.incurred_on}T12:00:00Z`, 'UTC'))} · ${esc(cat[r.category] ?? r.category)}</b>${forWhat(r)}${r.note ? ` · ${esc(r.note)}` : ''}</div><span class="small" style="font-weight:700">${money(r.amount_cents)}</span><button class="btn sm ghost danger" data-act="delexpense" data-id="${esc(r.id)}">Remove</button></div>`).join('')}</div>`
+      : '<div class="card flat empty" data-expenses-empty>No expenses entered yet. Add cleaning, supplies, repairs and other costs so Earnings can show what you keep.</div>'}`;
+}
+function forOptions() { return S.properties.map((p) => `<optgroup label="${esc(p.title)}"><option value="p:${esc(p.id)}">Whole place</option>${placeSpaces(p.id).map((s) => `<option value="s:${esc(s.id)}">${esc(s.title)}</option>`).join('')}</optgroup>`).join(''); }
+const moneyInput = (name, label, req = false, hint = '') => `<label class="f">${label}${hint ? ` <span class="muted" style="font-weight:400">${hint}</span>` : ''}<input type="text" name="${name}" inputmode="decimal" autocomplete="off" placeholder="0.00" ${req ? 'required' : ''}></label>`;
+function expenseDialog() {
+  if (!S.properties.length) { toast('First add a place (Listings).', true); return; }
+  const today = localDay(Date.now(), validTz(S.properties[0].timezone));
+  openDialog(`<form method="dialog" data-form="expense" novalidate>
+    <div class="dh"><h2>Add an expense</h2></div>
+    <div class="db stack">
+      <label class="f">For<select name="for" required>${forOptions()}</select></label>
+      <div class="fields"><label class="f">Category<select name="category">${MODS.ops.EXPENSE_CATEGORIES.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('')}</select></label>${moneyInput('amount', 'Amount ($)', true)}</div>
+      <label class="f">Date<input type="date" name="day" value="${today}" required></label>
+      <label class="f">Note <span class="muted" style="font-weight:400">(optional)</span><input type="text" name="note" maxlength="200" autocomplete="off"></label>
+      <p class="small" id="moneyMsg" role="alert" style="margin:0;color:var(--bad)"></p>
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add expense</button></div></form>`);
+}
+function payoutDialog() {
+  if (!S.spaces.length) { toast('First add a place and what you rent there (Listings).', true); return; }
+  const first = S.spaces[0].id, today = localDay(Date.now(), tzOf(first));
+  openDialog(`<form method="dialog" data-form="payout" novalidate>
+    <div class="dh"><h2>Add a payout</h2><p class="small muted" style="margin:4px 0 0">What a site paid you for a stay, from its payout or transaction report. Net is worked out as gross minus the site fee, cleaning and tax.</p></div>
+    <div class="db stack">
+      <div class="fields"><label class="f">Space<select name="space_id" required>${spaceOptions(first)}</select></label><label class="f">Site<select name="channel">${siteOptions(firstSite(first), 'Not said')}</select></label></div>
+      <label class="f">Paid on<input type="date" name="day" value="${today}" required></label>
+      <div class="fields">${moneyInput('gross', 'Gross ($)', true, '(what the guest paid)')}${moneyInput('fee', 'Site fee ($)')}</div>
+      <div class="fields">${moneyInput('cleaning', 'Cleaning fee passed on ($)')}${moneyInput('tax', 'Tax passed on ($)')}</div>
+      <p class="small" id="moneyMsg" role="alert" style="margin:0;color:var(--bad)"></p>
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add payout</button></div></form>`);
+}
+const CSV_HELP = {
+  expenses: { head: 'date,amount,category,space,place,note', example: 'date,amount,category,space,note\n2027-01-14,85.00,cleaning,Room,after a stay', what: 'expenses', fields: 'date and amount are needed; category, space, place and note are optional. A row with a space counts against that space; a row with only a place, against the whole place.' },
+  payouts: { head: 'date,space,site,gross,fee,cleaning,tax', example: 'date,space,site,gross,fee,cleaning,tax\n2027-01-20,Room,Airbnb,500.00,15.00,60.00,40.00', what: 'payouts', fields: 'date, space and gross are needed; site, fee, cleaning and tax are optional.' },
+};
+function pasteDialog(kind) {
+  const h = CSV_HELP[kind]; if (!h) return;
+  if (!S.properties.length) { toast('First add a place (Listings).', true); return; }
+  openDialog(`<form method="dialog" data-form="pastecsv" data-kind="${kind}" novalidate>
+    <div class="dh"><h2>Paste ${h.what}</h2><p class="small muted" style="margin:4px 0 0">From a spreadsheet or a CSV file, with a first row naming the columns. ${esc(h.fields)}</p></div>
+    <div class="db stack">
+      <div class="pastebox"><label class="f">Rows to add<textarea name="csv" spellcheck="false" placeholder="${esc(h.example)}"></textarea></label></div>
+      <div id="csvPreview" class="small" role="status" aria-live="polite">Paste the rows, then check what will be added.</div>
+    </div>
+    <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit" disabled>Add the rows</button></div></form>`);
+}
+function csvParsed(f) {
+  const text = f.elements.csv.value;
+  const ctx = { spaces: S.spaces, properties: S.properties, sites: SITES };
+  return f.dataset.kind === 'expenses' ? MODS.ops.parseExpenseCsv(text, ctx) : MODS.ops.parsePayoutCsv(text, ctx);
+}
+function csvPreview() {
+  const f = dlg().querySelector('form[data-form="pastecsv"]'); if (!f || !MODS.ops) return;
+  const out = f.querySelector('#csvPreview'), btn = f.querySelector('button[type=submit]');
+  if (!f.elements.csv.value.trim()) { out.textContent = 'Paste the rows, then check what will be added.'; btn.disabled = true; return; }
+  const { rows, errors } = csvParsed(f);
+  out.innerHTML = `<p style="margin:0" data-csv-ready><b>${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} ready to add.</b>${errors.length ? ` ${errors.length} ${errors.length === 1 ? 'row has' : 'rows have'} a problem and will not be added:` : ''}</p>${errors.length ? `<ul style="margin:6px 0 0;padding-inline-start:1.2rem;color:var(--bad)" data-csv-errors>${errors.slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+  btn.disabled = !rows.length; btn.textContent = rows.length ? `Add ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}` : 'Add the rows';
+}
+
+// ---- Prices: per space and stay market. Stored in Everyspace only; the host changes each site themselves.
+function pricesPart() {
+  const banner = '<div class="callout warn" data-noplatform style="margin-bottom:14px"><div class="big">Your record, not the sites</div><div class="small">Update it on Airbnb yourself; Everyspace does not change other sites. A price saved here is kept in your account and used by Everyspace\'s own suggestions.</div></div>';
+  if (!S.spaces.length) return `${banner}<div class="card flat empty">Add a place and what you rent there first (Listings).</div>`;
+  const wait = opsState('prices', 'Keeping prices'); if (wait) return banner + wait;
+  return banner + S.spaces.map(priceCard).join('');
+}
+function priceCard(s) {
+  const place = S.properties.find((p) => p.id === s.property_id);
+  return `<section class="card" id="price-${esc(s.id)}" data-price-space="${esc(s.id)}" aria-labelledby="price-h-${esc(s.id)}" style="margin-top:14px">
+    <h2 id="price-h-${esc(s.id)}">${esc(s.title)}</h2><div class="small muted">${esc(SPACE_TYPES[s.category] ?? 'Space')}${place ? ` · ${esc(place.title)}` : ''}</div>
+    ${aiWaiting('price_change', (p) => p.space_id === s.id).map((p) => `<div class="suggested" data-ai-price="${esc(p.id)}"><div class="small"><b>The AI manager suggests a price change:</b> ${aiProposalText(p)}.</div><div class="small muted">${esc(p.reason)} Approving stores it in Everyspace only.</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm primary" data-act="aidecide" data-id="${esc(p.id)}" data-v="yes">Approve</button><button class="btn sm" data-act="aidecide" data-id="${esc(p.id)}" data-v="no">Reject</button></div></div>`).join('')}
+    ${MODS.ops.marketsFor(s.category).map((u) => marketHtml(s, u)).join('')}
+  </section>`;
+}
+const UNIT_WORD = { night: 'a night', month: 'a month', hour: 'an hour', day: 'a day', week: 'a week' };
+function marketHtml(s, unit) {
+  const rules = opsRows('prices'), tz = tzOf(s.id), today = localDay(Date.now(), tz);
+  const cur = MODS.ops.currentPrice(rules, s.id, unit), hist = MODS.ops.priceHistory(rules, s.id, unit), dated = MODS.ops.datedPrices(rules, s.id, unit, today);
+  const by = (r) => (r.set_by === 'manager' ? 'the AI manager (approved)' : 'you');
+  const range = (r) => (r.ends_on && r.ends_on !== r.starts_on ? `${shortDay(`${r.starts_on}T12:00:00Z`, 'UTC')} – ${shortDay(`${r.ends_on}T12:00:00Z`, 'UTC')}` : shortDay(`${r.starts_on}T12:00:00Z`, 'UTC'));
+  const fid = `pf-${s.id}-${unit}`;
+  return `<div class="market" data-market="${unit}"><h3>${esc(MODS.ops.MARKET_LABELS[unit])}</h3>
+    <div style="margin-top:6px"><span class="kpi" data-current>${cur ? money(Number(cur.amount_cents)) : 'Not set'}</span> ${cur ? `<span class="small muted">${UNIT_WORD[unit]}, set by ${by(cur)} on ${esc(shortDay(cur.created_at, tz))}${cur.note ? ` (“${esc(cur.note)}”)` : ''}</span>` : '<span class="small muted">No price saved for this yet.</span>'}</div>
+    ${dated.length ? `<p class="small" style="margin:6px 0 0" data-dated>For some dates: ${dated.map((r) => `${range(r)} at ${money(Number(r.amount_cents))} (set by ${by(r)})`).join('; ')}.</p>` : ''}
+    <form class="copy" data-form="price" data-space="${esc(s.id)}" data-unit="${unit}" novalidate style="margin-top:10px;align-items:flex-end;flex-wrap:wrap">
+      <label class="f" style="flex:0 1 10rem">New price ($ ${UNIT_WORD[unit]})<input type="text" id="${esc(fid)}" name="price" inputmode="decimal" autocomplete="off" required></label>
+      <label class="f" style="flex:1 1 12rem">Note <span class="muted" style="font-weight:400">(optional)</span><input type="text" name="note" maxlength="200" autocomplete="off"></label>
+      <button class="btn sm primary" type="submit" style="min-height:40px">Save price</button></form>
+    ${referenceFor(s, unit)}
+    ${hist.length ? `<details class="more" style="margin-top:10px" data-history><summary>Price history (${hist.length})</summary><ol class="small" style="margin:8px 0 0;padding-inline-start:1.2rem">${hist.map((r) => `<li>${esc(shortDay(r.created_at, tz))}: ${money(Number(r.amount_cents))} ${r.rule_type === 'base' ? 'from then on' : `for ${range(r)}`}, set by ${by(r)}${r.channel_key ? ` on ${esc(siteName(r.channel_key))} only` : ''}${r.note ? ` (“${esc(r.note)}”)` : ''}</li>`).join('')}</ol></details>` : ''}
+  </div>`;
+}
+// Listed asking prices of similar listings (Inside Airbnb, CC BY 4.0), labelled as such: never earnings. Only for kinds of space the data covers,
+// and only where the address scan gave this place a position (and, for a whole home, its bedrooms).
+function referenceFor(s, unit) {
+  const key = MODS.ops.askingKeyFor(s.category);
+  if (!key || !['night', 'month'].includes(unit)) return '';
+  const A = MODS.ask, T = MODS.askData, G = MODS.geo, F = MODS.fv?.FEATURE_VALUES_LA;
+  if (!A || !T || !G || !F) return '';
+  const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
+  const about = readAbout()[s.property_id];
+  if (!about || typeof about.lat !== 'number') return none('Everyspace does not have this place\'s position and size. They come from the address scan when a place is added with “Add listing”.');
+  const monthly = unit === 'month';
+  const a = A.askingFor({ categoryKey: key, bedrooms: about.bedrooms, lat: about.lat, lng: about.lng, stay: monthly ? 'monthly' : 'short' }, monthly ? T.ASKING_PRICES_LA_MONTHLY : T.ASKING_PRICES_LA, F.neighbourhoods, G.distanceM);
+  if (!a) return none('the published data has too few similar listings near this place, or does not cover it.');
+  const k = monthly ? 30 : 1, usd = (d) => `$${Math.round(d * k).toLocaleString('en-US')}`;
+  return `<div class="refbox small" data-ref="sourced"><b>Listed asking price, not earnings.</b> ${a.listings.toLocaleString('en-US')} ${esc(a.group)} ${a.level === 'neighbourhood' ? `near ${esc(a.place)}` : `across ${esc(a.place)}`} ask a median of ${usd(a.median)} ${monthly ? 'a month (30 nights at their nightly asking price; monthly discounts are not taken off)' : 'a night'}; the middle half ask ${usd(a.p25)} to ${usd(a.p75)}. Confidence: low (what hosts ask, not what guests paid).
+    <div class="tiny muted" style="margin-top:4px">${esc(a.attribution)} ${esc(a.caveat)}${a.aduCaveat ? ` ${esc(a.aduCaveat)}` : ''}${a.monthlyCaveat ? ` ${esc(a.monthlyCaveat)}` : ''}</div></div>`;
+}
+
+// One place for the owner screens' forms. A table that is not there: say so, change nothing.
+async function opsSubmit(f, kind, submitter) {
+  const btn = submitter ?? f.querySelector('button[type=submit]');
+  const out = f.querySelector('[data-reply-msg], #msgMsg, #moneyMsg') ?? null;
+  const say = (text) => { if (out) out.textContent = text; else toast(text, true); };
+  if (out) out.textContent = '';
+  const el = f.elements;
+  const off = { reply: 'Keeping guest messages', addmsg: 'Keeping guest messages', keep: 'Keeping dates for yourself', expense: 'Entering expenses', payout: 'Entering payouts', pastecsv: 'Entering these rows', price: 'Keeping prices' }[kind];
+  const write = async (fn) => {
+    try { must(await fn()); return true; }
+    catch (err) { if (isAuthError(err)) { closeDialog(); await endSession(); return false; } say(isMissing(err) || /does not exist|schema cache|42P01|42703|PGRST20/.test(err.message ?? '') ? `${off} isn't switched on for Everyspace yet. Nothing was changed.` : prettyError(err.message || 'Something went wrong.')); return false; }
+  };
+  await loadMods();
+  await busy(btn, async () => {
+    if (kind === 'reply') {
+      const body = el.body.value.trim(), sent = submitter?.value === 'sent';
+      if (!body) return say(sent ? 'Paste or write the reply you sent first.' : 'Write a reply first.');
+      const msg = opsRows('comms')?.find((m) => m.id === f.dataset.msg); if (!msg) return say('That message is no longer here.');
+      const status = sent ? 'sent_elsewhere' : 'draft';
+      const ok = f.dataset.draft
+        ? await write(() => sb.from('communications').update({ body, status, ...(sent ? { sent_at: new Date().toISOString() } : {}) }).eq('id', f.dataset.draft))
+        : await write(() => sb.from('communications').insert({ space_id: msg.space_id, channel_key: msg.channel_key, direction: 'outbound', status, reply_to: msg.id, body, source: 'manual' }));
+      if (!ok) return;
+      await loadAll(); render(); toast(sent ? 'Marked as sent by you. Everyspace sent nothing.' : 'Draft saved. Nothing was sent.');
+      document.getElementById(`msg-${msg.id}`)?.querySelector('textarea')?.focus({ preventScroll: true });
+    } else if (kind === 'addmsg') {
+      const body = el.body.value.trim(), day = el.day.value;
+      if (!body) return say('Paste the guest\'s message.');
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return say('Pick the day it arrived.');
+      const tz = tzOf(el.space_id.value), today = localDay(Date.now(), tz);
+      const sent_at = day === today ? new Date().toISOString() : new Date(zoned(day, '12:00', tz)).toISOString();
+      if (!await write(() => sb.from('communications').insert({ space_id: el.space_id.value, channel_key: el.channel.value || null, direction: 'inbound', status: 'received', guest_label: el.guest.value.trim().slice(0, 80) || null, body, sent_at, source: 'manual' }))) return;
+      closeDialog(); S.tab = 'requests'; await loadAll(); render(); toast('Message added. Reply below; nothing is sent from here.');
+      $('[data-threads] .thread textarea')?.focus();
+    } else if (kind === 'keep') {
+      if (f.dataset.off) return;
+      const r = keepRange(f); if (!r) return;
+      const { error } = await sb.rpc('create_booking', { p_space: f.dataset.space, p_starts: r.starts, p_ends: r.ends, p_kind: 'owner_block', p_all_day: true, p_summary: el.note.value.trim().slice(0, 120) || null });
+      const box = f.querySelector('#keepCheck');
+      if (error) {
+        if (isAuthError(error)) { closeDialog(); await endSession(); return; }
+        box.className = 'callout small bad';
+        box.innerHTML = isMissing(error) ? "Keeping dates for yourself isn't switched on for Everyspace yet. Nothing was changed." : `<b>Not kept.</b> ${esc(prettyError(error.message))} Nothing was changed.`;
+        await loadAll(); return keepCheck();
+      }
+      closeDialog(); S.calSpace = f.dataset.space; await loadAll(); render(); toast('Kept for you. Close the same dates on any site that does not read the Everyspace calendar link.');
+      $('#keep [data-act="keepdates"]')?.focus();
+    } else if (kind === 'expense') {
+      const amount = MODS.ops.parseMoney(el.amount.value), day = MODS.ops.parseDay(el.day.value);
+      if (amount == null) return say('Enter the amount in dollars, like 85 or 85.50.');
+      if (!day) return say('Pick the date.');
+      const [k, id] = el.for.value.split(':'), sp = k === 's' ? S.spaces.find((x) => x.id === id) : null;
+      const row = { property_id: sp ? sp.property_id : id, space_id: sp ? sp.id : null, category: el.category.value, amount_cents: amount, incurred_on: day, note: el.note.value.trim().slice(0, 200) || null };
+      if (!await write(() => sb.from('expenses').insert(row))) return;
+      closeDialog(); S.tab = 'earnings'; S.money = 'expenses'; await loadAll(); render(); toast('Expense added.');
+      $('[data-act="addexpense"]')?.focus();
+    } else if (kind === 'payout') {
+      const m = (n) => (el[n].value.trim() ? MODS.ops.parseMoney(el[n].value) : 0);
+      const gross = MODS.ops.parseMoney(el.gross.value), fee = m('fee'), cleaning = m('cleaning'), tax = m('tax'), day = MODS.ops.parseDay(el.day.value);
+      if (gross == null) return say('Enter the gross amount in dollars, like 500 or 500.00.');
+      if (fee == null || cleaning == null || tax == null) return say('Enter the fee, cleaning and tax in dollars, or leave them empty.');
+      if (fee + cleaning + tax > gross) return say('The fee, cleaning and tax add up to more than the gross.');
+      if (!day) return say('Pick the date it was paid.');
+      const sp = S.spaces.find((x) => x.id === el.space_id.value);
+      if (!await write(() => sb.from('revenue_entries').insert({ property_id: sp.property_id, space_id: sp.id, channel_key: el.channel.value || null, gross_cents: gross, platform_fee_cents: fee, cleaning_cents: cleaning, tax_cents: tax, earned_on: day, source: 'manual' }))) return;
+      closeDialog(); S.tab = 'earnings'; S.money = 'earnings'; await loadAll(); render(); toast('Payout added.');
+      $('[data-act="addpayout"]')?.focus();
+    } else if (kind === 'pastecsv') {
+      const { rows } = csvParsed(f); if (!rows.length) return;
+      const table = f.dataset.kind === 'expenses' ? 'expenses' : 'revenue_entries';
+      if (!await write(() => sb.from(table).insert(rows))) { const p = f.querySelector('#csvPreview'); if (p) p.insertAdjacentHTML('beforeend', `<p style="margin:6px 0 0;color:var(--bad)">Nothing was added.</p>`); return; }
+      closeDialog(); S.tab = 'earnings'; S.money = f.dataset.kind === 'expenses' ? 'expenses' : 'earnings'; await loadAll(); render();
+      toast(`${rows.length} ${rows.length === 1 ? 'row' : 'rows'} added.`);
+    } else if (kind === 'price') {
+      const amount = MODS.ops.parseMoney(el.price.value);
+      if (amount == null) { toast('Enter the price in dollars, like 120 or 120.50.', true); el.price.focus(); return; }
+      if (!await write(() => sb.from('pricing_rules').insert({ space_id: f.dataset.space, rule_type: 'base', unit: f.dataset.unit, amount_cents: amount, set_by: 'owner', note: el.note.value.trim().slice(0, 200) || null }))) return;
+      await loadAll(); render(); toast('Price saved in Everyspace. Update it on each site yourself; Everyspace does not change other sites.');
+      document.querySelector(`[data-price-space="${CSS.escape(f.dataset.space)}"] [data-market="${CSS.escape(f.dataset.unit)}"] input[name="price"]`)?.focus({ preventScroll: true });
+    }
+  });
 }
 
 // ------------------------------------------------------------------ forms & dialogs
@@ -1858,6 +2285,8 @@ $('#dlg').addEventListener('close', () => {
 });
 $('#dlg').addEventListener('paste', (e) => { if (e.target.matches?.('[data-paste]')) setTimeout(pasteFill, 0); }); // after the pasted text has landed in the box
 $('#dlg').addEventListener('input', (e) => {
+  if (e.target.closest('form[data-form="pastecsv"]')) { clearTimeout(csvPreview.t); csvPreview.t = setTimeout(csvPreview, 150); }
+  if (e.target.closest('form[data-form="keep"]') && e.target.type === 'date') { clearTimeout(keepCheck.t); keepCheck.t = setTimeout(keepCheck, 250); }
   if (e.target.closest('form[data-form="listing"]')) kitChanged.soon();
   if (e.target.closest('form[data-form="details"]') && !e.target.matches('[data-paste]')) savedNote('details', 'Not saved yet.', 'wait');
   if (e.target.closest('form[data-form="editspace"]')) savedNote('basics', '');
@@ -2179,6 +2608,38 @@ document.addEventListener('click', async (e) => {
     catch { if (isLink) { t.previousElementSibling.select(); toast('Select the link and copy it.'); } else { const r = document.createRange(); r.selectNodeContents(t.previousElementSibling); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); toast('Selected. Copy it from here.'); } }
   }
   else if (a === 'makefeed') { await busy(t, async () => { must(await sb.from('calendar_feeds').insert({ space_id: t.dataset.space, for_channel: t.dataset.channel })); await loadAll(); render(); }); }
+  // ---- owner screens
+  else if (a === 'money') { S.money = t.dataset.v; render(); $(`[data-act="money"][data-v="${CSS.escape(t.dataset.v)}"]`)?.focus(); }
+  else if (a === 'addmsg') { await loadMods(); addMessageDialog(); }
+  else if (a === 'keepdates') { await loadMods(); keepDatesDialog(t.dataset.id); }
+  else if (a === 'addexpense') { await loadMods(); if (!opsRows('expenses')) return toast(S.ops?.expenses?.missing ? "Entering expenses isn't switched on for Everyspace yet. Nothing was changed." : 'Expenses could not be loaded. Try again in a minute.', true); expenseDialog(); }
+  else if (a === 'addpayout') { await loadMods(); if (!opsRows('payouts')) return toast(S.ops?.payouts?.missing ? "Entering payouts isn't switched on for Everyspace yet. Nothing was changed." : 'Payouts could not be loaded. Try again in a minute.', true); payoutDialog(); }
+  else if (a === 'pastecsv') { await loadMods(); const k = t.dataset.kind === 'expenses' ? 'expenses' : 'payouts'; if (!opsRows(k)) return toast(`Entering ${k} isn't switched on for Everyspace yet. Nothing was changed.`, true); pasteDialog(k); }
+  else if (a === 'exportcsv') {
+    if (!MODS.ops) return;
+    const ctx = { payouts: opsRows('payouts') ?? [], expenses: opsRows('expenses') ?? [], spaces: S.spaces, properties: S.properties, sites: SITES };
+    const stamp = localDay(Date.now(), 'America/Los_Angeles');
+    if (t.dataset.kind === 'entries') download(`everyspace-entries-${stamp}.csv`, MODS.ops.entriesCsv(ctx));
+    else download(`everyspace-earnings-${stamp}.csv`, MODS.ops.earningsCsv(MODS.ops.earningsSummary(ctx)));
+    toast('Downloaded. The file stays on this device.');
+  }
+  else if (a === 'copyreply') {
+    const box = t.closest('form')?.elements.body; if (!box?.value.trim()) return toast('Write the reply first.', true);
+    try { await Promise.race([navigator.clipboard.writeText(box.value), new Promise((_, no) => setTimeout(() => no(new Error('no answer')), 1200))]); toast('Copied. Paste it into the site and send it there.'); }
+    catch { box.select(); toast('Selected. Copy it from here.'); }
+  }
+  else if (a === 'deldraft' || a === 'delmsg' || a === 'delexpense' || a === 'delpayout' || a === 'unkeep') {
+    const ask = { deldraft: 'Delete this draft reply?', delmsg: 'Remove this guest message and the replies kept with it? This can\'t be undone.', delexpense: 'Remove this expense?', delpayout: 'Remove this payout?', unkeep: 'Stop keeping these dates for yourself? They become free on the Everyspace calendar link again.' }[a];
+    if (!confirm(ask)) return;
+    await busy(t, async () => {
+      if (a === 'unkeep') {
+        const { error } = await sb.rpc('cancel_booking', { p_reservation: t.dataset.id });
+        if (error && isMissing(error)) throw new Error("Removing kept dates isn't switched on for Everyspace yet. Nothing was changed.");
+        must({ error });
+      } else must(await sb.from({ deldraft: 'communications', delmsg: 'communications', delexpense: 'expenses', delpayout: 'revenue_entries' }[a]).delete().eq('id', t.dataset.id));
+      await loadAll(); render(); toast(a === 'unkeep' ? 'Those dates are free again.' : 'Removed.');
+    });
+  }
   else if (a === 'delsite' || a === 'delspace' || a === 'delplace') {
     const what = { delsite: 'this site from the space', delspace: 'this space, its sites and its bookings', delplace: 'this place and everything in it' }[a];
     if (!confirm(`Remove ${what}? This can't be undone.`)) return;
@@ -2195,6 +2656,8 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', (e) => {
   if (e.target.matches('[data-act="calspace"]')) { S.calSpace = e.target.value; render(); $('#calSpace')?.focus(); return; }
+  if (e.target.matches('[data-act="msgspace"]')) { const sel = e.target.form.elements.channel; sel.value = firstSite(e.target.value); }
+  if (e.target.closest('form[data-form="keep"]') && e.target.type === 'date') keepCheck(); // dates only: the note must not re-check (and disable Save) as the host clicks it
   if (e.target.matches('[data-act="reqspace"]')) { const sel = dlg().querySelector('select[name="channel"]'); sel.innerHTML = dlg()._siteOpts(e.target.value); }
   if (e.target.matches('form[data-form="site"] select[name="channel"]')) { const c = $('#siteCap'); if (c) c.textContent = capSentence(e.target.value); }
   if (e.target.closest('form[data-form="listing"]')) kitChanged();
@@ -2252,6 +2715,7 @@ document.addEventListener('submit', async (e) => {
   if (!kind) return;
   e.preventDefault();
   if (kind === 'listing') return; // the listing form only feeds the preview
+  if (['reply', 'addmsg', 'keep', 'expense', 'payout', 'pastecsv', 'price'].includes(kind)) return opsSubmit(f, kind, e.submitter);
   if (kind === 'ask') {
     const q = clean(new FormData(f).get('question'), 600); if (!q || S.chat.busy) return;
     const history = S.chat.turns.slice(-6).map((t) => ({ role: t.role, content: t.content.slice(0, 1200) }));

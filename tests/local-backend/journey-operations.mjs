@@ -182,6 +182,56 @@ export async function runOperations(J) {
     return dl.suggestedFilename();
   });
 
+  await step('4i2 phone 390x844: Inbox, Calendar, Money and Manager fit (no sideways scroll), the bottom bar has six 44 px tabs beside Add, every field has a label, dialogs work by keyboard, little layout shift on load', async () => {
+    const vp = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    const notes = [];
+    try {
+      const fits = async (what) => { const w = await page.evaluate(() => document.documentElement.scrollWidth); expect(w <= 390, `${what}: page is ${w}px wide`); };
+      const unlabeled = () => page.evaluate(() => [...document.querySelectorAll('main input:not([type=hidden]), main select, main textarea, dialog[open] input:not([type=hidden]), dialog[open] select, dialog[open] textarea')]
+        .filter((el) => !(el.labels?.length || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby'))).map((el) => el.name || el.id || el.tagName));
+      const bar = await page.evaluate(() => {
+        const r = (el) => el.getBoundingClientRect();
+        const add = r(document.querySelector('.addbtn'));
+        const tabs = [...document.querySelectorAll('.tabs button')].map((b) => ({ k: b.dataset.tab, w: r(b).width, h: r(b).height, l: r(b).left, ri: r(b).right }));
+        return { add: { l: add.left, r: add.right }, tabs };
+      });
+      expect(bar.tabs.length === 6 && bar.tabs.every((t) => t.w >= 44 && t.h >= 44), JSON.stringify(bar.tabs.map((t) => [t.k, Math.round(t.w), Math.round(t.h)])));
+      expect(bar.tabs.every((t) => t.ri <= bar.add.l + 1 || t.l >= bar.add.r - 1), 'a tab sits under the Add button');
+      for (const [name, go, shotName] of [['Inbox', () => tab('Inbox'), 'p-inbox'], ['Calendar', () => tab('Calendar'), 'p-calendar'], ['Earnings', () => money('earnings'), 'p-money-earnings'],
+        ['Expenses', () => money('expenses'), 'p-money-expenses'], ['Prices', () => money('prices'), 'p-money-prices'], ['Manager', () => tab('Manager'), 'p-manager']]) {
+        await go(); await fits(name);
+        const u = await unlabeled(); expect(!u.length, `${name}: fields without a label: ${u.join(', ')}`);
+        await shot(shotName);
+      }
+      // dialogs: opened from the keyboard, every field labelled, Escape closes and gives focus back
+      await tab('Inbox');
+      for (const [act, title] of [['addmsg', 'Add a guest message']]) {
+        await page.locator(`main [data-act="${act}"]`).focus(); await page.keyboard.press('Enter');
+        await dlgOpen().getByRole('heading', { name: title }).waitFor();
+        const inside = await page.evaluate(() => Boolean(document.activeElement?.closest('dialog[open]')));
+        expect(inside, 'focus did not move into the dialog');
+        const u = await unlabeled(); expect(!u.length, `${title}: ${u.join(', ')}`);
+        await fits(title); await shot('p-dialog-add-message');
+        await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+        const back = await page.evaluate((a) => document.activeElement?.dataset?.act === a, act);
+        expect(back, 'focus did not return to the button');
+      }
+      for (const [part, act, title, file] of [['expenses', 'addexpense', 'Add an expense', 'p-dialog-expense'], ['earnings', 'addpayout', 'Add a payout', 'p-dialog-payout'], ['expenses', 'pastecsv', 'Paste expenses', 'p-dialog-paste']]) {
+        await money(part); await page.locator(`main [data-act="${act}"]`).first().click();
+        await dlgOpen().getByRole('heading', { name: title }).waitFor();
+        const u = await unlabeled(); expect(!u.length, `${title}: ${u.join(', ')}`);
+        await fits(title); await shot(file); await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+      }
+      // layout shift while the console loads (on Money, the screen with the most loaded content)
+      await page.reload(); await page.locator('.tabs').waitFor(); await page.waitForTimeout(2500);
+      const cls = await page.evaluate(() => new Promise((res) => { let v = 0; new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) v += e.value; }).observe({ type: 'layout-shift', buffered: true }); setTimeout(() => res(v), 300); }));
+      notes.push(`layout shift on load ${cls.toFixed(3)}`);
+      expect(cls < 0.1, `layout shift ${cls}`);
+    } finally { await page.setViewportSize(vp); }
+    return notes.join('; ');
+  });
+
   await step('4j AI manager (its own Manager tab): OFF by default; nothing can be suggested while it is off', async () => {
     await gotoManager();
     expect(await page.locator('#ai .chip', { hasText: 'Off' }).count() === 1, 'not shown as Off');

@@ -29,6 +29,7 @@ import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profi
 import { sourced } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
 import { unitRequest } from './unit-adapter.js';
+import { withIdentity, identityAttributes } from '../core/identity-profile.js';
 
 /** Per-request timeout for the county services and the older path. */
 export const REQUEST_TIMEOUT_MS = 5000;
@@ -253,10 +254,15 @@ export async function runCountyPath(typed, ctx) {
   let query = typed;
   /** The nationwide path (see the header); null when it cannot place the address, so the caller falls back as before. */
   const nationwide = (how) => runNationwide(typed, ctx, { how, f, deps, stopAll, stage, timeoutMs, mainLeft, giveUp });
-  if (!ctx.confirmedAddress && ctx.picked && Number.isFinite(ctx.picked.lat) && Number.isFinite(ctx.picked.lng)) return (await nationwide({ picked: ctx.picked })) ?? giveUp('the suggestion could not be used');
+  if (!ctx.resolved && !ctx.confirmedAddress && ctx.picked && Number.isFinite(ctx.picked.lat) && Number.isFinite(ctx.picked.lng)) return (await nationwide({ picked: ctx.picked })) ?? giveUp('the suggestion could not be used');
   const typedSt = typedPlace(typed).state;
-  if (!ctx.confirmedAddress && typedSt && typedSt !== 'CA' && US_STATES.has(typedSt)) return (await nationwide({ geocode: true })) ?? giveUp(`the address says ${typedSt}, outside Los Angeles County`);
-  if (ctx.confirmedAddress) query = ctx.confirmedAddress;
+  if (!ctx.resolved && !ctx.confirmedAddress && typedSt && typedSt !== 'CA' && US_STATES.has(typedSt)) return (await nationwide({ geocode: true })) ?? giveUp(`the address says ${typedSt}, outside Los Angeles County`);
+  // a property already resolved by the shared identity (core/property-identity.js): no locator, no guessing. The point is inside the parcel
+  // and the parcel number opens exactly that parcel in the assessor layer.
+  const R = ctx.resolved ?? null;
+  if (R) query = { address: typed, lat: R.lat, lng: R.lng, pointPrecision: 'rooftop', pointSource: 'LA County assessor parcel outline', pointMethod: 'a point inside the parcel outline (property identity)',
+    jurisdiction: { state: 'CA', countyFips: '06037', county: 'Los Angeles County' } };
+  else if (ctx.confirmedAddress) query = ctx.confirmedAddress;
   else {
     const loc = registry.get('la-cams-address');
     if (!loc) return giveUp('no county locator');
@@ -278,7 +284,10 @@ export async function runCountyPath(typed, ctx) {
   stage('records');
   const pctx = (reg) => ({ registry: reg, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs });
   // a parcel number handed over with the address (?parcel=): the assessor opens exactly that parcel (core/providers/la-assessor.js)
-  const qo = ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts;
+  const qo = R ? { ...(ctx.queryOpts ?? {}), apn: R.parcelId } : ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts;
+  // the whole of a condominium complex: the rules city comes from one of its own unit records (they share the lot and the city); no key
+  const rulesOnly = (/** @type {any} */ p) => (ctx.rulesFrom ? setAttribute(p, 'jurisdiction', identityAttributes(ctx.rulesFrom, ctx.now).jurisdiction) : p);
+  const asProfile = (pj) => (R ? withIdentity(countyProfile(pj, ctx.now), R, ctx.now) : rulesOnly(countyProfile(pj, ctx.now)));
   const pRecords = buildPropertyProfile(withOpts(query, qo), pctx(recordsOnly(registry)));
   const pFull = buildPropertyProfile(withOpts(query, qo), pctx(registry));
   pFull.catch(() => {});
@@ -288,15 +297,19 @@ export async function runCountyPath(typed, ctx) {
   if (ask) { stopAll.abort(); return { kind: 'unit', ...ask, matchedAddress: pj.fields?.address?.value ?? query }; }
   const fl = pj.fields ?? {};
   if (!fl.address || fl.address.value === null) return giveUp('the county address locator gave no result');
-  if (!pj.details?.parcel_boundary || !fl.apn || fl.apn.value === null) return giveUp('the county assessor has no matching parcel');
+  // the whole of a condominium complex (the owner said they own the whole building) has no single parcel number: each unit has its own;
+  // its record is the unit records added up (core/providers/la-assessor.js wholeBuildingFields), on the shared lot (defect D7: this used to
+  // give up and fall to the older lookup, which opened one unit as if it were the building)
+  const wholeComplex = ctx.queryOpts?.ownsWholeBuilding === true && pj.details?.parcel_boundary && typeof fl.units?.value === 'number' && fl.units.value >= 2;
+  if (!pj.details?.parcel_boundary || ((!fl.apn || fl.apn.value === null) && !wholeComplex)) return giveUp('the county assessor has no matching parcel');
 
-  const profile = countyProfile(pj, ctx.now);
+  const profile = asProfile(pj);
   const boundary = pj.details.parcel_boundary;
   const point = profile.attributes.location?.value ?? null;
 
   stage('buildings');
   const buildingKeys = BUILDING_KEYS.filter((k) => !(profile.attributes[k] && profile.attributes[k].value !== null));
-  const buildingsDone = within(pFull.then((full) => ({ profile: countyProfile(full, ctx.now), geometry: full?.geometry ?? null })), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null)
+  const buildingsDone = within(pFull.then((full) => ({ profile: asProfile(full), geometry: full?.geometry ?? null })), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null)
     .then((v) => { if (!v) stopAll.abort(); return v; });
   const extrasDone = point
     ? overpassCapped(point, { buildingRadiusM: lotRadius(point, boundary) }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS })

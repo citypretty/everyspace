@@ -11,7 +11,27 @@ export const SWITCHES = Object.freeze({
 });
 
 /**
- * The query to keep in the address bar: only known switches with their exact "on" value, in a fixed order. '' when none.
+ * Settings that say what the owner controls, carried by a hand-off link (City Pretty, the summary's reopen link). Kept when the value is
+ * exactly one of the allowed forms; they never carry a number used in a figure. scope: the whole property or one unit; unit: that unit's
+ * label (only with scope=unit).
+ */
+export const SETTINGS = Object.freeze({
+  scope: /^(whole|unit)$/,
+  unit: /^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/,
+});
+
+/** The ownership scope a link carries: {scope:'whole'|'unit', unit:string|null} or null. @param {string} search */
+export function scopeFrom(search) {
+  let q;
+  try { q = new URLSearchParams(String(search ?? '').replace(/^\?/, '')); } catch { return null; }
+  const one = (/** @type {string} */ k) => (q.getAll(k).length === 1 && SETTINGS[/** @type {keyof typeof SETTINGS} */ (k)].test(String(q.get(k))) ? String(q.get(k)) : null);
+  const scope = one('scope');
+  if (!scope) return null;
+  return { scope: /** @type {'whole'|'unit'} */ (scope), unit: scope === 'unit' ? one('unit') : null };
+}
+
+/**
+ * The query to keep in the address bar: only known switches with their exact "on" value, in a fixed order, then a valid ownership scope. '' when none.
  * @param {string} search location.search (with or without the leading "?")
  * @returns {string} "" or "?a=b&c=d"
  */
@@ -19,6 +39,8 @@ export function keptSearch(search) {
   let q;
   try { q = new URLSearchParams(String(search ?? '').replace(/^\?/, '')); } catch { return ''; }
   const keep = Object.entries(SWITCHES).filter(([k, v]) => q.getAll(k).length === 1 && q.get(k) === v);
+  const sc = scopeFrom(search);
+  if (sc) { keep.push(['scope', sc.scope]); if (sc.unit) keep.push(['unit', sc.unit]); }
   return keep.length ? `?${keep.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')}` : '';
 }
 

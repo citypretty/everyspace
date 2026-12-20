@@ -109,6 +109,14 @@ const PL = {
 const entry = (p, search = '', extra = '') => `${ORIGIN}/estimate/${search}#address=${encodeURIComponent(p.address)}&lat=${p.lat}&lng=${p.lng}&precision=rooftop&source=Photon${extra}`;
 const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && document.getElementById('facts'), null, { timeout: 15000 });
 async function toEarn(page) { await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); }
+/** A parcel with 2+ homes: the earnings page first asks "whole property or one unit?" (defect D5) and works nothing out until answered. */
+async function toEarnWhole(page) {
+  await settled(page); await page.click('#next-earn'); await page.waitForSelector('#scope-ask');
+  assert.equal(await page.locator('#earn-headline').count(), 0, 'no figure before the owner says what they control');
+  await page.click('#scope-whole'); await settled(page);
+  if (!(await page.locator('#earn-headline').count())) { if (await page.locator('#view-earn').isHidden()) await page.click('#next-earn'); }
+  await page.waitForSelector('#earn-headline');
+}
 const rows = (page) => page.locator('[data-feas-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.feasRow, feasible: e.dataset.feasible, legal: e.dataset.legal, physical: e.dataset.physical })));
 const headline = (page) => page.locator('#earn-headline').innerText().then((t) => t.replace(/\s+/g, ' ').trim());
 
@@ -144,7 +152,7 @@ await scenario('switch on, house: realistic net from feasible options only, gros
 for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
   await scenario(`switch on, ${units}-unit lot: no "entire home", rooms and yard not assumed to be the owner's`, async (page) => {
     await page.goto(entry(PL[key], '?feasible=1'));
-    await toEarn(page);
+    await toEarnWhole(page);
     assert.match(await page.locator('#feas-removed').innerText(), new RegExp(`${units} homes on it`));
     const r = await rows(page);
     assert.equal(r.some((x) => x.id === 'entire_home'), false);
@@ -156,7 +164,7 @@ for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
 
 await scenario('switch on, 34-unit building in Pasadena: whole building vs one unit give different analyses; building totals never shown as the unit', async (page) => {
   await page.goto(entry(PL.bldg34, '?feasible=1'));
-  await toEarn(page);
+  await toEarnWhole(page);
   assert.match(await page.locator('#earn-feasible-net').innerText(), /No option is confirmed feasible yet/);
   const building = await rows(page);
   assert.equal(building.find((x) => x.id === 'apartment_unit')?.physical, 'not_known');

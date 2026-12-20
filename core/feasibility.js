@@ -46,9 +46,30 @@ const sq = (/** @type {number} */ n) => `${Math.round(n).toLocaleString('en-US')
  */
 export function unitCount(profile) {
   const u = num(read(profile, 'units'));
+  // a house with a second home that is its ADU (the record's two improvement records, flagged by core/identity-profile.js, or the owner
+  // said so): one main home on the lot; the second home is the ADU option, never a second "apartment"
+  if (u !== null && isHouseWithAdu(profile)) return 1;
   if (u !== null) return Math.floor(u);
   const t = read(profile, 'property_type')?.value;
   return t === 'single_family' ? 1 : null;
+}
+/** Two homes on the record, the lot is a house (single-family use) and its second home is an ADU (possible or confirmed). @param {PropertyProfile} profile */
+export function isHouseWithAdu(profile) {
+  const u = num(read(profile, 'units'));
+  return u === 2 && read(profile, 'property_type')?.value === 'single_family' && read(profile, 'adu_present')?.value === true;
+}
+/**
+ * Bedrooms of the main home: on a house with its ADU the record's total includes the ADU's (when both come from the record, the ADU's are
+ * taken off); otherwise the bedrooms on file. Null when not known.
+ * @param {PropertyProfile} profile
+ */
+export function mainHomeBedrooms(profile) {
+  const b = read(profile, 'bedrooms');
+  const n = num(b);
+  if (n === null) return null;
+  if (!isHouseWithAdu(profile) || b?.tag === 'owner-confirmed') return { beds: n, from: b?.tag === 'owner-confirmed' ? 'you said' : 'county record' };
+  const ab = num(read(profile, 'adu_bedrooms'));
+  return ab === null || ab > n ? null : { beds: n - ab, from: `county record: ${n} in all, less the second home's ${ab}` };
 }
 /** Two or more homes on the lot (a duplex, a fourplex, an apartment building). @param {PropertyProfile} profile */
 export const isMultiUnit = (profile) => { const n = unitCount(profile); return n !== null ? n >= 2 : read(profile, 'property_type')?.value === 'multi_family'; };
@@ -106,7 +127,7 @@ export function physicalFit(o, profile, A, { oneUnit = false } = {}) {
 
   if (key === 'entire_home') {
     if (multi) return no(`This lot has ${n ?? 'several'} homes on it. "Entire home" does not apply: each unit is rented on its own, and units with tenants are not yours to rent out.`);
-    if (n === 1) return fit('One home on the lot.');
+    if (n === 1) return fit(isHouseWithAdu(profile) ? 'One main home on the lot (the second home is the ADU option).' : 'One home on the lot.');
     return unk('How many homes are on the lot is not on file.');
   }
   if (key === 'apartment_unit') {
@@ -118,13 +139,20 @@ export function physicalFit(o, profile, A, { oneUnit = false } = {}) {
     const b = read(profile, 'bedrooms');
     if (b) fact('Bedrooms', b, String(b.value));
     if (multi) return unk(`The ${b ? `${b.value} bedrooms on file are` : 'bedrooms on file are'} for the whole building; the bedrooms in your own unit are not on file.`);
-    const beds = num(b);
+    const mh = isHouseWithAdu(profile) ? mainHomeBedrooms(profile) : null;
+    if (isHouseWithAdu(profile)) { if (!mh) return unk('The bedrooms of the main home are not on file.'); facts.push(`Bedrooms in the main home: ${mh.beds} (${mh.from})`); }
+    const beds = mh ? mh.beds : num(b);
     if (beds === null) return unk('The number of bedrooms is not on file.');
     if (beds >= 2) return fit(`${beds} bedrooms on file: one can be rented while another stays yours.`);
     return no(`Only ${beds} bedroom on file: there is no spare room to rent.`);
   }
   if (key === 'adu') {
     const a = read(profile, 'adu_present');
+    if (a?.value === true && a.tag === 'estimated') {
+      const sz = num(read(profile, 'adu_area_sqft'));
+      facts.push(`Possible second home: ${sz ? sq(sz) : 'size not on file'} (county record; not confirmed as an ADU)`);
+      return unk(`The county record lists a possible second home${sz ? ` of ${sq(sz)}` : ''}, but not whether it is a permitted ADU you can rent. Say yes to "Guest house or ADU" on the property page to count it.`);
+    }
     if (a?.value === true) { fact('Guest house or ADU', a, 'yes'); return fit('A guest house or ADU is on file.'); }
     return unk('No guest house or ADU is on file.');
   }
@@ -178,15 +206,23 @@ export function physicalFit(o, profile, A, { oneUnit = false } = {}) {
  * allows it (with or without limits); a rule that does not reach this use, an unverified rule, or no rules for the place is 'not_on_file'.
  * @param {any} row a ranking row of core/legal-income.js (with rulesApplied) @returns {{status:LegalStatus, text:string}}
  */
-export function legalStatus(row) {
+export function legalStatus(row, place = null) {
   if (!row) return { status: 'not_on_file', text: 'Rules not on file' };
   if (row.status === 'not_permitted' || row.rules === 'not_permitted') return { status: 'not_allowed', text: row.notPermitted?.reason ?? 'Not permitted by the verified rules on file' };
   if (row.rulesApplied && (row.rules === 'allowed' || row.rules === 'allowed_with_limits')) return { status: 'allowed', text: row.rules === 'allowed_with_limits' ? 'Allowed with the verified limits shown' : 'Allowed under the verified rules on file' };
   const why = row.uncheckedReason === 'long_stay' ? 'Rules for stays over 30 days and leases are not on file'
     : row.uncheckedReason === 'no_rule_on_file' ? 'No local rule on file covers this use'
       : row.rules === 'not_verified' ? 'The local rule text is not verified yet'
-        : 'No verified local rules for this place are on file';
+        : place ? `Rules for ${place} are not on file` : 'No verified local rules for this place are on file';
   return { status: 'not_on_file', text: why };
+}
+
+/** The place whose rules apply, by name, from the looked-up jurisdiction; null when not known. @param {PropertyProfile} profile */
+export function placeName(profile) {
+  const j = read(profile, 'jurisdiction')?.value;
+  if (!j) return null;
+  if (j.unincorporated === true) return 'unincorporated Los Angeles County';
+  return typeof j.city === 'string' && j.city ? `the City of ${j.city}` : null;
 }
 
 /**
@@ -254,7 +290,7 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
   return [...heldRows, ...c.opps.map((o) => {
     const e = c.estimates[o.id];
     const row = byRow.get(o.id);
-    const legal = legalStatus(row);
+    const legal = legalStatus(row, placeName(profile));
     const physical = physicalFit(baseOf(o), profile, A, { oneUnit });
     const sc = e?.available ? e.scenarios : null;
     const figure = sc ? { grossLo: sc.conservative.grossCentsPerYear, grossHi: sc.optimistic.grossCentsPerYear, netLo: sc.conservative.noiCentsPerYear, netHi: sc.optimistic.noiCentsPerYear } : null;
@@ -267,8 +303,16 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
     const sourced = sp && priceIn && priceIn.tag !== 'owner-confirmed' && priceIn.value === sp.priceCents.value ? sp : null;
     if (figure && sourced && sourced.priceCents.value > 0) {
       const k = (/** @type {number} */ c) => c / sourced.priceCents.value;
-      figure.priceRange = { ...sourced.range, adjustments: sourced.adjustments, caveats: sourced.caveats,
-        grossAtLowPrice: Math.round(figure.grossLo * k(sourced.range.loCents)), grossAtHighPrice: Math.round(figure.grossHi * k(sourced.range.hiCents)) };
+      // kind: 'listed' (listed asking prices), 'area-rent' (an area-level rent such as HUD's), 'commercial' (a commercial comparison);
+      // a source that publishes no spread has no range (never made up)
+      const base = { kind: sourced.kind ?? 'listed', sourceUrl: sourced.sourceUrl ?? 'https://insideairbnb.com/get-the-data/', source: sourced.priceCents.source, priceCents: sourced.priceCents.value,
+        adjustments: sourced.adjustments, caveats: sourced.caveats, ...(sourced.rangeLabel ? { rangeLabel: sourced.rangeLabel } : {}) };
+      figure.priceRange = sourced.range
+        ? { ...base, ...sourced.range, grossAtLowPrice: Math.round(figure.grossLo * k(sourced.range.loCents)), grossAtHighPrice: Math.round(figure.grossHi * k(sourced.range.hiCents)) }
+        : { ...base, loCents: null, hiCents: null, unit: o.unit, grossAtLowPrice: null, grossAtHighPrice: null,
+          // the gross at exactly the source's figure (baseline scenario); the conservative-optimistic spread around it is the estimator's
+          // own planning spread (docs/revenue-method.md), not the source's
+          grossAtPrice: sc?.baseline?.grossCentsPerYear ?? null };
     }
     const reasons = [];
     if (legal.status !== 'allowed') reasons.push(legal.status === 'not_allowed' ? `Not allowed: ${legal.text}` : `Rules not on file: ${legal.text}`);

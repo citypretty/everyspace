@@ -25,11 +25,15 @@ import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
-import { keptSearch, switchOn } from '../core/url-switches.js';
+import { keptSearch, scopeFrom, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
-import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
+import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
 import { sourcedPrice } from '../core/sourced-prices.js';
-import { buildSummary, encodeSummary } from '../core/handoff-summary.js';
+import { leasePrice } from '../core/lease-prices.js';
+import { commercialPrice } from '../core/commercial-prices.js';
+import { buildSummary, cityPrettyLink, encodeSummary } from '../core/handoff-summary.js';
+import { resolveProperty, PARCEL_SERVICE, displayAddress, parseParcel, parseTyped } from '../core/property-identity.js';
+const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
 // ---------------------------------------------------------------------------------------------------------------
 // helpers
@@ -211,9 +215,9 @@ function announce(msg, isError = false) {
 }
 function recompute() {
   S.profile = S.base ? mergeProfile(S.base, S.extra, S.owner, nowIso()) : null;
-  // Behind the feasibility switch: one unit in a building whose record is the whole building (no record of its own). The record's home
+  // One unit in a building whose record is the whole building (always, not only behind the feasibility switch; defect D6) (no record of its own). The record's home
   // size, bedrooms and bathrooms are the building's totals, never the unit's: they are shown as not known until the owner gives theirs.
-  if (S.profile && feasibleOn() && viewNow().view === 'condo') {
+  if (S.profile && viewNow().view === 'condo') {
     const at = S.profile.attributes, bt = S.base.attributes;
     // the record is the building's when the lookup found a multi-family parcel or two or more homes on it (not a condominium unit record)
     const n = [at.units, bt.units, at.complex_unit_count].map((x) => (hasValue(x) && x.tag !== 'owner-confirmed' ? Number(x.value) : null)).find((x) => x !== null && x >= 2) ?? null;
@@ -270,7 +274,7 @@ async function lookup(extra = {}) {
   const t0 = Date.now();
   S.busy = true; els.submit.disabled = true; els.submit.classList.add('busy');
   announce('Finding your property…');
-  if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit') S.phase = 'address';
+  if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit' || S.phase === 'identity') S.phase = 'address';
   progress.start();
   renderAll();
   const now = nowIso();
@@ -281,15 +285,66 @@ async function lookup(extra = {}) {
   // what the owner said about the unit, the building and the roof rides on the lookup; the unit typed in the address is read out of it
   const typed = parseUnit(S.address);
   const queryOpts = queryOptions({ ...lookupAnswers(typed.unit) });
-  if (!stayOld) {
+  // 1. Which property is this? The shared identity rule (core/property-identity.js): exactly one assessor parcel at the address (or the parcel
+  // number handed over or picked), else the owner chooses, else the page says why. Never another city, never a default. "I own the whole
+  // building" for a condominium complex keeps the address path below (the complex has no single parcel).
+  let resolved = null;
+  if (!queryOpts.ownsWholeBuilding) {
+    const pick = extra.identityParcel ?? null;
+    const input = pick ? { parcel: pick } : { address: typed.base, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(queryOpts.unit ? { unit: queryOpts.unit } : {}) };
+    const id = await resolveProperty(input, { fetch: lookupFetch, now, timeoutMs: 8000 });
+    if (run !== S.run) return;
+    S.identity = id;
+    if (id.status === 'matched') resolved = id.property;
+    // the county parcel service did not answer at all: the earlier lookup runs instead, which never accepts another city silently either
+    // (core/place-check.js) and asks before any different address (docs/HANDOFF.md); it is said on the page that the parcel was not confirmed
+    else if (id.code === 'service_error' && !pick) { S.identity = { ...id, fellBack: true }; }
+    // another STATE: the nationwide lookup answers (its own geocoder, never the LA County locator; it names its county and says local
+    // rules are not on file). A California address outside Los Angeles County stops here with the reason: the LA County locator would
+    // otherwise find a same-named street inside the county (the baseline's Santa Ana defect)
+    else if (id.status === 'outside_coverage' && !pick && otherState(typed.base)) { S.identity = { ...id, fellBack: 'outside' }; }
+    else {
+      S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy'); progress.done();
+      S.base = null; S.extra = {}; recompute();
+      if (id.code === 'several_units' || id.code === 'unit_not_found') {
+        S.result = { kind: 'unit' }; S.phase = 'unit'; S.unitCount = id.candidateCount;
+        S.unitAsk = { units: id.candidates.filter((c) => c.unit).map((c) => ({ unit: c.unit, label: `Unit ${c.unit}` })), unitCount: id.candidateCount, missed: id.code === 'unit_not_found' && queryOpts.unit ? `Unit ${queryOpts.unit}` : null };
+        S.unit = null; unitUi.q = ''; unitUi.active = -1; S.focusId = 'unit-filter';
+        announce(`This address has ${id.candidateCount} homes. Which one is yours?`);
+      } else if (id.status === 'needs_confirmation') {
+        S.result = { kind: 'identity', id }; S.phase = 'identity'; S.focusId = 'id-none';
+        announce(id.reason, true);
+      } else {
+        S.result = { kind: 'none', id }; S.phase = 'results'; S.notFound = true; S.base = createProfile(); recompute(); S.focusId = 'h-profile';
+        announce(`${id.reason} You can add your property's details yourself below.`, true);
+      }
+      renderAll();
+      return;
+    }
+  }
+  if (resolved) {
     try {
-      const c = await runCountyPath(typed.base, { queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
+      const c = await runCountyPath(extra.identityParcel || S.handParcel ? displayAddress(resolved) : typed.base, { queryOpts, fetch: lookupFetch, now, onStage, resolved });
+      if (run !== S.run) return;
+      if (c.kind === 'ok' || c.kind === 'unit') { out = c; S.path = 'county'; }
+    } catch { /* said below */ }
+    if (!out) out = { kind: 'none', profile: createProfile(), pending: [], why: 'The county records for this parcel could not be read just now. Try again, or add the details yourself.' };
+  } else if (!stayOld) {
+    // the owner owns the whole condominium complex: the rules city is read from one of its unit records (same lot, same city)
+    let rulesFrom = null;
+    const unitCand = queryOpts.ownsWholeBuilding && (S.identity?.code === 'several_units' || S.identity?.code === 'unit_not_found') ? S.identity.candidates?.[0]?.parcelId : null;
+    if (unitCand) {
+      try { const u = await resolveProperty({ parcel: unitCand }, { fetch: lookupFetch, now, timeoutMs: 8000 }); if (u.status === 'matched') rulesFrom = u.property; } catch { /* rules then stay not chosen */ }
+      if (run !== S.run) return;
+    }
+    try {
+      const c = await runCountyPath(typed.base, { rulesFrom, queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
       if (c.kind === 'ok') { out = c; S.path = 'county'; }
       else if (c.kind === 'confirm') { out = c; S.path = 'county'; S.countyMatched = c.matchedAddress; }
       else if (c.kind === 'unit') { out = c; S.path = 'county'; }
     } catch { /* the older path below answers instead */ }
   }
-  if (!out && run === S.run) {
+  if (!out && run === S.run && !resolved) {
     S.path = 'fallback';
     const query = extra.confirmMatchedAddress && S.countyMatched && !extra.parcelApn ? S.countyMatched : typed.base;
     out = await new Promise((resolve) => {
@@ -305,7 +360,7 @@ async function lookup(extra = {}) {
   // never accept a match in a different city from the one typed (core/place-check.js): say so instead of showing another property
   // never accept a match in another city, or a handed-over parcel at another address, without the owner saying so (core/place-check.js):
   // show what was found and ask; "Yes" uses exactly that answer, "No" goes back to the address
-  const away = S.placeOk ? null : placeConflict(typed.base, out);
+  const away = S.placeOk || resolved ? null : placeConflict(typed.base, out);
   if (away) {
     progress.done(); S.phase = 'confirm'; S.base = null; S.extra = {}; recompute();
     // a handed-over parcel at another address: "Yes" opens that parcel at its own address (the profile is never a mix of the two)
@@ -333,7 +388,7 @@ async function lookup(extra = {}) {
     acceptOk(out, run, extra, false);
   } else {
     progress.done(); S.phase = 'results'; S.notFound = true; S.base = out.profile ?? createProfile(); S.extra = {}; recompute();
-    announce("We couldn't find that address automatically. Add your property details below.");
+    announce(out.why ?? "We couldn't find that address automatically. Add your property details below.");
     S.focusId = 'h-profile';
   }
   S.keepStatus = S.phase === 'results';
@@ -347,6 +402,14 @@ function acceptOk(out, run, extra, render = true) {
   announce('Here is your property. Type over anything that is not right.');
   S.focusId = extra.focusId ?? 'h-profile';
   follow(run, out.pending ?? []);
+  // a reopen link said what the owner controls: applied once, only where the question is asked (a parcel with 2+ homes)
+  const sc = S.handScope; S.handScope = null;
+  if (sc && scopeNeeded()) {
+    if (sc === 'unit' && S.handUnit) S.unit = S.handUnit;
+    S.handUnit = null;
+    chooseOwn(sc === 'unit' ? 'condo' : 'multi_family', S.focusId);
+    return;
+  }
   if (render) { S.keepStatus = true; renderAll(); }
 }
 
@@ -405,7 +468,7 @@ function resetSession() {
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
-  S.path = ''; S.countyMatched = ''; S.picked = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
+  S.path = ''; S.countyMatched = ''; S.picked = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
 }
@@ -447,6 +510,8 @@ els.form.addEventListener('submit', (ev) => {
   resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++;
   // a handed-over parcel number belongs to the address it came with: it is used for that first lookup only
   S.handParcel = S.nextParcel && q === S.nextAddress ? S.nextParcel : null; S.nextParcel = null;
+  S.linkScope = q === S.nextAddress && S.nextScope ? { scope: S.nextScope, unit: S.nextUnit ?? null } : null;
+  S.handScope = q === S.nextAddress ? S.nextScope ?? null : null; S.handUnit = S.handScope === 'unit' ? S.nextUnit ?? null : null; S.nextScope = null; S.nextUnit = null;
   renderAll();
   lookup();
 });
@@ -529,7 +594,10 @@ function compute() {
     maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null, // dollars typed by the owner -> cents
     feasibility: feasibleOn() ? { assumptions: S.feasAssume, demand: S.demand ?? {},
       // sourced listed asking prices as the price input of the nightly and 30+ day options (core/sourced-prices.js); occupancy stays an assumption
-      priceFor: S.asking ? (o) => sourcedPrice(o, (o.stay === 'mid' ? S.asking.monthly : S.asking.short)[o.categoryKey] ?? null, now) : null } : null });
+      // a 12-month lease of a whole home: HUD's area-level Fair Market Rent for its bedrooms (core/lease-prices.js); other prices: commercial comparisons
+      priceFor: (o) => (o.stay === 'lease' ? leasePrice(o, S.profile, now, { view })
+        : S.asking && (o.stay === 'mid' || o.unit === 'night') ? sourcedPrice(o, (o.stay === 'mid' ? S.asking.monthly : S.asking.short)[o.categoryKey] ?? null, now)
+          : commercialPrice(o, S.profile, now, { view })) } : null });
   if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(L.allOpps.map((o) => o.categoryKey)); }
   const main = L.main;
   // only the value that could not be used is dropped (and said so); the owner's other numbers for that option stay
@@ -647,9 +715,27 @@ function renderLookup() {
       <ul class="plain" style="list-style:none;padding:0;margin-top:8px">${list}</ul>
       <div style="margin-top:10px"><button class="btn" id="cand-none" type="button" data-act="cand-none">None of these. I will add the details myself</button></div></section>`);
   }
+  if (S.phase === 'identity' && S.result?.id) parts.push(identityHtml(S.result.id));
   if (S.phase === 'unit' && S.unitAsk) parts.push(unitStepHtml());
   els.lookup.innerHTML = parts.join('');
   if (S.phase === 'unit') paintUnitList();
+}
+
+// ---- which property did you mean? (core/property-identity.js needs_confirmation) ----------------------------------------
+const DIFFERS = { city: 'another city', zip: 'another ZIP', number: 'another house number', direction: 'another direction (N/S/E/W)', 'street type': 'another street type', unit: 'another unit',
+  'city not typed': 'no city was typed', 'given as parcel number': 'the parcel number handed over', 'given as address': 'the address typed', 'several at this address': 'same address, separate parcel', 'point not inside': 'near the point', 'under the point': 'under the point' };
+function identityHtml(id) {
+  const list = id.candidates.map((c, i) => `<li class="row between" style="padding:8px 0;border-top:${i ? '1px solid var(--line)' : '0'}">
+      <span><strong>${esc(c.siteAddress)}</strong><br><span class="small muted">${esc([c.city, c.useDescription, (c.differsBy ?? []).map((d) => DIFFERS[d] ?? d).join(', ')].filter(Boolean).join(' · '))}</span></span>
+      <button class="btn sm" id="id-pick-${safeId(c.parcelId ?? i)}" type="button" data-act="id-pick" data-parcel="${esc(c.parcelId ?? '')}"${c.parcelId ? '' : ' disabled'}>This is mine</button></li>`).join('');
+  return `<section class="card" aria-labelledby="h-identity" id="identity-step"><h2 id="h-identity">Which property did you mean?</h2>
+    <p class="callout warn" role="alert" style="margin-top:8px" id="identity-reason">${esc(id.reason)}</p>
+    <p class="small muted" style="margin-top:6px">You typed: ${esc(S.address)}. Nothing is shown until you choose: we never pick a property for you.</p>
+    ${list ? `<ul class="plain" style="list-style:none;padding:0;margin-top:8px">${list}</ul>` : ''}
+    ${id.candidateCount > id.candidates.length ? `<p class="tiny muted">${esc(nf.format(id.candidateCount - id.candidates.length))} more not shown: add the city and ZIP to narrow it.</p>` : ''}
+    <div class="row" style="margin-top:10px"><button class="btn" id="id-none" type="button" data-act="confirm-no">None of these. Edit the address</button>
+    <button class="btn" id="id-manual" type="button" data-act="cand-none">Add the details myself</button></div>
+    <p class="tiny muted" style="margin-top:8px">Parcels: ${esc(PARCEL_CREDIT)}.</p></section>`;
 }
 
 // ---- which unit is yours? ---------------------------------------------------------------------------------------------
@@ -807,6 +893,18 @@ function ownHtml() {
   return `<fieldset class="own" id="own"><legend id="own-l">What do you own here?</legend><div class="own-opts">${opts}</div>${view ? '' : '<p class="small muted" id="type-hint">Choose what you own to see more ideas. We will show the lines that fit.</p>'}</fieldset>`;
 }
 
+/** Which parcel this is and why, from the shared identity: the rules city, and any note (a community name, a unit that is not its own parcel, a possible ADU). */
+/** The two-letter state typed, when it is not California; null otherwise. @param {string} text */
+function otherState(text) { const t = parseTyped(String(text ?? '')); return t.ok && t.state && t.state !== 'CA' ? t.state : null; }
+function identityLineHtml() {
+  const id = S.identity;
+  if (id?.fellBack === true && !S.notFound) return '<p class="small muted" id="identity-line" data-identity="unconfirmed">This property was found by the address search; its parcel was not checked against the county parcel record this time. Check the address and parcel number.</p>';
+  if (!id || id.status !== 'matched' || !id.property) return '';
+  const j = id.property.jurisdiction;
+  const rulesOf = j.unincorporated ? 'unincorporated Los Angeles County' : j.city ? `the City of ${j.city}` : 'not known';
+  return `<div class="small muted" id="identity-line"><p>One county parcel matches this address exactly (key ${esc(id.property.key)}). Local rules: ${esc(rulesOf)}${j.postalCity && j.city && j.postalCity !== j.city ? ` (the mailing city is ${esc(j.postalCity)})` : ''}, from the assessor record.</p>
+    ${id.notes.map((n) => `<p class="identity-note">${esc(n)}</p>`).join('')}</div>`;
+}
 function profileHtml() {
   const attrs = S.profile.attributes;
   const addr = hasValue(attrs.address) ? String(attrs.address.value) : S.address;
@@ -819,7 +917,8 @@ function profileHtml() {
     <div class="prop-head"><h2 id="h-profile" tabindex="-1">${addr ? esc(addr) : 'Your property'}</h2>
       ${apn ? `<p class="small muted" id="prop-parcel">Parcel ${esc(apn)}</p>` : ''}
       <button class="btn primary sm next-top" id="next-earn-top" type="button" data-act="next-earn">Next: see what it could earn</button></div>
-    ${S.notFound ? `<p class="callout" id="not-found">We couldn't find that address automatically. Add your property details below.</p>` : ''}
+    ${S.notFound ? `<p class="callout" id="not-found">${esc(S.identity && S.identity.status !== 'matched' && !S.identity.fellBack ? `${S.identity.reason} Add your property details below if you want an estimate anyway.` : "We couldn't find that address automatically. Add your property details below.")}</p>` : ''}
+    ${identityLineHtml()}
     ${ownHtml()}
     ${condoLine}
     <p class="small muted" id="facts-help">Type over any number that is not right. Everything below updates at once. ${esc(REASSURE)}</p>
@@ -1179,12 +1278,19 @@ const placeUnchosen = (view) => !view.placeKnown && S.rulePlace === '';
 const coverageState = (view, c = view.coverage) => (placeUnchosen(view) ? 'none' : c?.rulesCoverage ?? 'none');
 const listWords = (xs) => xs.map((u) => u.label).join(', ');
 const LEASE_WORDS = 'Rules for 30+ day stays and leases (rent control, eviction protection, the state rent cap) are not on file.';
+/** The place whose rules apply, by name, from the looked-up jurisdiction ("the City of Pasadena", "unincorporated Los Angeles County"); null when not known. */
+function rulesPlaceName() {
+  const j = S.profile?.attributes?.jurisdiction;
+  if (!hasValue(j)) return null;
+  if (j.value.unincorporated) return 'unincorporated Los Angeles County';
+  return j.value.city ? `the City of ${j.value.city}` : null;
+}
 function notAppliedWarning(view) {
   const unc = view.coverage?.uncovered ?? [];
   const why = placeUnchosen(view)
     ? 'In a place with short-term rental rules (the City of Los Angeles, for example) the real figure may be much lower, or not permitted at all. Choose the place under “Which local rules apply?” to check it; until then treat this number as an upper bound that may not be legal.'
     : !view.places.length
-      ? 'No verified rules for this place are on file here. In a place with short-term rental rules the real figure may be much lower, or not permitted at all. Check your local rules before you rely on it; until then treat this number as an upper bound that may not be legal.'
+      ? `${esc(rulesPlaceName() ? `Rules for ${rulesPlaceName()} are not on file here.` : 'No verified rules for this place are on file here.')} In a place with short-term rental rules the real figure may be much lower, or not permitted at all. Check your local rules before you rely on it; until then treat this number as an upper bound that may not be legal.`
       : `No local rule is on file for any part of it: ${esc(listWords(unc))}.${unc.some((u) => u.reason === 'long_stay') ? ` ${LEASE_WORDS}` : ''} Check those rules before you rely on this figure.`;
   return `<div class="callout bad" role="alert" id="rules-not-applied"><p><strong>Local rules were NOT applied to this figure.</strong> ${why}</p>${placeUnchosen(view) ? '<p><a href="#rules-place" data-act="focus-rules-place">Choose a place</a></p>' : ''}</div>`;
 }
@@ -1282,16 +1388,19 @@ function feasAssumptionsHtml() {
       <p class="tiny muted" id="feas-${k}-src" data-assumption="${k}">${a.owner ? 'Your number.' : `Assumption: ${esc(FEASIBILITY_ASSUMPTIONS[k].source)}.`}</p>`).join('')}
   </div>`;
 }
+const PRICE_KIND = { listed: 'median listed asking price, Inside Airbnb; not earnings', 'area-rent': 'HUD Fair Market Rent for the area; not a prediction for this home', commercial: 'commercial comparison; not residential earnings' };
 function feasRowHtml(a, cards, view) {
   const conflicts = a.conflicts.length ? `Cannot run with: ${esc(a.conflicts.map((c) => c.label).join(', '))}` : '<span class="muted">No conflict on file</span>';
   const pr = a.figure?.priceRange ?? null;
-  const prHtml = pr ? `<div class="sourced-price" data-sourced-price="${esc(a.id)}"><div>Price uncertainty: middle half of listed asking prices ${money(pr.loCents)} to ${money(pr.hiCents)} a ${esc(pr.unit)}, so gross about ${money(pr.grossAtLowPrice)} to ${money(pr.grossAtHighPrice)} a year.</div>
+  const rangeWords = !pr ? '' : pr.loCents === null ? `Price uncertainty: the source publishes one figure, not a spread (${esc(PRICE_KIND[pr.kind] ?? pr.kind)}).${pr.grossAtPrice ? ` At exactly that figure the gross is ${money(pr.grossAtPrice)} a year; the wider range above is the estimator's own planning spread, not the source's.` : ''}`
+    : `Price uncertainty: ${esc(pr.rangeLabel ?? 'middle half of listed asking prices')} ${money(pr.loCents)} to ${money(pr.hiCents)} a ${esc(pr.unit)}, so gross about ${money(pr.grossAtLowPrice)} to ${money(pr.grossAtHighPrice)} a year.`;
+  const prHtml = pr ? `<div class="sourced-price" data-sourced-price="${esc(a.id)}" data-price-kind="${esc(pr.kind ?? 'listed')}"><div>${rangeWords}</div>
     <details><summary>How the price was made</summary><ul class="plain">${pr.adjustments.map((t) => `<li>${esc(t)}</li>`).join('')}${pr.caveats.map((t) => `<li class="muted">${esc(t)}</li>`).join('')}</ul></details></div>` : '';
   const fig = a.figure ? `<div>Gross ${money(a.figure.grossLo)} to ${money(a.figure.grossHi)}</div><div>Net ${money(a.figure.netLo)} to ${money(a.figure.netHi)}</div>${prHtml}` : '<span class="muted">No figure</span>';
   const ass = a.assumptions.map((x) => {
     const shown = x.key === 'priceCents' ? money(x.value) : x.key === 'platformFeeRate' ? `${Number((x.value * 100).toFixed(2))}%` : `${nf.format(x.value)} ${esc(x.unit)}${x.value === 1 ? '' : 's'}`;
     const btn = cards.has(a.id) && x.key !== 'platformFeeRate' ? ` <button class="btn sm" type="button" data-act="edit-input" data-oid="${esc(a.id)}" data-key="${esc(x.key)}">Change it</button>` : '';
-    const kind = x.key === 'priceCents' && pr ? 'median listed asking price, Inside Airbnb; not earnings' : x.assumed ? 'assumption' : 'your number';
+    const kind = x.key === 'priceCents' && pr ? PRICE_KIND[pr.kind ?? 'listed'] : x.assumed ? (x.key === 'priceCents' ? 'default assumption: no reusable local price source found' : 'assumption') : 'your number';
     return `<li data-assume="${esc(x.key)}">${esc(x.label)}: ${shown} <span class="muted">(${kind})</span>${btn}</li>`;
   }).join('');
   const costs = [...a.costs.onFile.map((t) => `<li>On file: ${esc(t)}</li>`), ...a.costs.assumed.map((t) => `<li>Assumed: ${esc(t)}</li>`), ...a.costs.notIncluded.map((t) => `<li class="muted">${esc(t)}</li>`)].join('');
@@ -1328,12 +1437,18 @@ function summaryHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
-  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null,
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? null : null, linkScope: S.linkScope ?? null,
     netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
   const text = JSON.stringify(summary, null, 1);
   S.summaryText = text;
+  const cpLink = cityPrettyLink(summary);
   return dKey('feas-summary', 'Summary for other apps (JSON, no personal data)', `<p class="small muted">The same figures as above, in the shape documented in docs/HANDOFF.md, for City Pretty or any other app. It holds the address, the parcel number and the options; nothing about you.</p>
-    <p><button class="btn sm" type="button" data-act="copy-summary" id="copy-summary">Copy the summary</button> <span class="small muted" id="copy-summary-status" role="status"></span></p>
+    <p><button class="btn sm" type="button" data-act="copy-summary" id="copy-summary">Copy the summary</button>
+      <button class="btn sm" type="button" data-act="download-summary" id="download-summary">Download summary (.json)</button>
+      ${cpLink ? `<a class="btn sm" id="open-city-pretty" href="${esc(cpLink)}" target="_blank" rel="noopener">Open in City Pretty</a>` : ''}
+      <span class="small muted" id="copy-summary-status" role="status"></span></p>
+    <p class="small muted">"Open in City Pretty" carries the compact form of this summary in the link's # part (not sent to any server): feasible options, figures, legal status and sources; the full summary is the copied or downloaded one.</p>
+    ${summary.reopenLink ? `<p class="small">Link that reopens exactly this parcel${summary.ownershipScope ? ` (${summary.ownershipScope === 'unit' ? 'one unit' : 'the whole property'})` : ''}: <a id="reopen-link" href="${esc(summary.reopenLink)}">${esc(summary.reopenLink)}</a></p>` : ''}
     <pre class="tiny" id="feas-summary-json" data-encoded-length="${encodeSummary(summary).length}" style="max-height:320px;overflow:auto;white-space:pre-wrap">${esc(text)}</pre>`, false, 'panel');
 }
 /** Demand evidence from the listed-prices table (only when that switch is on too): a count of similar listings and their review activity, never occupancy. */
@@ -1345,8 +1460,12 @@ async function loadDemand() {
   // one unit in a building: only the bedrooms the owner gave for their own unit (the record's are the building's)
   const oneUnit = viewNow().view === 'condo';
   const beds = hasValue(at.bedrooms) && (!oneUnit || at.bedrooms.tag === 'owner-confirmed') ? Number(at.bedrooms.value) : null;
-  const multi = viewIsMulti() && !oneUnit;
-  const key = `${here?.lat},${here?.lng},${beds},${multi},${oneUnit}`;
+  // a house with its ADU (the owner chose the whole property): the main home and the ADU are each matched by their own bedrooms
+  const houseAdu = !oneUnit && isHouseWithAdu(S.profile);
+  const multi = viewIsMulti() && !oneUnit && !houseAdu;
+  const mainBeds = houseAdu ? mainHomeBedrooms(S.profile)?.beds ?? null : beds;
+  const aduBeds = houseAdu && hasValue(at.adu_bedrooms) ? Number(at.adu_bedrooms.value) : null;
+  const key = `${here?.lat},${here?.lng},${beds},${multi},${oneUnit},${houseAdu}`;
   if (S.demandFor === key) return;
   S.demandFor = key;
   try {
@@ -1355,7 +1474,8 @@ async function loadDemand() {
     /** @type {{short: Record<string, any>, monthly: Record<string, any>}} */ const asking = { short: {}, monthly: {} };
     for (const cat of ['entire_home', 'private_room', 'apartment_unit', 'adu']) {
       // the bedrooms on file for a lot with two or more homes are the building's total, never one unit's: no unit-size match
-      const q = { categoryKey: cat, bedrooms: Number.isFinite(beds) && !multi ? beds : null, lat: here?.lat, lng: here?.lng };
+      const b = houseAdu ? (cat === 'adu' ? aduBeds : mainBeds) : beds;
+      const q = { categoryKey: cat, bedrooms: Number.isFinite(b) && !multi ? b : null, lat: here?.lat, lng: here?.lng };
       const a = m.askingFor(q, d.ASKING_PRICES_LA, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM);
       const mo = d.ASKING_PRICES_LA_MONTHLY ? m.askingFor({ ...q, stay: 'monthly' }, d.ASKING_PRICES_LA_MONTHLY, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM) : null;
       if (a) asking.short[cat] = a;
@@ -1378,7 +1498,7 @@ function earnHtml(view) {
   S.error = '';
   const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
   const caution = verifiedLine + (S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
-    : `${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
+    : `${!view.places.length && rulesPlaceName() ? `Rules for ${rulesPlaceName()} are not on file here, so no local rule was applied. ` : ''}${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
   const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> ${view.feas && S.asking && (Object.keys(S.asking.short).length || Object.keys(S.asking.monthly).length)
     ? 'Prices of the stay options marked "listed asking price" are what similar Inside Airbnb listings nearby ask (not earnings). How often anything is booked, and every other price, are default assumptions unless you enter your own.'
     : 'Prices and bookings are default assumptions, not from local data, unless you enter your own.'}</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
@@ -1485,8 +1605,35 @@ function holdHtml(hold) {
 }
 
 /** Page 2. Computed here, on demand: the page-1 list never pays for it. */
+/**
+ * Two or more homes on the parcel and the owner has not said what they own: the whole property or one unit decides every option, so it is
+ * asked before any figure is shown (owner rule: whole property vs one unit, feasibility before revenue). A condominium unit record (its own
+ * parcel) is one unit already and is not asked.
+ */
+function scopeNeeded() {
+  if (!S.profile || S.ownerType || S.wholeBuilding || S.unit) return false;
+  return viewIsMulti() && viewNow().view !== 'condo';
+}
+function scopeHtml() {
+  const n = Number(S.profile.attributes.units.value);
+  const at = S.profile.attributes;
+  // a house with a possible second home on the record (core/identity-profile.js): the whole property is the house view with an ADU
+  const aduLot = n === 2 && hasValue(at.adu_area_sqft) && hasValue(at.property_type) && at.property_type.value === 'single_family';
+  const a = S.profile.attributes.address;
+  const street = hasValue(a) ? String(a.value).split(',')[0] : S.address;
+  return `<div class="earn-page stack"><p>${BACK_LINK}</p>
+    <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
+    <section class="card" id="scope-ask" aria-labelledby="h-scope"><h2 id="h-scope">Do you own or control the whole property, or one unit?</h2>
+      <p class="stack" style="margin-top:8px">The county record shows <strong>${esc(nf.format(n))} homes</strong> on this parcel (${esc(PARCEL_CREDIT)}). What can be rented, and what it could earn, is different for the whole property and for one unit, so nothing is worked out until you say.</p>
+      ${aduLot ? `<p class="small" id="scope-adu">The record reads as a house with a possible second home (${esc(nf.format(Number(at.adu_area_sqft.value)))} sq ft): not an apartment building. Confirm it on the property page.</p>` : ''}
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="${aduLot ? 'single_family' : 'multi_family'}">${aduLot ? 'The whole property (the house and the second home)' : `The whole property (all ${esc(nf.format(n))} homes)`}</button>
+      <button class="btn" id="scope-unit" type="button" data-act="scope" value="condo">One unit</button></div>
+      <p class="small muted" style="margin-top:8px">One unit: the building's totals (bedrooms, yard, parking) are not counted as yours; you add your own unit's facts.</p></section></div>`;
+}
+
 function renderEarn() {
   if (!(S.phase === 'results' && S.profile)) { showProperty(false); return; }
+  if (scopeNeeded()) { els.earn.innerHTML = scopeHtml(); return; }
   let view;
   try { view = compute(); } catch (e) {
     els.earn.innerHTML = `<div class="stack"><p>${BACK_LINK}</p><h1 id="h-earn" tabindex="-1">What your property could earn</h1><div class="callout bad" role="alert">Something went wrong while working out the estimates. Go back, change a value and try again.</div></div>`;
@@ -1773,9 +1920,11 @@ document.addEventListener('click', (ev) => {
     return;
   }
   if (act === 'confirm-no') { S.phase = 'address'; S.result = null; announce('Edit the address and search again.'); renderAll(); els.input.focus(); els.input.select(); return; }
+  if (act === 'id-pick') { const pa = b.dataset.parcel; if (/^\d{10}$/.test(pa)) lookup({ identityParcel: pa }); return; }
   if (act === 'pick') { S.parcelApn = b.dataset.apn || null; lookup({ confirmMatchedAddress: S.confirmed, parcelApn: b.dataset.apn }); return; }
   if (act === 'unit-whole') { chooseWhole(); return; }
   if (act === 'own') { chooseOwn(b.value, b.id); return; }
+  if (act === 'scope') { chooseOwn(b.value, 'h-earn'); return; }
   if (act === 'back-units') { ev.preventDefault(); S.afterBack = 'f-units_available_to_rent'; if (history.state && history.state.v === 'earn') history.back(); else showProperty(true); return; }
   if (act === 'fact-choice') { chooseFact(b.dataset.key, b.dataset.v, b.id); return; }
   if (act === 'cand-none') {
@@ -1803,6 +1952,16 @@ document.addEventListener('click', (ev) => {
     S.focusId = k === 'bool' ? `f-${safeId(key)}-yes` : `f-${safeId(key)}`;
     renderAll();
     announce(`${factLabel(key)} is back to the looked-up value.`);
+    return;
+  }
+  if (act === 'download-summary') {
+    const st = document.getElementById('copy-summary-status');
+    try {
+      const url = URL.createObjectURL(new Blob([S.summaryText ?? ''], { type: 'application/json' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'everyspace-summary.json'; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (st) st.textContent = 'Downloaded.';
+    } catch { if (st) st.textContent = 'Could not download: select the text below instead.'; }
     return;
   }
   if (act === 'copy-summary') {
@@ -1955,10 +2114,26 @@ if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
     frag = new URLSearchParams(location.hash.replace(/^#/, ''));
     addr = frag.get('address') || new URLSearchParams(location.search).get('address') || '';
     // a Los Angeles County assessor parcel number handed over with the address (10 digits, dashes allowed): opened exactly, then checked
-    const pa = String(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '').replace(/-/g, '').trim();
-    handParcel = /^\d{10}$/.test(pa) ? pa : null;
+    // also the property key the hand-off summary carries (lac-ain:<AIN>)
+    handParcel = parseParcel(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '');
+    // what the owner controls, carried by the summary's reopen link: whole property or one unit (and which unit)
+    // read strictly by core/url-switches.js (query first, else the fragment); kept in the address bar like the switches
+    const sc = scopeFrom(location.search) ?? scopeFrom(location.hash.replace(/^#/, ''));
+    S.nextScope = sc?.scope ?? null;
+    S.nextUnit = sc?.unit ? CORE_PARCEL.cleanUnit(sc.unit) : null;
   } catch { addr = ''; }
   addr = addr.trim().slice(0, MAX_ADDRESS);
+  if (!addr && handParcel) {
+    // a parcel with no address: the parcel's own site address from the assessor record is shown and used; nothing else is assumed
+    try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
+    resolveProperty({ parcel: handParcel }, { fetch: lookupFetch, now: nowIso(), timeoutMs: 8000 }).then((id) => {
+      if (id.status !== 'matched') { announce(`${id.reason}`, true); els.input.focus(); return; }
+      const a = displayAddress(id.property);
+      els.input.value = a; S.nextParcel = handParcel; S.nextAddress = a;
+      els.form.requestSubmit();
+    }, () => announce('The parcel could not be opened just now. Type the address instead.', true));
+    return;
+  }
   if (!addr) return;
   // the address is read once and cleared; only the page switches stay (core/url-switches.js): never a number, never the address
   try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }

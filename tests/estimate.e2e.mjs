@@ -706,7 +706,9 @@ await scenario('arrival URLs: no address, empty, malformed and very long values 
   await page.goto(URL_PAGE + '#address=' + 'x'.repeat(5000));
   await page.waitForSelector(OUTCOME);
   const qs = nominatimQs(rec);
-  assert.ok(qs.length >= 1 && qs.every((q) => q.length <= 300), `address is capped at 300 characters (${qs.map((q) => q.length)})`);
+  // the shared property identity reads the typed text first: a 5,000-letter "address" cannot be read, so the page says so and asks no
+  // geocoder at all; whatever is asked is still capped at 300 characters
+  assert.ok(qs.every((q) => q.length <= 300), `address is capped at 300 characters (${qs.map((q) => q.length)})`);
   assert.equal(await page.evaluate(() => location.hash + location.search), '', 'arrival address removed from the URL');
   assert.equal(await page.getAttribute('#address', 'maxlength'), '300');
 });

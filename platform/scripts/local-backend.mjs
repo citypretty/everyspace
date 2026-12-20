@@ -28,13 +28,15 @@ const AUTH_STUB = path.join(PLATFORM, 'tests/helpers/auth_stub.sql');
 
 // ------------------------------------------------------------------ options
 export function parseArgs(argv) {
-  const o = { port: 9980, schema: 'full', confirmEmail: 'required', quiet: false };
+  // maxRows: like the hosted API's row cap (1000 by default there), a read returns at most this many rows whatever it asks for
+  const o = { port: 9980, schema: 'full', confirmEmail: 'required', quiet: false, maxRows: 1000 };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--port') o.port = Number(argv[++i]);
     else if (a === '--schema') o.schema = argv[++i];
     else if (a === '--confirm-email') o.confirmEmail = argv[++i];
     else if (a === '--quiet') o.quiet = true;
+    else if (a === '--max-rows') o.maxRows = Number(argv[++i]);
   }
   if (!['full', 'live'].includes(o.schema)) throw new Error('--schema is full or live');
   if (!['required', 'auto'].includes(o.confirmEmail)) throw new Error('--confirm-email is required or auto');
@@ -107,7 +109,7 @@ export function parseSelect(s) {
   });
 }
 
-function makeRest(db) {
+function makeRest(db, { maxRows = 1000 } = {}) {
   const fkCache = new Map();
   async function fks(a, b) { // single-column foreign keys between tables a and b, in both directions
     const key = `${a}|${b}`;
@@ -189,7 +191,9 @@ function makeRest(db) {
     const ta = 't0'; const args = []; const where = filters(params, ta, args);
     if (extraWhere) where.push(extraWhere);
     const cols = await columnsSql(table, ta, parseSelect(params.get('select')), where);
-    const lim = params.get('limit') ? ` limit ${Math.max(0, Math.min(100000, Number(params.get('limit')) | 0))}` : '';
+    const asked = params.get('limit') ? Math.max(0, Number(params.get('limit')) | 0) : Infinity;
+    const cap = Math.min(asked, maxRows > 0 ? maxRows : 100000, 100000);
+    const lim = ` limit ${cap}`;
     const off = params.get('offset') ? ` offset ${Math.max(0, Number(params.get('offset')) | 0)}` : '';
     const sql = `select coalesce(json_agg(r), '[]'::json) as rows from (select ${cols} from public.${q(table)} ${ta}${where.length ? ` where ${where.join(' and ')}` : ''}${orderSql(params, ta)}${lim}${off}) r`;
     return (await db.query(sql, args)).rows[0].rows;
@@ -270,7 +274,7 @@ export async function startLocalBackend(opts = {}) {
   const o = { ...parseArgs([]), ...opts };
   const log = o.quiet ? () => {} : (...a) => console.log('[local-backend]', ...a);
   const { db, migrations } = await openDb({ schema: o.schema });
-  const rest = makeRest(db);
+  const rest = makeRest(db, o);
   const jwt = signer(crypto.randomBytes(32));
   const now = () => Math.floor(Date.now() / 1000);
   const ANON_KEY = 'local-anon-key';
@@ -292,7 +296,7 @@ export async function startLocalBackend(opts = {}) {
       return r;
     }));
   }
-  const restOn = (tx) => makeRest(tx);
+  const restOn = (tx) => makeRest(tx, o);
 
   const userRow = async (id) => (await serial(() => db.query(`select a.id, a.email, a.confirmed_at, a.created_at, u.raw_user_meta_data from local_auth.accounts a join auth.users u on u.id = a.id where a.id = $1`, [id]))).rows[0] ?? null;
   const userJson = (u) => ({ id: u.id, aud: 'authenticated', role: 'authenticated', email: u.email, email_confirmed_at: u.confirmed_at, confirmed_at: u.confirmed_at,

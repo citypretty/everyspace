@@ -14,9 +14,12 @@ test('permission paths: never blocks, ask asks, allowed runs only inside its lim
   assert.equal(outcome([{ action: 'send_message', level: 'never' }], { action: 'send_message' }), 'blocked');
   assert.equal(outcome([{ action: 'send_message', level: 'allowed' }], { action: 'send_message' }), 'runs');
   const price = [{ action: 'price_change', level: 'allowed', limit_pct: 10 }];
-  assert.equal(outcome(price, { action: 'price_change', payload: { change_pct: -10 } }), 'runs');
-  assert.equal(outcome(price, { action: 'price_change', payload: { change_pct: 15 } }), 'asks');
-  assert.equal(outcome(price, { action: 'price_change', payload: {} }), 'asks', 'no stated change cannot be checked');
+  assert.equal(outcome(price, { action: 'price_change', payload: { old_cents: 10000, new_cents: 9000 } }), 'runs');
+  assert.equal(outcome(price, { action: 'price_change', payload: { old_cents: 10000, new_cents: 11500 } }), 'asks');
+  assert.equal(outcome(price, { action: 'price_change', payload: {} }), 'asks', 'no current price cannot be checked');
+  // review 4: the stated percentage is never trusted; $99 -> $89 is 10.1%, over a 10% limit
+  assert.equal(outcome(price, { action: 'price_change', payload: { change_pct: -10, old_cents: 9900, new_cents: 8900 } }), 'asks');
+  assert.equal(outcome(price, { action: 'price_change', payload: { change_pct: -10 } }), 'asks');
   const spend = [{ action: 'spend_money', level: 'allowed', limit_cents: 2000 }];
   assert.equal(outcome(spend, { action: 'spend_money', payload: { amount_cents: 2000 } }), 'runs');
   assert.equal(outcome(spend, { action: 'spend_money', payload: { amount_cents: 2001 } }), 'asks');

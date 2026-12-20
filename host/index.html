@@ -1369,10 +1369,15 @@ const AI_EVENTS = { proposed: 'suggested', approved: 'approved', rejected: 'reje
   manager_on: 'manager turned on', manager_off: 'manager turned off', paused: 'paused', resumed: 'resumed', permission_set: 'permission changed' };
 function aiProposalText(p) {
   const pay = p.payload ?? {};
-  if (p.action === 'price_change') return `${money(pay.old_cents ?? 0)} → ${money(pay.new_cents ?? 0)} a night (${pay.change_pct}%), ${pay.starts_on} to ${pay.ends_on}`;
+  // every field is escaped: a payload is data, even though the database checks it (review finding 17)
+  if (p.action === 'price_change') {
+    const unit = esc(pay.unit ?? 'night'), pct = Number(pay.change_pct);
+    const from = Number.isInteger(pay.old_cents) ? money(pay.old_cents) : 'no current price';
+    return `${from} → ${Number.isInteger(pay.new_cents) ? money(pay.new_cents) : '?'} a ${unit}${Number.isFinite(pct) ? ` (${pct > 0 ? '+' : ''}${pct}%)` : ''}, ${esc(String(pay.starts_on ?? '?'))} to ${esc(String(pay.ends_on ?? '?'))}`;
+  }
   if (p.action === 'reply_draft') return `Draft: “${esc(pay.text ?? '')}”`;
   if (p.action === 'cleaning_task') return `${esc(pay.title ?? 'Clean')}, due ${pay.due_at ? new Date(pay.due_at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }) : 'soon'}`;
-  if (p.action === 'spend_money') return `${money(pay.amount_cents ?? 0)}`;
+  if (p.action === 'spend_money') return Number.isInteger(pay.amount_cents) ? money(pay.amount_cents) : '';
   return '';
 }
 function aiPanel() {
@@ -1442,19 +1447,39 @@ const offYet = (what) => `<div class="callout small" data-off>${esc(what)} isn't
 async function loadOps() {
   S.opsWanted = true;
   const known = S.ops ?? {};
-  const q = async (k, make) => {
+  await loadMods();
+  // Every row is read, page by page in a fixed order (newest first, then id), until a page comes back empty, so a server row
+  // cap never cuts a list short without saying so. Past OPS_MAX rows, or on an error mid-way, the list is marked incomplete.
+  const q = async (k, table, cols, by) => {
     if (known[k]?.missing) return known[k]; // not there: not asked again until the page is reloaded
-    try { const r = await make(); if (!r.error) return { rows: r.data ?? [] }; return isMissing(r.error) ? { missing: true } : { error: prettyError(r.error.message) }; }
-    catch (e) { return { error: e?.message || 'Something went wrong.' }; }
+    try {
+      const page = (from, to) => sb.from(table).select(cols).order(by, { ascending: false }).order('id', { ascending: false }).range(from, to);
+      const r = MODS.ops ? await MODS.ops.fetchAllPages(page, { pageSize: 1000, max: OPS_MAX }) : { ...(await page(0, 999)), complete: false };
+      if (r.error && !r.rows?.length && isMissing(r.error)) return { missing: true };
+      const rows = r.rows ?? r.data ?? [];
+      if (r.error && !rows.length) return { error: prettyError(r.error.message) };
+      // the oldest date read: when the list is incomplete, that month and the ones before it may be missing entries
+      const oldest = rows.length ? String(rows[rows.length - 1][by] ?? '').slice(0, 7) : null;
+      return { rows, complete: r.complete === true, oldest };
+    } catch (e) { return { error: e?.message || 'Something went wrong.' }; }
   };
   const [comms, prices, expenses, payouts] = await Promise.all([
-    q('comms', () => sb.from('communications').select('id, space_id, channel_key, direction, body, status, reply_to, guest_label, sent_at, created_at').order('created_at', { ascending: false }).limit(500)),
-    q('prices', () => sb.from('pricing_rules').select('id, space_id, channel_key, rule_type, unit, amount_cents, starts_on, ends_on, set_by, note, created_at').order('created_at', { ascending: false }).limit(1000)),
-    q('expenses', () => sb.from('expenses').select('id, property_id, space_id, category, amount_cents, incurred_on, note, created_at').order('incurred_on', { ascending: false }).limit(2000)),
-    q('payouts', () => sb.from('revenue_entries').select('id, property_id, space_id, channel_key, gross_cents, platform_fee_cents, cleaning_cents, tax_cents, net_cents, earned_on, source, created_at').order('earned_on', { ascending: false }).limit(2000)),
+    q('comms', 'communications', 'id, space_id, channel_key, direction, body, status, reply_to, guest_label, sent_at, created_at', 'created_at'),
+    q('prices', 'pricing_rules', 'id, space_id, channel_key, rule_type, unit, amount_cents, starts_on, ends_on, set_by, note, created_at', 'created_at'),
+    q('expenses', 'expenses', 'id, property_id, space_id, category, amount_cents, incurred_on, note, created_at', 'incurred_on'),
+    q('payouts', 'revenue_entries', 'id, property_id, space_id, channel_key, gross_cents, platform_fee_cents, cleaning_cents, tax_cents, net_cents, earned_on, source, created_at', 'earned_on'),
   ]);
   S.ops = { comms, prices, expenses, payouts };
 }
+const OPS_MAX = 20000;
+const SHOWN_ROWS = 200; // longest list drawn on screen; totals always use every row loaded
+// Money lists not read in full: the month from which entries may be missing (that month and older), or null when complete
+function moneyCutFrom() {
+  const cut = ['payouts', 'expenses'].map((k) => S.ops?.[k]).filter((x) => x?.rows && !x.complete);
+  if (!cut.length) return null;
+  return cut.map((x) => x.oldest ?? '9999-12').sort().pop(); // the newest of the oldest months read: from there back, something may be missing
+}
+const opsCutNote = (what) => `<div class="callout warn small" data-incomplete style="margin-bottom:14px">Not every ${what} could be loaded (more than ${OPS_MAX.toLocaleString('en-US')} rows, or the connection failed part-way). Months marked "incomplete" may be missing entries, and downloads are turned off until everything loads. Reload to try again.</div>`;
 // first visit to Inbox or Money: load their tables, then draw again
 function wantOps() {
   if (S.ops || wantOps.busy) return;
@@ -1559,7 +1584,7 @@ function keepDatesDialog(spaceId) {
   const s = S.spaces.find((x) => x.id === spaceId); if (!s) return;
   const today = localDay(Date.now(), tzOf(s.id));
   openDialog(`<form method="dialog" data-form="keep" data-space="${esc(s.id)}" novalidate>
-    <div class="dh"><h2>Keep dates for myself</h2><p class="small muted" style="margin:4px 0 0">“${esc(s.title)}” is not offered on these days. Nothing is changed on other sites.</p></div>
+    <div class="dh"><h2>Keep dates for myself</h2><p class="small muted" style="margin:4px 0 0" data-keep-what>${(s.quantity ?? 1) > 1 ? `All ${s.quantity} units of “${esc(s.title)}” are closed on these days, so it can only be kept when none of them is booked.` : `“${esc(s.title)}” is not offered on these days.`} Sites that read your Everyspace calendar link will show these dates as closed after their next sync; on a site that does not read it, close the dates there yourself. Everyspace changes nothing else on other sites.</p></div>
     <div class="db stack">
       <div class="fields"><label class="f">First day<input type="date" name="from" value="${today}" min="${today}" required></label><label class="f">Last day<input type="date" name="to" value="${addDays(today, 1)}" min="${today}" required></label></div>
       <label class="f">Note <span class="muted" style="font-weight:400">(optional, only you see it)</span><input type="text" name="note" maxlength="120" autocomplete="off"></label>
@@ -1583,14 +1608,19 @@ async function keepCheck() {
   const n = (keepCheck.n = (keepCheck.n ?? 0) + 1);
   say('', 'Checking the bookings Everyspace has for these days…', false);
   await loadMods();
-  const { data, error } = await sb.rpc('availability_conflicts', { p_space: f.dataset.space, p_starts: range.starts, p_ends: range.ends });
+  // owner_hold_conflicts also refuses while any unit of a multi-unit space is in use (keeping dates closes every unit).
+  // Where it is not switched on yet, a one-unit space falls back to availability_conflicts (the same answer there).
+  const qty = S.spaces.find((x) => x.id === f.dataset.space)?.quantity ?? 1;
+  const args = { p_space: f.dataset.space, p_starts: range.starts, p_ends: range.ends };
+  let { data, error } = await sb.rpc('owner_hold_conflicts', args);
+  if (error && isMissing(error) && qty <= 1) ({ data, error } = await sb.rpc('availability_conflicts', args));
   if (n !== keepCheck.n || !f.isConnected) return;
   if (error) {
     if (isAuthError(error)) { closeDialog(); await endSession(); return; }
-    if (isMissing(error)) { f.dataset.off = '1'; return say('', "Keeping dates for yourself isn't switched on for Everyspace yet. Nothing was changed.", false); }
+    if (isMissing(error)) { f.dataset.off = '1'; return say('', `Keeping dates for yourself${qty > 1 ? ` on a space with ${qty} units` : ''} isn't switched on for Everyspace yet. Nothing was changed.`, false); }
     return say('bad', esc(prettyError(error.message)), false);
   }
-  if (!data?.length) return say('ok', '<b>Free.</b> Nothing Everyspace knows of is booked or held then (as of the last calendar sync). Keeping these days refuses new requests for them.', true);
+  if (!data?.length) return say('ok', `<b>Free.</b> Nothing Everyspace knows of is booked or held then (as of the last calendar sync). Keeping these days closes ${qty > 1 ? `all ${qty} units and ` : ''}refuses new requests for them.`, true);
   return say('bad', `<b>Not free.</b> ${conflictText(data).map(esc).join(' ')}`, false);
 }
 
@@ -1609,9 +1639,10 @@ function earningsPart() {
   const wait = opsState('payouts', 'Entering payouts') || opsState('expenses', 'Entering expenses');
   let mine = wait;
   if (!wait) {
-    const sum = MODS.ops.earningsSummary({ payouts: opsRows('payouts'), expenses: opsRows('expenses'), spaces: S.spaces, properties: S.properties });
+    const cutFrom = moneyCutFrom();
+    const sum = MODS.ops.earningsSummary({ payouts: opsRows('payouts'), expenses: opsRows('expenses'), spaces: S.spaces, properties: S.properties, incompleteFrom: cutFrom });
     const pay = opsRows('payouts');
-    mine = `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addpayout">Add a payout</button><button class="btn" data-act="pastecsv" data-kind="payouts">Paste payouts (CSV)</button>${sum.length ? '<button class="btn" data-act="exportcsv" data-kind="totals">Download totals (CSV)</button><button class="btn" data-act="exportcsv" data-kind="entries">Download entries (CSV)</button>' : ''}</div>
+    mine = `${cutFrom ? opsCutNote('payout and expense') : ''}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addpayout">Add a payout</button><button class="btn" data-act="pastecsv" data-kind="payouts">Paste payouts (CSV)</button>${sum.length && !cutFrom ? '<button class="btn" data-act="exportcsv" data-kind="totals">Download totals (CSV)</button><button class="btn" data-act="exportcsv" data-kind="entries">Download entries (CSV)</button>' : ''}</div>
       ${sum.length ? sum.map(monthHtml).join('') : '<div class="card flat empty" data-money-empty>Nothing entered yet. Add what each site paid you (from its payout or transaction report) and your costs under Expenses; the totals per space and month appear here.</div>'}
       ${pay.length ? `<details class="more" style="margin-top:14px" data-payout-list><summary>Payouts you entered (${pay.length})</summary><div class="list" style="margin-top:8px">${pay.map((r) => `<div class="item" data-payout="${esc(r.id)}"><div class="grow small"><b>${esc(shortDay(`${r.earned_on}T12:00:00Z`, 'UTC'))} · ${esc(r.space_id ? spaceTitle(r.space_id) : 'Whole place')}</b>${r.channel_key ? `${esc(siteName(r.channel_key))} · ` : ''}gross ${money(r.gross_cents)}, site fee ${money(r.platform_fee_cents)}, cleaning ${money(r.cleaning_cents)}, tax ${money(r.tax_cents)}${r.source === 'csv' ? ' · from a pasted CSV' : ''}</div><span class="small" style="font-weight:700">net ${money(r.net_cents ?? (r.gross_cents - r.platform_fee_cents - r.cleaning_cents - r.tax_cents))}</span><button class="btn sm ghost danger" data-act="delpayout" data-id="${esc(r.id)}">Remove</button></div>`).join('')}</div></details>` : ''}`;
   }
@@ -1622,7 +1653,7 @@ function earningsPart() {
 }
 function monthHtml(m) {
   const k = (label, v, extra = '') => `<div class="card flat"><div class="small muted">${label}</div><div class="kpi" ${extra}>${money(v)}</div></div>`;
-  return `<section class="mmonth" data-month="${esc(m.month)}" aria-labelledby="m-${esc(m.month)}" style="margin-top:18px"><h2 id="m-${esc(m.month)}" style="margin-bottom:10px">${fmtMonth(m.month)}</h2>
+  return `<section class="mmonth" data-month="${esc(m.month)}" ${m.incomplete ? 'data-incomplete-month' : ''} aria-labelledby="m-${esc(m.month)}" style="margin-top:18px"><h2 id="m-${esc(m.month)}" style="margin-bottom:10px">${fmtMonth(m.month)}${m.incomplete ? ' <span class="chip warn">incomplete</span>' : ''}</h2>
     <div class="money-kpis">${k('Gross', m.total.gross)}${k('Site fees', m.total.siteFees)}${k('Cleaning and tax passed on', m.total.passedOn)}${k('Your expenses', m.total.expenses)}${k('Net', m.total.net, 'data-net')}</div>
     <div class="list" style="margin-top:10px">${m.rows.map((r) => `<div class="item mrow" data-mrow="${esc(r.key)}"><div class="grow small"><b>${esc(r.label)}</b>gross ${money(r.gross)} · site fees ${money(r.siteFees)} · cleaning and tax ${money(r.passedOn)} · expenses ${money(r.expenses)}</div><span class="net">net ${money(r.net)}</span></div>`).join('')}</div></section>`;
 }
@@ -1643,9 +1674,10 @@ function expensesPart() {
   const rows = opsRows('expenses'), cat = Object.fromEntries(MODS.ops.EXPENSE_CATEGORIES);
   const total = rows.reduce((t, r) => t + Number(r.amount_cents), 0);
   const forWhat = (r) => (r.space_id ? `${esc(spaceTitle(r.space_id))}` : `Whole place: ${esc(S.properties.find((p) => p.id === r.property_id)?.title ?? 'a removed place')}`);
-  return `<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addexpense">Add an expense</button><button class="btn" data-act="pastecsv" data-kind="expenses">Paste expenses (CSV)</button></div>
-    ${rows.length ? `<p class="small" data-expense-total>${rows.length} ${rows.length === 1 ? 'expense' : 'expenses'} entered, ${money(total)} in all. They count against each space's earnings, month by month.</p>
-      <div class="list" data-expenses>${rows.map((r) => `<div class="item" data-expense="${esc(r.id)}"><div class="grow small"><b>${esc(shortDay(`${r.incurred_on}T12:00:00Z`, 'UTC'))} · ${esc(cat[r.category] ?? r.category)}</b>${forWhat(r)}${r.note ? ` · ${esc(r.note)}` : ''}</div><span class="small" style="font-weight:700">${money(r.amount_cents)}</span><button class="btn sm ghost danger" data-act="delexpense" data-id="${esc(r.id)}">Remove</button></div>`).join('')}</div>`
+  const full = S.ops.expenses.complete !== false;
+  return `${full ? '' : opsCutNote('expense')}<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="addexpense">Add an expense</button><button class="btn" data-act="pastecsv" data-kind="expenses">Paste expenses (CSV)</button></div>
+    ${rows.length ? `<p class="small" data-expense-total>${full ? '' : 'At least '}${rows.length.toLocaleString('en-US')} ${rows.length === 1 ? 'expense' : 'expenses'} entered, ${full ? '' : 'at least '}${money(total)} in all. They count against each space's earnings, month by month.</p>
+      ${rows.length > SHOWN_ROWS ? `<p class="small muted" data-expenses-shown>Showing the newest ${SHOWN_ROWS} here; every one of them counts in the totals above and on Earnings.</p>` : ''}<div class="list" data-expenses>${rows.slice(0, SHOWN_ROWS).map((r) => `<div class="item" data-expense="${esc(r.id)}"><div class="grow small"><b>${esc(shortDay(`${r.incurred_on}T12:00:00Z`, 'UTC'))} · ${esc(cat[r.category] ?? r.category)}</b>${forWhat(r)}${r.note ? ` · ${esc(r.note)}` : ''}</div><span class="small" style="font-weight:700">${money(r.amount_cents)}</span><button class="btn sm ghost danger" data-act="delexpense" data-id="${esc(r.id)}">Remove</button></div>`).join('')}</div>`
       : '<div class="card flat empty" data-expenses-empty>No expenses entered yet. Add cleaning, supplies, repairs and other costs so Earnings can show what you keep.</div>'}`;
 }
 function forOptions() { return S.properties.map((p) => `<optgroup label="${esc(p.title)}"><option value="p:${esc(p.id)}">Whole place</option>${placeSpaces(p.id).map((s) => `<option value="s:${esc(s.id)}">${esc(s.title)}</option>`).join('')}</optgroup>`).join(''); }
@@ -1679,8 +1711,8 @@ function payoutDialog() {
     <div class="df"><button class="btn" type="button" data-act="close">Cancel</button><button class="btn primary" type="submit">Add payout</button></div></form>`);
 }
 const CSV_HELP = {
-  expenses: { head: 'date,amount,category,space,place,note', example: 'date,amount,category,space,note\n2027-01-14,85.00,cleaning,Room,after a stay', what: 'expenses', fields: 'date and amount are needed; category, space, place and note are optional. A row with a space counts against that space; a row with only a place, against the whole place.' },
-  payouts: { head: 'date,space,site,gross,fee,cleaning,tax', example: 'date,space,site,gross,fee,cleaning,tax\n2027-01-20,Room,Airbnb,500.00,15.00,60.00,40.00', what: 'payouts', fields: 'date, space and gross are needed; site, fee, cleaning and tax are optional.' },
+  expenses: { head: 'date,amount,category,space,place,note', example: 'date,amount,category,space,note\n2027-01-14,85.00,cleaning,Room,after a stay', what: 'expenses', fields: 'date and amount are needed; category, space, place and note are optional. Amounts or notes with a comma need quotes. A row with a space counts against that space; a row with only a place, against the whole place.' },
+  payouts: { head: 'date,space,site,gross,fee,cleaning,tax', example: 'date,space,site,gross,fee,cleaning,tax\n2027-01-20,Room,Airbnb,500.00,15.00,60.00,40.00', what: 'payouts', fields: 'date, space and "gross" (what guests paid) or "net" (what reached you) are needed; site, fee, cleaning and tax are optional. A column called only "payout", "amount" or "total" is not used: name it gross or net. Amounts with a comma (1,234.56) need quotes.' },
 };
 function pasteDialog(kind) {
   const h = CSV_HELP[kind]; if (!h) return;
@@ -1702,8 +1734,10 @@ function csvPreview() {
   const f = dlg().querySelector('form[data-form="pastecsv"]'); if (!f || !MODS.ops) return;
   const out = f.querySelector('#csvPreview'), btn = f.querySelector('button[type=submit]');
   if (!f.elements.csv.value.trim()) { out.textContent = 'Paste the rows, then check what will be added.'; btn.disabled = true; return; }
-  const { rows, errors } = csvParsed(f);
-  out.innerHTML = `<p style="margin:0" data-csv-ready><b>${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} ready to add.</b>${errors.length ? ` ${errors.length} ${errors.length === 1 ? 'row has' : 'rows have'} a problem and will not be added:` : ''}</p>${errors.length ? `<ul style="margin:6px 0 0;padding-inline-start:1.2rem;color:var(--bad)" data-csv-errors>${errors.slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+  const { rows, errors, totals } = csvParsed(f);
+  // the totals of what will be added, before anything is stored
+  const sums = !rows.length || !totals ? '' : f.dataset.kind === 'expenses' ? ` Together ${money(totals.amount_cents)}.` : ` Together ${money(totals.gross_cents)} gross (what guests paid), ${money(totals.net_cents)} net (what reached you).`;
+  out.innerHTML = `<p style="margin:0" data-csv-ready><b>${rows.length} ${rows.length === 1 ? 'row is' : 'rows are'} ready to add.</b><span data-csv-totals>${sums}</span>${errors.length ? ` ${errors.length} ${errors.length === 1 ? 'row has' : 'rows have'} a problem and will not be added:` : ''}</p>${errors.length ? `<ul style="margin:6px 0 0;padding-inline-start:1.2rem;color:var(--bad)" data-csv-errors>${errors.slice(0, 12).map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
   btn.disabled = !rows.length; btn.textContent = rows.length ? `Add ${rows.length} ${rows.length === 1 ? 'row' : 'rows'}` : 'Add the rows';
 }
 
@@ -2628,11 +2662,14 @@ document.addEventListener('click', async (e) => {
   else if (a === 'pastecsv') { await loadMods(); const k = t.dataset.kind === 'expenses' ? 'expenses' : 'payouts'; if (!opsRows(k)) return toast(`Entering ${k} isn't switched on for Everyspace yet. Nothing was changed.`, true); pasteDialog(k); }
   else if (a === 'exportcsv') {
     if (!MODS.ops) return;
-    const ctx = { payouts: opsRows('payouts') ?? [], expenses: opsRows('expenses') ?? [], spaces: S.spaces, properties: S.properties, sites: SITES };
+    const cutFrom = moneyCutFrom();
+    const ctx = { payouts: opsRows('payouts') ?? [], expenses: opsRows('expenses') ?? [], spaces: S.spaces, properties: S.properties, sites: SITES, complete: !cutFrom, incompleteFrom: cutFrom };
     const stamp = localDay(Date.now(), 'America/Los_Angeles');
-    if (t.dataset.kind === 'entries') download(`everyspace-entries-${stamp}.csv`, MODS.ops.entriesCsv(ctx));
-    else download(`everyspace-earnings-${stamp}.csv`, MODS.ops.earningsCsv(MODS.ops.earningsSummary(ctx)));
-    toast('Downloaded. The file stays on this device.');
+    try { // refused (never short) when not every entry could be loaded
+      if (t.dataset.kind === 'entries') download(`everyspace-entries-${stamp}.csv`, MODS.ops.entriesCsv(ctx));
+      else download(`everyspace-earnings-${stamp}.csv`, MODS.ops.earningsCsv(MODS.ops.earningsSummary(ctx)));
+      toast('Downloaded. The file stays on this device.');
+    } catch (e) { toast(e.message, true); }
   }
   else if (a === 'copyreply') {
     const box = t.closest('form')?.elements.body; if (!box?.value.trim()) return toast('Write the reply first.', true);

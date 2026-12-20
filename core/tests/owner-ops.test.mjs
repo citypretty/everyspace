@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseMoney, parseDay, parseCsv, toCsv, parseExpenseCsv, parsePayoutCsv, earningsSummary, earningsCsv, entriesCsv,
+  parseMoney, parseDay, parseCsv, readCsv, toCsv, parseExpenseCsv, parsePayoutCsv, earningsSummary, earningsCsv, entriesCsv, fetchAllPages,
   marketsFor, currentPrice, priceHistory, datedPrices, latestBasePrices, askingKeyFor, inboxThreads, managerMessages, conflictWords,
 } from '../owner-ops.js';
 import { proposeActions } from '../ai-manager.js';
@@ -115,4 +115,86 @@ test('owner holds: what the availability check found, in words', () => {
   ], { reservations: [{ id: 'r1', kind: 'booking', channel: 'airbnb' }, { id: 'r2', kind: 'owner_block', channel: 'everyspace' }], holds: [{ id: 'h1', channel: 'vrbo' }],
     siteName: (c) => ({ airbnb: 'Airbnb', vrbo: 'Vrbo' })[c] ?? c, when: () => 'Jan 3 – Jan 5' });
   assert.deepEqual(words, ['Booked on Airbnb, Jan 3 – Jan 5.', 'A request from Vrbo is held for Jan 3 – Jan 5.', 'You already keep Jan 3 – Jan 5 for yourself.', 'Every unit of this space is taken then.']);
+});
+
+// ---------------------------------------------------------------- outside review, findings 11, 12 and 13 (each reproduced first)
+const SITES = { airbnb: 'Airbnb', vrbo: 'Vrbo' };
+test('review 12: money needs proper thousands grouping (",250" and "1,23" are not amounts)', () => {
+  for (const bad of [',250', '1,23', '1,2345', '12,345,67', '1,,234', ',', '1,234,']) assert.equal(parseMoney(bad), null, bad);
+  assert.equal(parseMoney('1,234'), 123400); assert.equal(parseMoney('12,345,678.90'), 1234567890); assert.equal(parseMoney('$ 1,234.56'), 123456);
+});
+
+test('review 12: a malformed CSV is refused, never read into the wrong rows', () => {
+  const unclosed = readCsv('date,amount,note\n2027-01-01,5,"soap\n2027-01-02,7,mop');
+  assert.match(unclosed.errors[0], /quote.*not closed/i);
+  assert.match(readCsv('a,b\n"x"y,1').errors[0], /after a closing quote/i);
+  assert.match(readCsv('a,b\nx"y,1').errors[0], /quote inside/i);
+  assert.deepEqual(readCsv('a,b\n"x, y",1').errors, []);
+  // the whole paste is refused when the CSV itself is broken: the unclosed note would otherwise swallow the next expense
+  const r = parseExpenseCsv('date,amount,note\n2027-01-01,5,"soap\n2027-01-02,7,mop', { spaces, properties: properties.slice(0, 1) });
+  assert.equal(r.rows.length, 0); assert.match(r.errors[0], /not closed/);
+});
+
+test('review 12: a row with more or fewer cells than the header is named and skipped (an unquoted 1,234.56 is not $1)', () => {
+  const r = parseExpenseCsv('date,amount\n2027-01-01,1,234.56\n2027-01-02,"1,234.56"', { spaces, properties: properties.slice(0, 1) });
+  assert.equal(r.rows.length, 1); assert.equal(r.rows[0].amount_cents, 123456);
+  assert.match(r.errors[0], /Row 2: .*3 cells.*header has 2/);
+  const short = parsePayoutCsv('date,space,gross,fee\n2027-01-02,Yard,100', { spaces, properties, sites: SITES });
+  assert.equal(short.rows.length, 0); assert.match(short.errors[0], /Row 2: .*3 cells.*header has 4/);
+});
+
+test('review 12: payout columns must say gross or net; "payout", "amount" and "total" are ambiguous and refused', () => {
+  for (const h of ['payout', 'amount', 'total']) {
+    const r = parsePayoutCsv(`date,space,${h},fee\n2027-01-02,Yard,90,10`, { spaces, properties, sites: SITES });
+    assert.equal(r.rows.length, 0, h); assert.match(r.errors[0], /gross.*net/i, h);
+  }
+  // the reported case: "payout" next to "gross" must not be read as the gross
+  const both = parsePayoutCsv('date,space,payout,gross,fee\n2027-01-02,Yard,90,100,10', { spaces, properties, sites: SITES });
+  assert.equal(both.rows.length, 0); assert.match(both.errors[0], /payout/);
+});
+
+test('review 12: an explicit net column works: gross = net + fees; gross and net together must agree', () => {
+  const net = parsePayoutCsv('date,space,net,fee,cleaning\n2027-01-02,Yard,80,10,10', { spaces, properties, sites: SITES });
+  assert.deepEqual(net.errors, []); assert.equal(net.rows[0].gross_cents, 10000); assert.equal(net.rows[0].platform_fee_cents, 1000);
+  const ok = parsePayoutCsv('date,space,gross,net,fee\n2027-01-02,Yard,100,90,10\n2027-01-03,Yard,100,80,10', { spaces, properties, sites: SITES });
+  assert.equal(ok.rows.length, 1); assert.match(ok.errors[0], /Row 3: .*does not add up/);
+  const dup = parsePayoutCsv('date,space,gross,guest paid\n2027-01-02,Yard,100,100', { spaces, properties, sites: SITES });
+  assert.equal(dup.rows.length, 0); assert.match(dup.errors[0], /more than one column/i);
+});
+
+test('review 12: the preview carries totals before anything is stored', () => {
+  const e = parseExpenseCsv('date,amount\n2027-01-01,5\n2027-01-02,7.50', { spaces, properties: properties.slice(0, 1) });
+  assert.deepEqual(e.totals, { rows: 2, amount_cents: 1250 });
+  const p = parsePayoutCsv('date,space,gross,fee,tax\n2027-01-02,Yard,100,10,5\n2027-01-03,Yard,50,,', { spaces, properties, sites: SITES });
+  assert.deepEqual(p.totals, { rows: 2, gross_cents: 15000, net_cents: 13500 });
+});
+
+test('review 13: formulas are neutralised after leading spaces, tabs, newlines or control characters', () => {
+  const out = toCsv([[' =1+1', '\n=1+1', '\t@x', '\u0001+2', ' -3', '-12.50', 'plain']]);
+  assert.equal(out, `"' =1+1","'\n=1+1","'\t@x","'\u0001+2","' -3",-12.50,plain\r\n`);
+});
+
+test('review 11: every page is read, by rows returned (a server cap smaller than the page asked for does not stop early)', async () => {
+  const table = Array.from({ length: 2001 }, (_, i) => ({ id: i, amount_cents: 10000 }));
+  const calls = [];
+  const page = async (from, to) => { calls.push([from, to]); const capped = Math.min(to, from + 499); return { data: table.slice(from, capped + 1), error: null }; };
+  const r = await fetchAllPages(page, { pageSize: 1000, max: 50000 });
+  assert.equal(r.complete, true); assert.equal(r.rows.length, 2001);
+  assert.equal(r.rows.reduce((t, x) => t + x.amount_cents, 0), 20010000, '$200,100');
+  assert.deepEqual(calls.slice(0, 3), [[0, 999], [500, 1499], [1000, 1999]]);
+});
+
+test('review 11: past the cap, or on an error, the load says it is incomplete; incomplete months are flagged and exports refused', async () => {
+  const table = Array.from({ length: 30 }, (_, i) => ({ id: i }));
+  const capped = await fetchAllPages(async (from, to) => ({ data: table.slice(from, to + 1), error: null }), { pageSize: 10, max: 20 });
+  assert.equal(capped.complete, false); assert.equal(capped.rows.length, 20);
+  const exact = await fetchAllPages(async (from, to) => ({ data: table.slice(from, to + 1), error: null }), { pageSize: 10, max: 30 });
+  assert.equal(exact.complete, true, 'exactly max rows is complete'); assert.equal(exact.rows.length, 30);
+  const failed = await fetchAllPages(async (from) => (from ? { data: null, error: { message: 'down' } } : { data: table.slice(0, 10), error: null }), { pageSize: 10, max: 100 });
+  assert.equal(failed.complete, false); assert.equal(failed.error.message, 'down');
+  const payouts = [{ space_id: 's1', earned_on: '2027-03-02', gross_cents: 100 }, { space_id: 's1', earned_on: '2027-01-02', gross_cents: 100 }];
+  const s = earningsSummary({ payouts, expenses: [], spaces, properties, incompleteFrom: '2027-02' });
+  assert.deepEqual(s.map((m) => [m.month, m.incomplete]), [['2027-03', false], ['2027-01', true]]);
+  assert.throws(() => earningsCsv(s), /incomplete/);
+  assert.throws(() => entriesCsv({ payouts, expenses: [], spaces, properties, complete: false }), /incomplete/);
 });

@@ -31,8 +31,10 @@ export function outcome(permissions, proposal) {
   const pay = proposal.payload ?? {};
   if (proposal.action === 'spend_money') return Number.isFinite(pay.amount_cents) && p?.limit_cents != null && pay.amount_cents <= p.limit_cents ? 'runs' : 'asks';
   if (proposal.action === 'price_change') {
-    if (!Number.isFinite(pay.change_pct)) return 'asks';
-    return p?.limit_pct == null || Math.abs(pay.change_pct) <= p.limit_pct ? 'runs' : 'asks';
+    // measured from the current price and the proposed whole cents, never from a stated percentage (the database does the same)
+    const from = pay.old_cents, to = pay.new_cents;
+    if (!Number.isInteger(from) || from <= 0 || !Number.isInteger(to) || to <= 0) return 'asks';
+    return p?.limit_pct == null || Math.abs(to - from) * 100 <= p.limit_pct * from ? 'runs' : 'asks';
   }
   return 'runs';
 }
@@ -98,7 +100,7 @@ export function proposeActions(state) {
     if (open.length < 3) continue;
     const newCents = Math.round((p.amount_cents * 0.9) / 100) * 100;
     out.push({ action: 'price_change', space_id: p.space_id, key: `price:${p.space_id}:${open[0]}:${open[open.length - 1]}`,
-      payload: { unit: 'night', change_pct: -10, old_cents: p.amount_cents, new_cents: newCents, starts_on: open[0], ends_on: open[open.length - 1] },
+      payload: { unit: 'night', change_pct: Math.round(((newCents - p.amount_cents) * 100000) / p.amount_cents) / 1000, old_cents: p.amount_cents, new_cents: newCents, starts_on: open[0], ends_on: open[open.length - 1] },
       figures: { open_nights: open.length, of_nights: 7, source: 'your own base price' },
       reason: 'Several of the next seven nights are still open. A lower price for those nights only may fill some of them.' });
   }

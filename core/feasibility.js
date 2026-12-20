@@ -178,15 +178,23 @@ export function physicalFit(o, profile, A, { oneUnit = false } = {}) {
  * allows it (with or without limits); a rule that does not reach this use, an unverified rule, or no rules for the place is 'not_on_file'.
  * @param {any} row a ranking row of core/legal-income.js (with rulesApplied) @returns {{status:LegalStatus, text:string}}
  */
-export function legalStatus(row) {
+export function legalStatus(row, place = null) {
   if (!row) return { status: 'not_on_file', text: 'Rules not on file' };
   if (row.status === 'not_permitted' || row.rules === 'not_permitted') return { status: 'not_allowed', text: row.notPermitted?.reason ?? 'Not permitted by the verified rules on file' };
   if (row.rulesApplied && (row.rules === 'allowed' || row.rules === 'allowed_with_limits')) return { status: 'allowed', text: row.rules === 'allowed_with_limits' ? 'Allowed with the verified limits shown' : 'Allowed under the verified rules on file' };
   const why = row.uncheckedReason === 'long_stay' ? 'Rules for stays over 30 days and leases are not on file'
     : row.uncheckedReason === 'no_rule_on_file' ? 'No local rule on file covers this use'
       : row.rules === 'not_verified' ? 'The local rule text is not verified yet'
-        : 'No verified local rules for this place are on file';
+        : place ? `Rules for ${place} are not on file` : 'No verified local rules for this place are on file';
   return { status: 'not_on_file', text: why };
+}
+
+/** The place whose rules apply, by name, from the looked-up jurisdiction; null when not known. @param {PropertyProfile} profile */
+export function placeName(profile) {
+  const j = read(profile, 'jurisdiction')?.value;
+  if (!j) return null;
+  if (j.unincorporated === true) return 'unincorporated Los Angeles County';
+  return typeof j.city === 'string' && j.city ? `the City of ${j.city}` : null;
 }
 
 /**
@@ -254,7 +262,7 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
   return [...heldRows, ...c.opps.map((o) => {
     const e = c.estimates[o.id];
     const row = byRow.get(o.id);
-    const legal = legalStatus(row);
+    const legal = legalStatus(row, placeName(profile));
     const physical = physicalFit(baseOf(o), profile, A, { oneUnit });
     const sc = e?.available ? e.scenarios : null;
     const figure = sc ? { grossLo: sc.conservative.grossCentsPerYear, grossHi: sc.optimistic.grossCentsPerYear, netLo: sc.conservative.noiCentsPerYear, netHi: sc.optimistic.noiCentsPerYear } : null;
@@ -267,8 +275,13 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
     const sourced = sp && priceIn && priceIn.tag !== 'owner-confirmed' && priceIn.value === sp.priceCents.value ? sp : null;
     if (figure && sourced && sourced.priceCents.value > 0) {
       const k = (/** @type {number} */ c) => c / sourced.priceCents.value;
-      figure.priceRange = { ...sourced.range, adjustments: sourced.adjustments, caveats: sourced.caveats,
-        grossAtLowPrice: Math.round(figure.grossLo * k(sourced.range.loCents)), grossAtHighPrice: Math.round(figure.grossHi * k(sourced.range.hiCents)) };
+      // kind: 'listed' (listed asking prices), 'area-rent' (an area-level rent such as HUD's), 'commercial' (a commercial comparison);
+      // a source that publishes no spread has no range (never made up)
+      const base = { kind: sourced.kind ?? 'listed', sourceUrl: sourced.sourceUrl ?? 'https://insideairbnb.com/get-the-data/', source: sourced.priceCents.source, priceCents: sourced.priceCents.value,
+        adjustments: sourced.adjustments, caveats: sourced.caveats, ...(sourced.rangeLabel ? { rangeLabel: sourced.rangeLabel } : {}) };
+      figure.priceRange = sourced.range
+        ? { ...base, ...sourced.range, grossAtLowPrice: Math.round(figure.grossLo * k(sourced.range.loCents)), grossAtHighPrice: Math.round(figure.grossHi * k(sourced.range.hiCents)) }
+        : { ...base, loCents: null, hiCents: null, unit: o.unit, grossAtLowPrice: null, grossAtHighPrice: null };
     }
     const reasons = [];
     if (legal.status !== 'allowed') reasons.push(legal.status === 'not_allowed' ? `Not allowed: ${legal.text}` : `Rules not on file: ${legal.text}`);

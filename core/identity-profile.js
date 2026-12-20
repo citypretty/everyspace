@@ -37,6 +37,8 @@ export function identityAttributes(property, now) {
       note: 'Possible ADU or second unit: the county record does not say it is a permitted ADU. Confirm it.' });
     out.adu_area_sqft = sourced(sd.value.livingAreaSqft, { tag: 'estimated', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: SECOND_DWELLING_CONFIDENCE, unit: 'sqft',
       method: `living area of the second improvement record (SQFTmain${sd.value.record})` });
+    if (typeof sd.value.bedrooms === 'number' && sd.value.bedrooms >= 0) out.adu_bedrooms = sourced(sd.value.bedrooms, { tag: 'estimated', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: SECOND_DWELLING_CONFIDENCE,
+      method: `bedrooms of the second improvement record (Bedrooms${sd.value.record})` });
   }
   return out;
 }

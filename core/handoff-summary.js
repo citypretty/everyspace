@@ -14,6 +14,17 @@ const val = (a) => (a && a.tag !== 'unavailable' && a.value !== null && a.value 
 const fact = (a) => (val(a) === null ? null : { value: a.value, tag: a.tag, source: a.source ?? null });
 const range = (/** @type {number|null|undefined} */ lo, /** @type {number|null|undefined} */ hi) => (typeof lo === 'number' && typeof hi === 'number' ? { low: lo, high: hi } : null);
 
+/** Where an option's price came from, in one word set. @param {any} a an assessment */
+function priceBasisOf(a) {
+  const p = (a.assumptions ?? []).find((/** @type {any} */ x) => x.key === 'priceCents');
+  if (p && !p.assumed) return 'owner';
+  const k = a.figure?.priceRange?.kind;
+  if (k === 'area-rent') return 'area rent';
+  if (k === 'commercial') return 'commercial comparison';
+  if (k === 'listed') return 'listed asking price';
+  return p ? 'default assumption' : null;
+}
+
 /**
  * @param {{profile:any, address:string, residence:'yes'|'no', feasibility:any, ranking:any[], opps:any[], now:string, netLo?:number|null, netHi?:number|null,
  *   grossLo?:number|null, grossHi?:number|null}} input
@@ -34,7 +45,8 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
       ...(r?.notPermitted?.sourceUrl ? [r.notPermitted.sourceUrl] : []),
     ])].sort();
     sources.forEach((s) => all.add(s));
-    if (a.figure?.priceRange) all.add('https://insideairbnb.com/get-the-data/');
+    const priceSource = a.figure?.priceRange ? (a.figure.priceRange.sourceUrl ?? 'https://insideairbnb.com/get-the-data/') : null;
+    if (priceSource) all.add(priceSource);
     return {
       id: a.id, label: a.label, feasible: a.feasible, excludedBecause: a.excludedBecause,
       legal: { status: a.legal.status, text: a.legal.text },
@@ -47,9 +59,11 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
       // the stay market the option belongs to: 'short' (under 30 nights), 'mid' (30+ day stay), 'lease' (12-month lease), null otherwise
       stay: a.stay ?? null,
       // when the price came from listed asking prices (Inside Airbnb): the middle half of those prices and the gross at its two ends
-      priceRange: a.figure?.priceRange ? { lowCents: a.figure.priceRange.loCents, highCents: a.figure.priceRange.hiCents, per: a.figure.priceRange.unit,
+      priceRange: a.figure?.priceRange ? { kind: a.figure.priceRange.kind ?? 'listed', source: a.figure.priceRange.source ?? null, sourceUrl: priceSource, lowCents: a.figure.priceRange.loCents, highCents: a.figure.priceRange.hiCents, per: a.figure.priceRange.unit,
         grossCentsPerYear: range(a.figure.priceRange.grossAtLowPrice, a.figure.priceRange.grossAtHighPrice), adjustments: a.figure.priceRange.adjustments, caveats: a.figure.priceRange.caveats } : null,
-      sources: [...sources, ...(a.figure?.priceRange ? ['https://insideairbnb.com/get-the-data/'] : [])], confidence: a.confidence,
+      // where the price itself came from: 'default assumption' (no reusable local price source), 'listed asking price', 'area rent' or 'commercial comparison', or the owner's own
+      priceBasis: priceBasisOf(a),
+      sources: [...sources, ...(priceSource ? [priceSource] : [])], confidence: a.confidence,
     };
   });
   return {

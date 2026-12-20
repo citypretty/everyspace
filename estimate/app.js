@@ -898,7 +898,7 @@ function ownHtml() {
 function otherState(text) { const t = parseTyped(String(text ?? '')); return t.ok && t.state && t.state !== 'CA' ? t.state : null; }
 function identityLineHtml() {
   const id = S.identity;
-  if (id?.fellBack === true && !S.notFound) return '<p class="small muted" id="identity-line" data-identity="unconfirmed">The county parcel service did not answer, so this parcel was found by the older address search and is not confirmed against the assessor record. Check the address and parcel number.</p>';
+  if (id?.fellBack === true && !S.notFound) return '<p class="small muted" id="identity-line" data-identity="unconfirmed">This property was found by the address search; its parcel was not checked against the county parcel record this time. Check the address and parcel number.</p>';
   if (!id || id.status !== 'matched' || !id.property) return '';
   const j = id.property.jurisdiction;
   const rulesOf = j.unincorporated ? 'unincorporated Los Angeles County' : j.city ? `the City of ${j.city}` : 'not known';

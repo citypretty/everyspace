@@ -7,6 +7,7 @@
 // bedrooms: HUD publishes the 4-bedroom figure and a formula for larger homes that is not applied here, so no figure. No bedrooms known: no figure.
 
 import { HUD_FMR_LA } from './data/hud-fmr-la.js';
+import { isHouseWithAdu, mainHomeBedrooms } from './feasibility.js';
 
 /** Confidence Everyspace gives an area-level FMR used as one home's rent (a planning judgement, stated as such). */
 export const FMR_CONFIDENCE = 0.2;
@@ -29,7 +30,11 @@ export function leaseBedrooms(o, profile, { view = null } = {}) {
   const b = at.bedrooms;
   if (num(b) === null) return null;
   if (view === 'condo' || o.categoryKey === 'apartment_unit') return b.tag === 'owner-confirmed' ? { beds: /** @type {number} */ (num(b)), from: 'you said (your unit)' } : null;
-  if (units !== null && units >= 2) return null; // the building's total is not one home's
+  if (units !== null && units >= 2) {
+    // a house with its ADU: the main home's bedrooms are the total less the ADU's (both from the record); any other 2+ home lot: none
+    const mh = isHouseWithAdu(profile) ? mainHomeBedrooms(profile) : null;
+    return mh ? { beds: mh.beds, from: mh.from } : null; // the building's total is not one home's
+  }
   return { beds: /** @type {number} */ (num(b)), from: b.tag === 'owner-confirmed' ? 'you said' : 'the county record' };
 }
 

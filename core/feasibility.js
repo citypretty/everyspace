@@ -46,9 +46,30 @@ const sq = (/** @type {number} */ n) => `${Math.round(n).toLocaleString('en-US')
  */
 export function unitCount(profile) {
   const u = num(read(profile, 'units'));
+  // a house with a second home that is its ADU (the record's two improvement records, flagged by core/identity-profile.js, or the owner
+  // said so): one main home on the lot; the second home is the ADU option, never a second "apartment"
+  if (u !== null && isHouseWithAdu(profile)) return 1;
   if (u !== null) return Math.floor(u);
   const t = read(profile, 'property_type')?.value;
   return t === 'single_family' ? 1 : null;
+}
+/** Two homes on the record, the lot is a house (single-family use) and its second home is an ADU (possible or confirmed). @param {PropertyProfile} profile */
+export function isHouseWithAdu(profile) {
+  const u = num(read(profile, 'units'));
+  return u === 2 && read(profile, 'property_type')?.value === 'single_family' && read(profile, 'adu_present')?.value === true;
+}
+/**
+ * Bedrooms of the main home: on a house with its ADU the record's total includes the ADU's (when both come from the record, the ADU's are
+ * taken off); otherwise the bedrooms on file. Null when not known.
+ * @param {PropertyProfile} profile
+ */
+export function mainHomeBedrooms(profile) {
+  const b = read(profile, 'bedrooms');
+  const n = num(b);
+  if (n === null) return null;
+  if (!isHouseWithAdu(profile) || b?.tag === 'owner-confirmed') return { beds: n, from: b?.tag === 'owner-confirmed' ? 'you said' : 'county record' };
+  const ab = num(read(profile, 'adu_bedrooms'));
+  return ab === null || ab > n ? null : { beds: n - ab, from: `county record: ${n} in all, less the second home's ${ab}` };
 }
 /** Two or more homes on the lot (a duplex, a fourplex, an apartment building). @param {PropertyProfile} profile */
 export const isMultiUnit = (profile) => { const n = unitCount(profile); return n !== null ? n >= 2 : read(profile, 'property_type')?.value === 'multi_family'; };
@@ -106,7 +127,7 @@ export function physicalFit(o, profile, A, { oneUnit = false } = {}) {
 
   if (key === 'entire_home') {
     if (multi) return no(`This lot has ${n ?? 'several'} homes on it. "Entire home" does not apply: each unit is rented on its own, and units with tenants are not yours to rent out.`);
-    if (n === 1) return fit('One home on the lot.');
+    if (n === 1) return fit(isHouseWithAdu(profile) ? 'One main home on the lot (the second home is the ADU option).' : 'One home on the lot.');
     return unk('How many homes are on the lot is not on file.');
   }
   if (key === 'apartment_unit') {
@@ -118,13 +139,20 @@ export function physicalFit(o, profile, A, { oneUnit = false } = {}) {
     const b = read(profile, 'bedrooms');
     if (b) fact('Bedrooms', b, String(b.value));
     if (multi) return unk(`The ${b ? `${b.value} bedrooms on file are` : 'bedrooms on file are'} for the whole building; the bedrooms in your own unit are not on file.`);
-    const beds = num(b);
+    const mh = isHouseWithAdu(profile) ? mainHomeBedrooms(profile) : null;
+    if (isHouseWithAdu(profile)) { if (!mh) return unk('The bedrooms of the main home are not on file.'); facts.push(`Bedrooms in the main home: ${mh.beds} (${mh.from})`); }
+    const beds = mh ? mh.beds : num(b);
     if (beds === null) return unk('The number of bedrooms is not on file.');
     if (beds >= 2) return fit(`${beds} bedrooms on file: one can be rented while another stays yours.`);
     return no(`Only ${beds} bedroom on file: there is no spare room to rent.`);
   }
   if (key === 'adu') {
     const a = read(profile, 'adu_present');
+    if (a?.value === true && a.tag === 'estimated') {
+      const sz = num(read(profile, 'adu_area_sqft'));
+      facts.push(`Possible second home: ${sz ? sq(sz) : 'size not on file'} (county record; not confirmed as an ADU)`);
+      return unk(`The county record lists a possible second home${sz ? ` of ${sq(sz)}` : ''}, but not whether it is a permitted ADU you can rent. Say yes to "Guest house or ADU" on the property page to count it.`);
+    }
     if (a?.value === true) { fact('Guest house or ADU', a, 'yes'); return fit('A guest house or ADU is on file.'); }
     return unk('No guest house or ADU is on file.');
   }

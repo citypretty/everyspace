@@ -69,3 +69,34 @@ test('garage storage by the week: the monthly figure spread over 52/12 weeks', (
   assert.equal(p.priceCents.value, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerOccupiedSqftYear / 12 * 100 * 12 / 52 * 100));
   assert.equal(p.range.unit, 'week');
 });
+
+test('a house with a possible ADU on the record: one main home, the ADU waits for the owner, no second "apartment"', async () => {
+  const { physicalFit, assumptionsWith, unitCount, isMultiUnit } = await import('../feasibility.js');
+  const { legalIncomeView } = await import('../legal-income.js');
+  const LA = { country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County', city: 'Los Angeles' };
+  const base = { jurisdiction: A(LA), property_type: A('single_family', 'estimated'), units: A(2), bedrooms: A(3), adu_area_sqft: A(442, 'estimated') };
+  const possible = prof({ ...base, adu_present: A(true, 'estimated') });
+  assert.equal(unitCount(possible), 1);
+  assert.equal(isMultiUnit(possible), false);
+  const fit = physicalFit({ categoryKey: 'adu' }, possible, assumptionsWith());
+  assert.equal(fit.status, 'not_known');
+  assert.match(fit.text, /possible second home of 442 sq ft/);
+  assert.equal(physicalFit({ categoryKey: 'adu' }, prof({ ...base, adu_present: A(true, 'owner-confirmed') }), assumptionsWith()).status, 'fits');
+  const v = legalIncomeView(possible, { now: NOW, view: 'house', feasibility: {} });
+  const ids = v.main.feasibility.assessments.map((a) => a.id);
+  assert.ok(!ids.includes('apartment_unit'));
+  assert.ok(ids.includes('entire_home'));
+  assert.ok(ids.includes('adu'));
+  // a duplex (no ADU flag) stays a two-home building
+  const duplex = prof({ ...base, property_type: A('multi_family') });
+  assert.equal(isMultiUnit(duplex), true);
+});
+
+test('a house with its ADU: the main home\'s bedrooms are the record total less the ADU\'s, for rooms and the lease', async () => {
+  const { physicalFit, assumptionsWith, mainHomeBedrooms } = await import('../feasibility.js');
+  const p = prof({ property_type: A('single_family', 'estimated'), units: A(2), bedrooms: A(3), adu_present: A(true, 'estimated'), adu_bedrooms: A(1, 'estimated') });
+  assert.equal(mainHomeBedrooms(p).beds, 2);
+  assert.match(physicalFit({ categoryKey: 'private_room' }, p, assumptionsWith()).facts.join(' '), /main home: 2/);
+  assert.equal(leasePrice(lease('entire_home'), p, NOW).priceCents.value, HUD_FMR_LA.monthlyDollars[2] * 100);
+  assert.equal(leasePrice(lease('adu'), p, NOW).priceCents.value, HUD_FMR_LA.monthlyDollars[1] * 100);
+});

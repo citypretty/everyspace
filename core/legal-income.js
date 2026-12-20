@@ -18,7 +18,7 @@ import { optimize } from './optimizer.js';
 import { defaultResourceCapacity, identifyOpportunities } from './opportunities.js';
 import { NO_RULES_NOTE } from './regulatory.js';
 import { JURISDICTION_DEFAULTS, JURISDICTIONS } from './data/jurisdictions.js';
-import { assessOptions, feasibleIds, isMultiUnit, unitCount } from './feasibility.js';
+import { assessOptions, feasibleIds, isMultiUnit, unitCount, isHouseWithAdu } from './feasibility.js';
 
 /** @typedef {import('./types.js').Opportunity} Opportunity */
 /** @typedef {import('./types.js').OpportunityEstimate} OpportunityEstimate */
@@ -333,6 +333,11 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
   if (feasibility && isMultiUnit(withPlace) && !oneUnit) {
     for (const o of opps.filter((x) => x.categoryKey === 'entire_home')) removed.push({ id: o.id, label: o.label, reason: `This lot has ${unitCount(withPlace) ?? 'several'} homes on it, so "entire home" does not apply: each unit is rented on its own, and units with tenants are not yours to rent out.` });
     opps = opps.filter((x) => x.categoryKey !== 'entire_home');
+  }
+  // a house with its ADU: the second home is the ADU option; "apartment / unit" would count the same home twice (said, not silently dropped)
+  if (feasibility && isHouseWithAdu(withPlace) && !oneUnit) {
+    for (const o of opps.filter((x) => x.categoryKey === 'apartment_unit')) removed.push({ id: o.id, label: o.label, reason: 'The second home on this lot is its ADU, shown as the ADU option; it is not also counted as an apartment.' });
+    opps = opps.filter((x) => x.categoryKey !== 'apartment_unit');
   }
   const hoa = hasAttr(withPlace.attributes.hoa_allows_rentals) ? withPlace.attributes.hoa_allows_rentals.value : null;
   // a condo whose HOA does not allow rentals: those options are ruled out; a building owner who has not said how many units they could

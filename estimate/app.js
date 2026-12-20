@@ -27,7 +27,7 @@ import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
 import { keptSearch, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
-import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
+import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
 import { sourcedPrice } from '../core/sourced-prices.js';
 import { leasePrice } from '../core/lease-prices.js';
 import { commercialPrice } from '../core/commercial-prices.js';
@@ -1447,8 +1447,12 @@ async function loadDemand() {
   // one unit in a building: only the bedrooms the owner gave for their own unit (the record's are the building's)
   const oneUnit = viewNow().view === 'condo';
   const beds = hasValue(at.bedrooms) && (!oneUnit || at.bedrooms.tag === 'owner-confirmed') ? Number(at.bedrooms.value) : null;
-  const multi = viewIsMulti() && !oneUnit;
-  const key = `${here?.lat},${here?.lng},${beds},${multi},${oneUnit}`;
+  // a house with its ADU (the owner chose the whole property): the main home and the ADU are each matched by their own bedrooms
+  const houseAdu = !oneUnit && isHouseWithAdu(S.profile);
+  const multi = viewIsMulti() && !oneUnit && !houseAdu;
+  const mainBeds = houseAdu ? mainHomeBedrooms(S.profile)?.beds ?? null : beds;
+  const aduBeds = houseAdu && hasValue(at.adu_bedrooms) ? Number(at.adu_bedrooms.value) : null;
+  const key = `${here?.lat},${here?.lng},${beds},${multi},${oneUnit},${houseAdu}`;
   if (S.demandFor === key) return;
   S.demandFor = key;
   try {
@@ -1457,7 +1461,8 @@ async function loadDemand() {
     /** @type {{short: Record<string, any>, monthly: Record<string, any>}} */ const asking = { short: {}, monthly: {} };
     for (const cat of ['entire_home', 'private_room', 'apartment_unit', 'adu']) {
       // the bedrooms on file for a lot with two or more homes are the building's total, never one unit's: no unit-size match
-      const q = { categoryKey: cat, bedrooms: Number.isFinite(beds) && !multi ? beds : null, lat: here?.lat, lng: here?.lng };
+      const b = houseAdu ? (cat === 'adu' ? aduBeds : mainBeds) : beds;
+      const q = { categoryKey: cat, bedrooms: Number.isFinite(b) && !multi ? b : null, lat: here?.lat, lng: here?.lng };
       const a = m.askingFor(q, d.ASKING_PRICES_LA, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM);
       const mo = d.ASKING_PRICES_LA_MONTHLY ? m.askingFor({ ...q, stay: 'monthly' }, d.ASKING_PRICES_LA_MONTHLY, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM) : null;
       if (a) asking.short[cat] = a;
@@ -1598,13 +1603,17 @@ function scopeNeeded() {
 }
 function scopeHtml() {
   const n = Number(S.profile.attributes.units.value);
+  const at = S.profile.attributes;
+  // a house with a possible second home on the record (core/identity-profile.js): the whole property is the house view with an ADU
+  const aduLot = n === 2 && hasValue(at.adu_area_sqft) && hasValue(at.property_type) && at.property_type.value === 'single_family';
   const a = S.profile.attributes.address;
   const street = hasValue(a) ? String(a.value).split(',')[0] : S.address;
   return `<div class="earn-page stack"><p>${BACK_LINK}</p>
     <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
     <section class="card" id="scope-ask" aria-labelledby="h-scope"><h2 id="h-scope">Do you own or control the whole property, or one unit?</h2>
       <p class="stack" style="margin-top:8px">The county record shows <strong>${esc(nf.format(n))} homes</strong> on this parcel (${esc(PARCEL_CREDIT)}). What can be rented, and what it could earn, is different for the whole property and for one unit, so nothing is worked out until you say.</p>
-      <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="multi_family">The whole property (all ${esc(nf.format(n))} homes)</button>
+      ${aduLot ? `<p class="small" id="scope-adu">The record reads as a house with a possible second home (${esc(nf.format(Number(at.adu_area_sqft.value)))} sq ft): not an apartment building. Confirm it on the property page.</p>` : ''}
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="${aduLot ? 'single_family' : 'multi_family'}">${aduLot ? 'The whole property (the house and the second home)' : `The whole property (all ${esc(nf.format(n))} homes)`}</button>
       <button class="btn" id="scope-unit" type="button" data-act="scope" value="condo">One unit</button></div>
       <p class="small muted" style="margin-top:8px">One unit: the building's totals (bedrooms, yard, parking) are not counted as yours; you add your own unit's facts.</p></section></div>`;
 }

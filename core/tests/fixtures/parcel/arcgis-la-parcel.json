@@ -12,6 +12,7 @@
    "attributes": {
     "AIN": "9999-999-001",
     "SitusFullAddress": "99999 VENICE BLVD LOS ANGELES CA 90034",
+    "TaxRateCity": "LOS ANGELES",
     "UseCode": "0100",
     "UseType": "Residential",
     "UseDescription": "Single",

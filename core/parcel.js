@@ -490,6 +490,7 @@ function assessorOf(a, f) {
     livingAreaSqft: f.livingAreaSqft ? pos(a[f.livingAreaSqft]) : null, units: f.units ? pos(a[f.units]) : null,
     yearBuilt: f.yearBuilt ? year(a[f.yearBuilt]) : null, bedrooms: f.bedrooms ? pos(a[f.bedrooms]) : null,
     lotAreaSqft: f.lotAreaSqft ? pos(a[f.lotAreaSqft]) : null,
+    taxRateCity: f.taxRateCity ? text(a[f.taxRateCity]) : null,
   };
 }
 
@@ -520,7 +521,7 @@ export async function parcelAt(point, deps, opts = {}) {
   let pickList;
   for (const svc of candidates) {
     const f = svc.fields;
-    const outFields = [f.apn, f.address, f.useCode, f.useType, f.useDescription, f.livingAreaSqft, f.units, f.yearBuilt, f.bedrooms, f.lotAreaSqft]
+    const outFields = [f.apn, f.address, f.useCode, f.useType, f.useDescription, f.livingAreaSqft, f.units, f.yearBuilt, f.bedrooms, f.lotAreaSqft, f.taxRateCity]
       .filter((x, i, a) => x && a.indexOf(x) === i);
     const base = `${svc.url}?` + `geometry=${point.lng.toFixed(6)},${point.lat.toFixed(6)}&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=${outFields.join(',')}&returnGeometry=true&outSR=4326&f=json`;
     const result = (/** @type {any} */ feature, /** @type {any} */ extra) => {
@@ -788,6 +789,29 @@ export async function resolveAddress(address, deps) {
   // 2. Parcel
   /** @type {any} */
   let parcel = null;
+  // Inside Los Angeles County the city in a geocoded address is a POSTAL city, not the city whose rules apply (outside review #8): the
+  // assessor record's tax-rate city decides; without it the city is kept only as postalCity and local rules stay not known.
+  const rulesPlace = () => {
+    const j = profile.attributes.jurisdiction;
+    if (!j || j.tag === 'unavailable' || !j.value || typeof j.value !== 'object') return;
+    const v = j.value;
+    const inLa = v.countyFips === '06037' || /^los angeles( county)?$/i.test(String(v.county ?? '').trim()) || parcel?.service?.coverage?.countyFips === '06037';
+    if (!inLa) return;
+    const trc = parcel?.service?.coverage?.countyFips === '06037' ? parcel.assessor?.taxRateCity ?? null : null;
+    const { city, unincorporated: _u, ...rest } = v;
+    const postal = city ? { postalCity: city } : {};
+    const base = { ...rest, countyFips: '06037', county: 'Los Angeles County', ...postal };
+    if (trc) {
+      const uninc = trc.trim().toUpperCase() === 'UNINCORPORATED';
+      const name = trc.trim().toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+      put('jurisdiction', sourced({ ...base, ...(uninc ? { unincorporated: true } : { city: name }) }, { tag: 'measured', source: parcel.service.publisher, sourceUrl: parcel.service.url, license: parcel.service.license, retrievedAt: parcel.retrievedAt, confidence: CONFIDENCE.assessor,
+        method: uninc ? 'assessor record: tax-rate area outside every incorporated city (unincorporated Los Angeles County)' : `assessor record: tax-rate city ${name}`,
+        note: 'The city whose rules apply is the incorporated city on the assessor record, not the name in the mailing address.' }));
+    } else if (city || v.unincorporated) {
+      put('jurisdiction', { ...j, value: base, method: `${j.method ? `${j.method}; ` : ''}the city in the address is a postal city, not necessarily the city whose rules apply`,
+        note: 'The city whose rules apply was not read from the county record this time, so local rules are not known: choose the place yourself, or check with the county.' });
+    }
+  };
   if (point && g.ok && g.jurisdiction.state) {
     const p = await parcelAt({ ...point, jurisdiction: g.jurisdiction }, deps, { matchedAddress: g.matchedAddress, ...(deps.parcelApn ? { parcelApn: String(deps.parcelApn) } : {}) });
     step('parcel', p, p.ok ? p.service.publisher : 'parcel service registry', !p.ok && p.candidates ? { candidates: p.candidates } : {});
@@ -799,6 +823,7 @@ export async function resolveAddress(address, deps) {
     for (const k of ['parcel_id', 'parcel_boundary', 'lot_area_sqft', 'property_type', 'use_type', 'year_built', 'bedrooms', 'living_area_sqft', 'units']) none(k, reason, 'parcel service registry');
   }
 
+  rulesPlace();
   if (parcel) {
     const svc = /** @type {ParcelService} */ (parcel.service), a = parcel.assessor;
     const base = { source: svc.publisher, sourceUrl: svc.url, license: svc.license, retrievedAt: parcel.retrievedAt };

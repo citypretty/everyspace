@@ -370,10 +370,11 @@ async function runNationwide(typed, ctx, env) {
   const ask = unitRequest(first);
   if (ask) { stopAll.abort(); return { kind: 'unit', ...ask, matchedAddress: query.address }; }
   if (!first || !first.fields?.address || first.fields.address.value === null) { stopAll.abort(); return null; }
-  const profile = withRulesJurisdiction(countyProfile(first, ctx.now), { now: ctx.now });
+  // the rules place: the tax-rate city of the record read here, when there is one; else not known (never the postal city; review #8)
+  const profile = withRulesJurisdiction(countyProfile(first, ctx.now), { record: first.details?.parcel?.raw ?? null, now: ctx.now });
   if (first.details?.county?.countyFips === '06037' && !how.picked) { stopAll.abort(); return null; } // Los Angeles County: the classic path has the richer records
   const unfilled = (keys) => keys.filter((k) => !(profile.attributes[k] && profile.attributes[k].value !== null));
-  const asProfile = (pj) => (pj ? { profile: withRulesJurisdiction(countyProfile(pj, ctx.now), { now: ctx.now }), geometry: pj.geometry ?? null } : null); // geometry: the measured outlines, for the satellite view
+  const asProfile = (pj) => (pj ? { profile: withRulesJurisdiction(countyProfile(pj, ctx.now), { record: pj.details?.parcel?.raw ?? null, now: ctx.now }), geometry: pj.geometry ?? null } : null); // geometry: the measured outlines, for the satellite view
   const buildingsDone = within(buildingsP.then(asProfile), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
   const extrasDone = Promise.all([osmP, within(finalP, ctx.lotMs ?? LOT_MAX_MS, null)])
@@ -402,8 +403,8 @@ export async function runOlderPath(address, ctx) {
   if (!res.ok && res.candidates?.length) return { kind: 'candidates', candidates: res.candidates, profile: res.profile };
   if (!res.ok) return { kind: 'none', profile: res.profile ?? createProfile(), pending: [] };
   stage('buildings');
-  // the geocoder's city is a postal city: inside Los Angeles County it never picks the rules (review #8); the record's tax-rate city does
-  const profile = withRulesJurisdiction(res.profile, { record: res.profile?.attributes?.parcel_raw?.value ?? null, now: ctx.now });
+  // the rules place is the assessor record's tax-rate city, never the geocoder's postal city (core/parcel.js resolveAddress; review #8)
+  const profile = res.profile;
   const point = profile.attributes.location?.value ?? null;
   const boundary = profile.attributes.parcel_boundary?.value ?? null;
   const deps = { fetch: ctx.fetch, now: ctx.now };

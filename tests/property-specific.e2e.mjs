@@ -42,7 +42,7 @@ export async function buildPropertyProfile(query, ctx) {
   if (!p) return { fields: { address: { value: null, tag: 'unavailable', ...src } }, details: {} };
   const owner = q.ownerPropertyType ?? null;
   const fields = { address: m(p.address), lat: m(p.lat), lng: m(p.lng), apn: m(p.apn), ...p.f, ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}) };
-  const out = { fields, details: { parcel_boundary: rect(p.lng - 0.0003, p.lat - 0.0002), jurisdiction: p.j, buildings: [], parcel: { apn: p.apn, situs: p.address.toUpperCase().replace(/,/g, '') } } };
+  const out = { fields, details: { parcel_boundary: rect(p.lng - 0.0003, p.lat - 0.0002), jurisdiction: p.j, buildings: [], parcel: { apn: p.apn, situs: p.address.toUpperCase().replace(/,/g, ''), raw: { AIN: p.apn, TaxRateCity: p.j.city.toUpperCase() } } } }; // raw: the record's tax-rate city, as core/providers/la-assessor.js keeps it
   try { ctx.onPartial?.(out, { stage: 'address' }); ctx.onPartial?.(out, { stage: 'final' }); } catch {}
   return out;
 }

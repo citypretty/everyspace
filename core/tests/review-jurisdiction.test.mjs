@@ -9,6 +9,7 @@ import { withRulesJurisdiction, agreedRulesFrom } from '../identity-profile.js';
 import { placeName } from '../feasibility.js';
 import { sourced } from '../provenance.js';
 import { createProfile, setAttribute } from '../profile.js';
+import { resolveAddress, BROWSER_GEOCODERS } from '../parcel.js';
 
 const NOW = '2026-12-19T12:00:00Z';
 const SFR = '4321 Example Ave, Los Angeles, CA 90099';
@@ -71,4 +72,17 @@ test('#8 whole condominium complex: the rules city only when every unit record a
   assert.equal(agreedRulesFrom([c('Los Angeles'), c('Los Angeles')]), '9990006001');
   assert.equal(agreedRulesFrom([c('Los Angeles'), c('Exampleton')]), null);
   assert.equal(agreedRulesFrom([]), null);
+});
+
+test('#8 older path (core resolveAddress): the assessor tax-rate city decides; none on the record -> local rules unknown, never the geocoder city', async () => {
+  const nominatim = fx('parcel/nominatim-la.json');
+  const layer = (edit) => { const b = fx('parcel/arcgis-la-parcel.json'); for (const f of b.features) edit(f.attributes); return b; };
+  const run = (edit) => resolveAddress('99999 Venice Blvd, Los Angeles, CA 90034', { now: NOW, geocoders: BROWSER_GEOCODERS, sleep: async () => {}, nowMs: () => Date.now(),
+    fetch: async (url) => { const d = decodeURIComponent(String(url)); if (d.includes('nominatim')) return json(nominatim); if (d.includes('LACounty_Parcel')) return json(layer(edit)); if (d.includes('overpass')) return json(fx('parcel/overpass-no-features.json')); return json({}, 404); } });
+  const un = await run((a) => { a.TaxRateCity = 'UNINCORPORATED'; });
+  assert.equal(placeName(un.profile), 'unincorporated Los Angeles County');
+  assert.equal(un.profile.attributes.jurisdiction.value.postalCity, 'Los Angeles');
+  const none = await run((a) => { delete a.TaxRateCity; });
+  assert.equal(placeName(none.profile), null);
+  assert.equal(none.profile.attributes.jurisdiction.value.countyFips, '06037');
 });

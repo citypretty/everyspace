@@ -43,7 +43,7 @@ const svc = (id, coverage, url, fields, publisher, termsUrl, maxRecords, extra =
 
 /** @typedef {{id:string, coverage:{state:string, countyFips?:string, county?:string}, searchRadiusM?:number, kind:'arcgis-feature', url:string,
  *   fields:{apn:string, address?:string, useType?:string, useCode?:string, useDescription?:string, yearBuilt?:string,
- *   bedrooms?:string, livingAreaSqft?:string, units?:string, lotAreaSqft?:string}, useCodeScheme?:string,
+ *   bedrooms?:string, livingAreaSqft?:string, units?:string, lotAreaSqft?:string, taxRateCity?:string}, useCodeScheme?:string,
  *   publisher:string, termsUrl:string, license:string, corsStatus?:'verified'|'not verified', maxRecords?:number, caveat?:string, termsNote?:string}} ParcelService */
 
 /** @type {ParcelService[]} */
@@ -56,6 +56,8 @@ export const PARCEL_SERVICES = [
     fields: {
       apn: 'AIN', address: 'SitusFullAddress', useCode: 'UseCode', useType: 'UseType', useDescription: 'UseDescription',
       livingAreaSqft: 'SQFTmain1', units: 'Units1', yearBuilt: 'YearBuilt1', bedrooms: 'Bedrooms1',
+      // the incorporated city whose taxes (and rules) apply, or "unincorporated": not the postal city (outside review #8)
+      taxRateCity: 'TaxRateCity',
     },
     searchRadiusM: 40,
     useCodeScheme: 'la-assessor',

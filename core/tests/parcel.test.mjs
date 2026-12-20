@@ -106,7 +106,7 @@ test('parcelAt: queries the LA service with the exact field list, returns apn, b
   assert.equal(p.ok, true);
   const u = f.calls[0].url;
   assert.ok(u.startsWith('https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query?'));
-  assert.match(u, /outFields=AIN,SitusFullAddress,UseCode,UseType,UseDescription,SQFTmain1,Units1,YearBuilt1,Bedrooms1&/);
+  assert.match(u, /outFields=AIN,SitusFullAddress,UseCode,UseType,UseDescription,SQFTmain1,Units1,YearBuilt1,Bedrooms1,TaxRateCity&/);
   assert.equal(p.apn, '9999-999-001');
   assert.equal(p.boundary.type, 'Polygon');
   assert.equal(p.assessor.livingAreaSqft, 1450);
@@ -544,8 +544,11 @@ test('geocoder order: default census then nominatim; `geocoders` overrides it; B
   assert.equal(f.calls.some((c) => c.url.includes('census.gov')), false, 'Census has no CORS header: no request at all, not even for the county');
   assert.equal(r.steps[0].provider, 'nominatim');
   assert.equal(r.steps[0].matchedAddress, '99999 Venice Boulevard, Los Angeles, CA 90034');
-  assert.equal(r.profile.attributes.jurisdiction.value.countyFips, undefined);
+  // the geocoder gave no FIPS; the Los Angeles County parcel layer placed the parcel, and its tax-rate city is the rules city (review #8)
+  assert.equal(r.profile.attributes.jurisdiction.value.countyFips, '06037');
   assert.equal(r.profile.attributes.jurisdiction.value.county, 'Los Angeles County');
+  assert.equal(r.profile.attributes.jurisdiction.value.city, 'Los Angeles');
+  assert.match(r.profile.attributes.jurisdiction.method, /tax-rate city/);
   assert.equal(r.ok, true, 'the LA service is found by county name when there is no FIPS');
   assert.equal(r.profile.attributes.parcel_id.value, '9999-999-001');
   const both = router([['nominatim', json(fx('nominatim-la.json'))], ['geographies/coordinates', json(fx('census-coordinates-la.json'))]]);

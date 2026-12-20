@@ -508,12 +508,14 @@ function rankRow(o, e, scenario) {
     notIncluded: [], notAvailable: null, rulesApplied: figureRulesApplied(o),
   };
   if (!e) return row;
-  // a default is only the built-in starting number; an estimated input with a source of its own (a listed asking price, a commercial
-  // comparison) is "sourced" and named with its source and caveat, never called a default (review #10)
+  // an estimated input with a published source of its own (a listed asking price, a commercial comparison: it carries the source's page) is
+  // "sourced" and named with its source and caveat, never called a default (review #10); every other estimated input (the built-in
+  // starting numbers, an unverified listing-site fee) stays a default assumption
   const input = (/** @type {string} */ k) => /** @type {any} */ (e.inputs)[k];
-  row.defaults = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => input(k)?.tag === 'estimated' && input(k)?.source === DEFAULT_SOURCE).map(([, w]) => w);
-  row.sourced = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => input(k)?.tag === 'estimated' && input(k)?.source && input(k).source !== DEFAULT_SOURCE)
-    .map(([k, w]) => ({ what: w, source: String(input(k).source), sourceUrl: input(k).sourceUrl ?? null, note: input(k).note ?? '' }));
+  const own = (/** @type {string} */ k) => input(k)?.tag === 'estimated' && input(k)?.source !== DEFAULT_SOURCE && /^https:\/\//.test(String(input(k)?.sourceUrl ?? ''));
+  row.defaults = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => input(k)?.tag === 'estimated' && !own(k)).map(([, w]) => w);
+  row.sourced = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => own(k))
+    .map(([k, w]) => ({ what: w, source: String(input(k).source), sourceUrl: input(k).sourceUrl, note: input(k).note ?? '' }));
   if (e.prohibited) {
     row.status = 'not_permitted';
     row.notPermitted = { reason: e.prohibited.reason, source: e.prohibited.source, ...(e.prohibited.sourceUrl ? { sourceUrl: e.prohibited.sourceUrl } : {}) };

@@ -85,6 +85,10 @@ function assessorStyle(line) {
   const used = 1 + (p.dir ? 1 : 0) + p.core.length + 1;
   const place = t.slice(used);
   if (!place.length) return null;
+  // the city words (between the street and the state or ZIP) must all read as a city: a part that would be dropped (a bare unit number,
+  // say) is refused, so the owner is asked rather than a part thrown away (review #4)
+  const cityWords = t.slice(used, hasState ? end - 1 : end);
+  if (!cityWords.length || !cityWords.every((w) => /^[A-Z]+$/.test(w))) return null;
   return [t.slice(0, used).join(' '), place.join(' ')];
 }
 

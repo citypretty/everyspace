@@ -40,3 +40,10 @@ test('placeInCoverage: no parcel with that place -> outside, said in words; a pa
   assert.equal(await placeInCoverage({}, { fetch: fetchCount(0) }), null);
   assert.equal(await placeInCoverage({ city: "O'Brien; DROP" }, { fetch: fetchCount(0) }), null, 'only letters and spaces are ever put in the query');
 });
+
+test('review #14: the full street name and the state are compared', () => {
+  assert.deepEqual(suggestionDiffers('100 Example St', '100 Example View St, Sampleville, CA 90001'), ['street'], 'a longer street name with the same first word and type');
+  assert.deepEqual(suggestionDiffers('100 Example St, Sampleville, OR', '100 Example St, Sampleville, ME'), ['state']);
+  assert.deepEqual(suggestionDiffers('100 Example', '100 Example View St, Sampleville, CA 90001'), [], 'still being typed: not labelled');
+  assert.deepEqual(suggestionDiffers('100 Example St, Sampleville, CA', '100 Example St, Sampleville, CA 90001'), []);
+});

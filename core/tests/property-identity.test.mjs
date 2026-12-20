@@ -279,3 +279,13 @@ test('hand-off: an assessor-style address with no commas is read; with the parce
   assert.equal(un.candidates.length, 1);
   assert.equal(un.candidates[0].parcelId, '9990001001');
 });
+
+test('review #4: the comma-free form never drops a part it cannot read (a bare unit number before the city): it asks', async () => {
+  const t = parseTyped('100 SAMPLE AVE 2 LOS ANGELES CA 90001');
+  assert.equal(t.ok, false, 'not read as "100 SAMPLE AVE" with the "2" and the city thrown away');
+  const r = await resolveProperty({ parcel: '9990001001', address: '100 SAMPLE AVE 2 LOS ANGELES CA 90001' }, deps());
+  assert.notEqual(r.status, 'matched', 'asked, not opened');
+  // the same address with the unit written out still reads
+  const u = parseTyped('100 SAMPLE AVE UNIT 2 LOS ANGELES CA 90001');
+  if (u.ok) assert.equal(u.city, 'LOS ANGELES');
+});

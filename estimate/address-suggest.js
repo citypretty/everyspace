@@ -32,11 +32,13 @@ export function suggestionDiffers(typed, suggestion) {
     const target = i < sw.length ? sw[i] : S.suffix ?? '';
     return i === tw.length - 1 && endsInStreet && !T.suffix ? target.startsWith(w) : w === target;
   });
-  if (!streetOk) d.push('street');
+  // a street typed with its type must be the whole street name, not its first words (review #14)
+  if (!streetOk || (T.suffix && tw.length !== sw.length)) d.push('street');
   else if (T.suffix && S.suffix && T.suffix !== S.suffix) d.push('street type');
   if (T.dir && S.dir && T.dir !== S.dir) d.push('direction');
   const lastPart = raw.split(',').length - 1;
   if (T.city && S.city && !(lastPart === 1 && !T.state && !T.zip ? S.city.startsWith(T.city) : S.city === T.city)) d.push('city');
+  if (T.state && S.state && T.state !== S.state) d.push('state');
   if (T.zip && S.zip && T.zip !== S.zip) d.push('ZIP');
   return d;
 }

@@ -68,9 +68,18 @@ export function within(promise, ms, fallback = null) {
   });
 }
 
+/** True when a response body is JSON with a top-level ArcGIS `error` object (the layers answer errors with HTTP 200). @param {ArrayBuffer} buf */
+function arcgisError(buf) {
+  try {
+    if (!buf || buf.byteLength > 65536) return false; // error bodies are small; a large body is data
+    const j = JSON.parse(new TextDecoder().decode(buf));
+    return Boolean(j && typeof j === 'object' && !Array.isArray(j) && j.error && typeof j.error === 'object');
+  } catch { return false; }
+}
+
 /**
  * A fetch that shares one network request between every caller asking for the same thing (same method, URL and body)
- * for the rest of the page session, in memory only. A failed or non-OK answer is forgotten so a later try asks again.
+ * for the rest of the page session, in memory only. A failed or non-OK answer, or an ArcGIS error body, is forgotten so a later try asks again.
  * Each caller keeps its own abort signal (its own timeout); the shared request itself stops after `hardMs`.
  * @param {(url:string, init?:any)=>Promise<any>} base
  */
@@ -91,7 +100,8 @@ export function sessionFetch(base, { hardMs = 15000 } = {}) {
         .then(async (res) => ({ ok: Boolean(res?.ok), status: res?.status ?? 0, body: await res.arrayBuffer(), headers: res.headers ? [...res.headers] : [] }))
         .finally(() => clearTimeout(t));
       cache.set(key, p);
-      p.then((r) => { if (!r.ok) cache.delete(key); }, () => cache.delete(key));
+      // never kept: a failed answer, nor an HTTP 200 whose JSON body is an ArcGIS error object (review #12)
+      p.then((r) => { if (!r.ok || arcgisError(r.body)) cache.delete(key); }, () => cache.delete(key));
     }
     const sig = init.signal;
     return new Promise((resolve, reject) => {

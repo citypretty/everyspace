@@ -734,7 +734,7 @@ function renderLookup() {
 
 // ---- which property did you mean? (core/property-identity.js needs_confirmation) ----------------------------------------
 const DIFFERS = { city: 'another city', zip: 'another ZIP', number: 'another house number', direction: 'another direction (N/S/E/W)', 'street type': 'another street type', unit: 'another unit',
-  'city not typed': 'no city was typed', 'given as parcel number': 'the parcel number handed over', 'given as address': 'the address typed', 'several at this address': 'same address, separate parcel', 'point not inside': 'near the point', 'under the point': 'under the point' };
+  'city not typed': 'no city was typed', 'given as parcel number': 'the parcel number handed over', 'given as address': 'the address typed', 'several at this address': 'same address, separate parcel', 'point not inside': 'near the point', 'under the point': 'under the point', point: 'not where the chosen suggestion points', 'given as point': 'where the chosen suggestion points' };
 function identityHtml(id) {
   const list = id.candidates.map((c, i) => `<li class="row between" style="padding:8px 0;border-top:${i ? '1px solid var(--line)' : '0'}">
       <span><strong>${esc(c.siteAddress)}</strong><br><span class="small muted">${esc([c.city, c.useDescription, (c.differsBy ?? []).map((d) => DIFFERS[d] ?? d).join(', ')].filter(Boolean).join(' · '))}</span></span>
@@ -848,7 +848,8 @@ function factRow(key) {
   const has = hasValue(a) || (key === 'unit_label' && Boolean(S.unit));
   const mine = key in S.owner;
   const loading = !has && !mine && S.loading.has(key);
-  const est = has && !mine && a.tag === 'estimated';
+  // the unit line can be shown from the unit chosen on the page before the profile has a unit_label attribute (the identity path): no tag then
+  const est = has && !mine && a?.tag === 'estimated';
   const id = `f-${safeId(key)}`;
   const label = factLabel(key);
   const approx = `<span class="approx"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ' aria-hidden="true"'}>${est ? `<span aria-hidden="true">≈</span><span class="sr-only">Estimated:</span>` : ''}</span>`;
@@ -858,13 +859,13 @@ function factRow(key) {
   const qTitle = OWNER_QUESTIONS[key] && curView && (curView === 'condo' || curView === 'building') ? ` title="${esc(OWNER_QUESTIONS[key].question)}"` : '';
   if (kind === 'bool') {
     labelHtml = `<span class="flabel" id="${id}-l"${qTitle}>${esc(label)}</span>`;
-    ctl = `${approx}<span class="yn${loading ? ' loading' : ''}" role="group" aria-labelledby="${id}-l"${loading ? ' aria-busy="true"' : ''}>${['yes', 'no'].map((v) => `<button type="button" class="yn-b" id="${id}-${v}" data-act="fact-bool" data-key="${esc(key)}" data-v="${v}" aria-pressed="${has && a.value === (v === 'yes') ? 'true' : 'false'}"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}>${v === 'yes' ? 'Yes' : 'No'}</button>`).join('')}</span>`;
+    ctl = `${approx}<span class="yn${loading ? ' loading' : ''}" role="group" aria-labelledby="${id}-l"${loading ? ' aria-busy="true"' : ''}>${['yes', 'no'].map((v) => `<button type="button" class="yn-b" id="${id}-${v}" data-act="fact-bool" data-key="${esc(key)}" data-v="${v}" aria-pressed="${has && a?.value === (v === 'yes') ? 'true' : 'false'}"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}>${v === 'yes' ? 'Yes' : 'No'}</button>`).join('')}</span>`;
   } else if (kind === 'choice') {
     labelHtml = `<span class="flabel" id="${id}-l"${qTitle}>${esc(label)}</span>`;
-    ctl = `${approx}<span class="yn choice" role="group" aria-labelledby="${id}-l">${CHOICES[key].map(([v, l]) => `<button type="button" class="yn-b" id="${id}-${v}" data-act="fact-choice" data-key="${esc(key)}" data-v="${v}" aria-pressed="${has && a.value === v ? 'true' : 'false'}">${l}</button>`).join('')}</span>`;
+    ctl = `${approx}<span class="yn choice" role="group" aria-labelledby="${id}-l">${CHOICES[key].map(([v, l]) => `<button type="button" class="yn-b" id="${id}-${v}" data-act="fact-choice" data-key="${esc(key)}" data-v="${v}" aria-pressed="${has && a?.value === v ? 'true' : 'false'}">${l}</button>`).join('')}</span>`;
   } else if (kind === 'type') {
     labelHtml = `<label class="flabel" for="${id}">${esc(label)}</label>`;
-    ctl = `${approx}<select id="${id}" data-fact="${esc(key)}"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}><option value="">Add</option>${PROPERTY_TYPES.map(([k, l]) => `<option value="${k}"${has && a.value === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    ctl = `${approx}<select id="${id}" data-fact="${esc(key)}"${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}><option value="">Add</option>${PROPERTY_TYPES.map(([k, l]) => `<option value="${k}"${has && a?.value === k ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
   } else {
     const u = kind === 'number' ? unitOf(key) : { label: '' };
     labelHtml = `<label class="flabel" for="${id}"${qTitle}>${esc(label)}</label>`;
@@ -1526,7 +1527,7 @@ function earnHtml(view) {
   S.error = '';
   const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
   const caution = verifiedLine + (S.onlyKnownRules ? 'Confirm the rules for any use with your city before you start.'
-    : `${!view.places.length && rulesPlaceName() ? `Rules for ${rulesPlaceName()} are not on file here, so no local rule was applied. ` : ''}${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
+    : `${!view.places.length && rulesPlaceName() ? `Rules for ${esc(rulesPlaceName())} are not on file here, so no local rule was applied. ` : ''}${view.places.length ? 'Other local rules (and rules for stays over 30 days and leases)' : 'Local rules'} were not checked for the uses listed here. Confirm each one with your city before you start.`);
   const notice = `<div class="callout warn notice" id="notice"><p id="plan-note"><strong>These are planning estimates, not promises.</strong> ${planNote(view)}</p><p id="rules-caution"><strong>Caution:</strong> ${caution}</p></div>`;
   // behind the feasibility switch the cards follow the realistic net (feasible options only); otherwise the best combination of every option
   const sel = view.feas ? view.feas.selected : opt.selected;

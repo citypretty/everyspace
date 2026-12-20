@@ -59,7 +59,7 @@ const reasonOf = (signal) => signal?.reason ?? abortError();
 
 /**
  * @param {string} address what the owner typed or picked
- * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal, residence?: 'yes'|'no'|null, rulePlace?: string, assumptions?: import('../core/handover.js').Assumptions|null }} [deps]
+ * @param {{ fetch?: typeof fetch, now?: string, picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: 'house'|'condo'|'building'|'land'|null, onProgress?: (step: {key: StepKey, label: string, done: boolean}) => void, signal?: AbortSignal, residence?: 'yes'|'no'|null, rulePlace?: string, assumptions?: import('../core/handover.js').Assumptions|null, listedPrices?: boolean, askingSource?: string }} [deps] listedPrices: the owner opted in to listed asking prices; askingSource: test seam, the module the tables come from
  * @returns {Promise<ScanResult>}
  */
 export async function scanProperty(address, deps = {}) {
@@ -202,9 +202,12 @@ async function run(address, deps, signal) {
 
     progress.to(4);
     const type = viewNow(settled, viewType, unit ?? answers.unit ?? null);
-    // the listed asking prices, by the same rule as the estimator page (core/asking-inputs.js); none when the table cannot be loaded
+    // the listed asking prices, by the same rule as the estimator page (core/asking-inputs.js): only when the caller opted in
+    // (deps.listedPrices === true, from ?listed=insideairbnb) and the aggregate file is present; otherwise none, and the file is never requested
     let asking = null;
-    try { asking = askingInputs({ ...settled, attributes: { ...settled.attributes } }, { view: type }, await loadAskingLib()).asking; } catch { asking = null; }
+    if (deps.listedPrices === true) {
+      try { const lib = await loadAskingLib(deps.askingSource ?? undefined); asking = lib ? askingInputs({ ...settled, attributes: { ...settled.attributes } }, { view: type }, lib).asking : null; } catch { asking = null; }
+    }
     if (signal?.aborted) throw reasonOf(signal);
     const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '', assumptions: deps.assumptions ?? null, asking });
     progress.end();

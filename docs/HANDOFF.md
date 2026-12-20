@@ -16,7 +16,7 @@ https://citypretty.github.io/everyspace/estimate/?parcel=lac-ain:<AIN>&scope=who
 | `scope=` (query or fragment) | no | What the owner controls: `whole` (the whole property) or `unit` (one home in it). Kept in the address bar. Applied once, where the page asks "whole property or one unit?" (a parcel with 2+ homes); echoed in the summary as `ownershipScopeFromLink`. |
 | `unit=` | no | With `scope=unit` only: the unit label (letters, digits, `-`, up to 10 characters). |
 | `feasible=0` | no | Escape to the older page (best combination of every option, no feasibility step). "Feasibility before price" (section 3) is the default; `feasible=1` is still accepted. |
-| `listed=0` | no | Escape: no Inside Airbnb listed asking prices (card or prices). They are on by default (aggregates of 10 or more listings, CC BY 4.0, attributed on the page); `listed=insideairbnb` is still accepted. |
+| `listed=insideairbnb` | no | Private testing only: Inside Airbnb listed asking prices (card and prices). They are OFF by default and need the aggregate file, which is not in the published build (`docs/listed-prices-private-testing.md`). `listed=0` is accepted and means the same as leaving it out. |
 
 What the estimator does with them:
 

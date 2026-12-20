@@ -4,15 +4,18 @@
 // itself (it is read once and cleared), and every money or rule value (price, fee, tax, nights): those come only from the owner typing
 // them on the page or from the Host Console handover (core/handover.js), which checks them strictly. Pure: no I/O.
 
-/** Switch name -> the one value that turns it on. Nothing else is kept. Both are ON by default; OFF_VALUE turns one off. */
+/** Switch name -> the one value that turns it on. Nothing else is kept. `feasible` is ON by default (OFF_VALUE turns it off); `listed` is OFF by default and is private-testing only (see ON_BY_DEFAULT). */
 export const SWITCHES = Object.freeze({
-  listed: 'insideairbnb', // listed Inside Airbnb asking prices (aggregated, CC BY 4.0): the reference card and, with feasibility, the estimates' prices
+  listed: 'insideairbnb', // listed Inside Airbnb asking prices (aggregated, CC BY 4.0): the reference card and, with feasibility, the estimates' prices. OFF unless named, and only works where the aggregate file is present
   feasible: '1', // feasibility before price: per-option rules, physical fit, conflicts, costs, and a realistic net from feasible options only
 });
-/** The one value that turns a switch off (the older page: ?feasible=0; no Inside Airbnb data: ?listed=0). */
+/** The one value that turns a switch off (the older page: ?feasible=0; ?listed=0 is accepted and is the same as leaving it out). */
 export const OFF_VALUE = '0';
-/** Switches that are on when the address does not name them. */
-export const ON_BY_DEFAULT = Object.freeze({ listed: true, feasible: true });
+/**
+ * Switches that are on when the address does not name them. `listed` is OFF: the derived Inside Airbnb aggregates are not published while
+ * Inside Airbnb is asked whether publishing them fits its community guidelines (docs/listed-prices-private-testing.md).
+ */
+export const ON_BY_DEFAULT = Object.freeze({ listed: false, feasible: true });
 
 /**
  * Settings that say what the owner controls, carried by a hand-off link (City Pretty, the summary's reopen link). Kept when the value is

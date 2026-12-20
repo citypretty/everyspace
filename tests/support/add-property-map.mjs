@@ -4,9 +4,11 @@ import { createProfile, setAttribute } from '../../core/profile.js';
 import { sourced } from '../../core/provenance.js';
 import { summarizeScanProfile } from '../../estimate/quick-scan.js';
 import { RULE_PLACES } from '../../core/legal-income.js';
-import { askingInputs, loadAskingLib } from '../../core/asking-inputs.js';
+import { askingInputs, loadAskingLib as loadReal } from '../../core/asking-inputs.js';
 
-export { summarizeScanProfile, loadAskingLib };
+// the fictional table: the real aggregates are not in the repository
+export const loadAskingLib = () => loadReal('./tests/fixtures/asking-prices-fictional.js');
+export { summarizeScanProfile };
 export const MAP_ADDRESS = '4321 Example Ave, Los Angeles, CA 90099';
 export const PHOTO_REQUEST = /^https:\/\/imagery\.nationalmap\.gov\/arcgis\/rest\/services\/USGSNAIPPlus\/ImageServer\/exportImage\?/;
 const NOW = '2026-11-29T12:00:00Z';

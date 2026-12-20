@@ -10,6 +10,10 @@ import { identifyOpportunities, defaultResourceCapacity } from '../opportunities
 import { legalIncomeView } from '../legal-income.js';
 import { priceInputs } from '../price-inputs.js';
 import { askingInputs, loadAskingLib } from '../asking-inputs.js';
+/** the fictional table (core/tests/fixtures/asking-prices-fictional.js): the real aggregates are not in the repository */
+const FICTIONAL = './tests/fixtures/asking-prices-fictional.js';
+/** a scan with listed asking prices opted in, from the fictional table (the default scan has them OFF: see the tests at the end of this file) */
+const scanListed = (address, deps = {}) => scanProperty(address, { listedPrices: true, askingSource: FICTIONAL, ...deps });
 /** The estimator's default (feasibility) selection, with the listed asking prices when given. */
 const feasOpts = (profile, view, asking = null) => ({ assumptions: {}, demand: {}, ...priceInputs({ profile, now: NOW, view, asking }) });
 
@@ -58,7 +62,7 @@ async function direct(address, kind, queryOpts, answers = {}) {
   const profile = await settleProfile(c);
   const outlines = await c.pending.find((part) => part.part === 'buildings').promise;
   const view = answers.view ?? null;
-  const asking = answers.asking === false ? null : askingInputs(profile, { view }, await loadAskingLib()).asking;
+  const asking = answers.asking === false ? null : askingInputs(profile, { view }, await loadAskingLib(FICTIONAL)).asking;
   const L = legalIncomeView(profile, { now: NOW, view, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '', feasibility: feasOpts(profile, view, asking) });
   return { profile, geometry: outlines.geometry, L };
 }
@@ -74,7 +78,7 @@ function profileNumbers(profile) {
 }
 
 test('a house: facts in the stated order, no side yard, estimated texts start with "about", only looked-up values', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const { profile } = await direct(SFR, 'sfr');
   assert.equal(r.ok, true); assert.equal(r.needsUnit, null); assert.equal(r.type, 'house');
   assert.equal(r.address, '4321 Example Ave, Los Angeles, CA, 90099');
@@ -100,16 +104,16 @@ test('a house: facts in the stated order, no side yard, estimated texts start wi
 });
 
 test('a scan returns the settled profile and the measured geometry for the photo', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const { profile, geometry } = await direct(SFR, 'sfr');
   assert.ok(geometry.parcel && geometry.buildings.length, 'the lookup supplied outlines');
   // the listed asking prices the scan found ride with the profile (the same rule as the estimator page: core/asking-inputs.js)
-  assert.deepEqual(r.profile, { ...profile, geometry, asking: askingInputs(profile, { view: 'house' }, await loadAskingLib()).asking });
+  assert.deepEqual(r.profile, { ...profile, geometry, asking: askingInputs(profile, { view: 'house' }, await loadAskingLib(FICTIONAL)).asking });
   assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }), { profile: r.profile, facts: r.facts, ideas: r.ideas, income: r.income });
 });
 
 test('edited geometry values can rebuild facts and ranges, with the looked-up profile available for Reset', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const edited = structuredClone(r.profile.geometry);
   const ring = edited.parcel.coordinates[0];
   ring[1][0] -= 0.00003;
@@ -132,7 +136,7 @@ test('edited geometry values can rebuild facts and ranges, with the looked-up pr
 });
 
 test('a measured zero usable front yard is shown, while missing usable front yard is left out', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const { facts } = summarizeScanProfile(r.profile, { type: r.type, now: NOW, owner: { usable_front_yard_sqft: { value: 0 } } });
   assert.equal(facts.find((f) => f.key === 'usable_front_yard_sqft').text, '0 sq ft');
   const { usable_front_yard_sqft: _missing, ...attributes } = r.profile.attributes;
@@ -140,7 +144,7 @@ test('a measured zero usable front yard is shown, while missing usable front yar
 });
 
 test('a house: ideas are the estimator\'s legal net figures to the cent, easy first, then highest range, then label; no permit or building work', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const { L } = await direct(SFR, 'sfr', undefined, { view: 'house' });
   const invest = new Set(L.main.opt.investments);
   assert.ok(invest.size >= 1, 'the fixture has permit / building-work ideas (entire home, rooftop solar) to leave out');
@@ -167,7 +171,7 @@ test('a house: ideas are the estimator\'s legal net figures to the cent, easy fi
 
 test('no number appears in any why or text that is not in the profile', async () => {
   for (const [addr, kind, extra] of [[SFR, 'sfr', {}], [BLDG, 'building', {}], [CONDO, 'condo', { unit: '18' }]]) {
-    const r = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
+    const r = await scanListed(addr, { fetch: world(kind), now: NOW, ...extra });
     const { profile } = await direct(addr, kind, extra.unit ? { unit: extra.unit } : undefined);
     const known = profileNumbers(profile);
     for (const s of [...r.facts.map((f) => f.text), ...r.ideas.map((i) => i.why)]) for (const n of numbersIn(s)) assert.ok(known.has(n), `${kind}: ${n} in "${s}"`);
@@ -177,36 +181,36 @@ test('no number appears in any why or text that is not in the profile', async ()
 
 test('an address the fixtures do not know: ok false, nothing invented', async () => {
   const steps = [];
-  const r = await scanProperty(UNKNOWN, { fetch: world(null), now: NOW, onProgress: (s) => steps.push(s) });
+  const r = await scanListed(UNKNOWN, { fetch: world(null), now: NOW, onProgress: (s) => steps.push(s) });
   // the parcel layer did not answer the identity question here: said so (not checked), and the older lookup found nothing either
   assert.deepEqual(r, { ok: false, needsUnit: null, address: UNKNOWN, parts: { street: '1 Nowhere Rd', city: 'Faketown', state: 'CA', zip: '90000' }, type: null, facts: [], ideas: [], profile: null,
     identity: { status: 'not_checked', code: 'service_error', key: null, reason: 'The county parcel service did not answer (service error: not answered in this test). Nothing is assumed.', scope: null, candidates: [] } });
   assert.deepEqual(steps.map((s) => `${s.key}:${s.done}`), ['address:false', 'address:true']);
   // a lookup whose every request fails is the same plain answer, never a throw
-  const broken = await scanProperty(SFR, { fetch: async () => { throw new TypeError('network down'); }, now: NOW });
+  const broken = await scanListed(SFR, { fetch: async () => { throw new TypeError('network down'); }, now: NOW });
   assert.equal(broken.ok, false); assert.deepEqual(broken.facts, []); assert.deepEqual(broken.ideas, []); assert.equal(broken.type, null);
-  assert.equal((await scanProperty('   ', { fetch: world('sfr'), now: NOW })).ok, false);
+  assert.equal((await scanListed('   ', { fetch: world('sfr'), now: NOW })).ok, false);
 });
 
 test('an address with several homes: needsUnit; a second call with the unit returns that condo', async () => {
   const f = world('condo');
-  const r = await scanProperty(CONDO, { fetch: f, now: NOW });
+  const r = await scanListed(CONDO, { fetch: f, now: NOW });
   assert.equal(r.ok, true); assert.equal(r.type, null); assert.deepEqual(r.facts, []); assert.deepEqual(r.ideas, []);
   assert.equal(r.profile, null, 'there is no selected unit yet');
   assert.equal(r.needsUnit.unitCount, 12);
   assert.deepEqual(r.needsUnit.units.map((u) => u.unit), ['1', '2', '2B', '3', '4', '5', '6', '7', '9', '10', '11', '18']);
   assert.equal(r.needsUnit.units[0].label, 'Unit 1');
   assert.ok(!f.calls.some((u) => /LARIAC|planetarycomputer|overturemaps/.test(u)), 'nothing beyond the locator and the county record is asked');
-  const c = await scanProperty(CONDO, { fetch: world('condo'), now: NOW, unit: r.needsUnit.units.at(-1).unit });
+  const c = await scanListed(CONDO, { fetch: world('condo'), now: NOW, unit: r.needsUnit.units.at(-1).unit });
   assert.equal(c.ok, true); assert.equal(c.needsUnit, null); assert.equal(c.type, 'condo');
   assert.deepEqual(c.facts.map((x) => [x.key, x.value]), [['living_area_sqft', 980], ['bedrooms', 1], ['bathrooms', 1], ['year_built', 1982]]);
   assert.ok(!c.facts.some((x) => ['lot_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'roof_area_sqft', 'driveway_area_sqft'].includes(x.key)), 'shared facts are not the owner\'s');
   assert.equal(c.ideas.find((i) => i.key === 'private_room')?.why, 'The records show 1 bedroom.');
   // a unit typed in the address works the same way
-  const typed = await scanProperty('7700 Sample Ct Apt 18, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW });
+  const typed = await scanListed('7700 Sample Ct Apt 18, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW });
   assert.deepEqual(typed.facts, c.facts); assert.equal(typed.type, 'condo');
   // "the whole building" instead: the estimator's county path asks the county for the summed record (no single parcel number)
-  const whole = await scanProperty(CONDO, { fetch: world('condo'), now: NOW, ownerType: 'building' });
+  const whole = await scanListed(CONDO, { fetch: world('condo'), now: NOW, ownerType: 'building' });
   // defect D7 fixed: the whole building is the unit records added up on the shared lot (it used to hand over to the older path and come back empty)
   assert.equal(whole.needsUnit, null); assert.equal(whole.ok, true); assert.equal(whole.type, 'building');
   const wf = Object.fromEntries(whole.facts.map((x) => [x.key, x.value]));
@@ -214,14 +218,14 @@ test('an address with several homes: needsUnit; a second call with the unit retu
 });
 
 test('ownerType: what the owner says they own decides the type', async () => {
-  const b = await scanProperty(BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
+  const b = await scanListed(BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
   assert.equal(b.ok, true); assert.equal(b.type, 'building');
-  const h = await scanProperty(SFR, { fetch: world('sfr'), now: NOW, ownerType: 'house', unit: '4' });
+  const h = await scanListed(SFR, { fetch: world('sfr'), now: NOW, ownerType: 'house', unit: '4' });
   assert.equal(h.type, 'house', 'a house owner\'s unit is ignored, as on the estimator page');
 });
 
 test('an apartment building: the unit option that needs a permit is not listed', async () => {
-  const r = await scanProperty(BLDG, { fetch: world('building'), now: NOW });
+  const r = await scanListed(BLDG, { fetch: world('building'), now: NOW });
   assert.equal(r.type, 'building');
   assert.ok(!r.ideas.some((i) => i.key === 'apartment_unit' || i.key === 'entire_home'));
   assert.ok(r.ideas.every((i) => !['permit', 'construction'].includes(i.basis)));
@@ -229,33 +233,33 @@ test('an apartment building: the unit option that needs a permit is not listed',
 
 test('onProgress: the five steps in order, each started then ended once, with owner words', async () => {
   const steps = [];
-  await scanProperty(SFR, { fetch: world('sfr'), now: NOW, onProgress: (s) => steps.push({ ...s }) });
+  await scanListed(SFR, { fetch: world('sfr'), now: NOW, onProgress: (s) => steps.push({ ...s }) });
   assert.deepEqual(steps.map((s) => s.key), STEP_KEYS.flatMap((k) => [k, k]));
   assert.deepEqual(steps.map((s) => s.done), STEP_KEYS.flatMap(() => [false, true]));
   assert.deepEqual([...new Set(steps.map((s) => s.label))], ['Finding the address', 'Reading the lot', 'Measuring the house and yard', 'Looking at the photo', 'Working out what could earn']);
   const unit = [];
-  await scanProperty(CONDO, { fetch: world('condo'), now: NOW, onProgress: (s) => unit.push(`${s.key}:${s.done}`) });
+  await scanListed(CONDO, { fetch: world('condo'), now: NOW, onProgress: (s) => unit.push(`${s.key}:${s.done}`) });
   assert.deepEqual(unit, ['address:false', 'address:true', 'lot:false', 'lot:true']);
   // a throwing listener does not break the scan
-  assert.equal((await scanProperty(SFR, { fetch: world('sfr'), now: NOW, onProgress: () => { throw new Error('ui'); } })).ok, true);
+  assert.equal((await scanListed(SFR, { fetch: world('sfr'), now: NOW, onProgress: () => { throw new Error('ui'); } })).ok, true);
 });
 
 test('abort: an aborted signal rejects with the abort error, before or during the scan', async () => {
   const pre = new AbortController(); pre.abort();
-  await assert.rejects(scanProperty(SFR, { fetch: world('sfr'), now: NOW, signal: pre.signal }), (e) => e.name === 'AbortError');
+  await assert.rejects(scanListed(SFR, { fetch: world('sfr'), now: NOW, signal: pre.signal }), (e) => e.name === 'AbortError');
   const ctl = new AbortController();
   const base = world('sfr');
   const slow = async (u, init) => { if (String(u).includes('LACounty_Parcel')) ctl.abort(); return base(u, init); };
-  await assert.rejects(scanProperty(SFR, { fetch: slow, now: NOW, signal: ctl.signal }), (e) => e.name === 'AbortError');
+  await assert.rejects(scanListed(SFR, { fetch: slow, now: NOW, signal: ctl.signal }), (e) => e.name === 'AbortError');
   const own = new AbortController();
-  const p = scanProperty(SFR, { fetch: async (u, i) => { own.abort(new Error('stop')); return base(u, i); }, now: NOW, signal: own.signal });
+  const p = scanListed(SFR, { fetch: async (u, i) => { own.abort(new Error('stop')); return base(u, i); }, now: NOW, signal: own.signal });
   await assert.rejects(p, /stop/);
 });
 
 test('deterministic: the same inputs give deep-equal results', async () => {
   for (const [addr, kind, extra] of [[SFR, 'sfr', {}], [CONDO, 'condo', {}], [CONDO, 'condo', { unit: '2B' }], [BLDG, 'building', {}], [UNKNOWN, null, {}]]) {
-    const a = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
-    const b = await scanProperty(addr, { fetch: world(kind), now: NOW, ...extra });
+    const a = await scanListed(addr, { fetch: world(kind), now: NOW, ...extra });
+    const b = await scanListed(addr, { fetch: world(kind), now: NOW, ...extra });
     assert.deepEqual(a, b, `${addr} ${JSON.stringify(extra)}`);
     const { profile, ...result } = a;
     assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'existing fields are plain data');
@@ -278,7 +282,7 @@ test('the estimator page and the quick scan both call legalIncomeView, and neith
 
 for (const residence of [null, 'yes', 'no']) {
   test(`identical figures, quick scan vs estimator pipeline, for the same inputs (Do you live here? ${residence ?? 'skipped'})`, async () => {
-    const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+    const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
     const q = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence });
     const { L } = await direct(SFR, 'sfr', undefined, { view: 'house', residence });
     const invest = new Set(L.main.opt.investments);
@@ -305,7 +309,7 @@ for (const residence of [null, 'yes', 'no']) {
 }
 
 test('a house in the City of Los Angeles: night cap, occupancy tax, fees and "not permitted" come through with their sources', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const both = summarizeScanProfile(r.profile, { type: r.type, now: NOW });
   const yes = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence: 'yes' });
   const no = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence: 'no' });
@@ -331,7 +335,7 @@ test('a house in the City of Los Angeles: night cap, occupancy tax, fees and "no
 });
 
 test('stay-length options: 30+ days and a 12-month lease carry none of the short-stay caps, taxes or fees, and no invented rent', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const q = summarizeScanProfile(r.profile, { type: r.type, now: NOW, residence: 'yes' });
   const long = q.ideas.filter((i) => i.stay === 'mid' || i.stay === 'lease');
   assert.ok(long.length >= 2, long.map((i) => i.key).join());
@@ -347,7 +351,7 @@ test('stay-length options: 30+ days and a 12-month lease carry none of the short
 });
 
 test('the place of rules the owner chooses is used only when the lookup found none', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   assert.equal(r.income.askPlace, false, 'the lookup found the City of Los Angeles');
   const withChoice = summarizeScanProfile(r.profile, { type: r.type, now: NOW, rulePlace: 'us-ca-los-county-uninc' });
   assert.deepEqual(withChoice.income.places, ['City of Los Angeles'], 'a looked-up place always wins');
@@ -379,7 +383,7 @@ function layerFrom(files) {
 test('quick scan: one parcel at the address is opened by the shared identity, and its key is carried', async () => {
   identityLayer = layerFrom(['synthetic-assessor-sfr.json', 'synthetic-assessor-apartments.json']);
   try {
-    const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+    const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
     assert.equal(r.ok, true);
     assert.equal(r.identity.status, 'matched');
     assert.equal(r.identity.key, 'lac-ain:9999999999');
@@ -393,7 +397,7 @@ test('quick scan: an address the identity cannot match exactly is never opened; 
   identityLayer = layerFrom(['synthetic-assessor-sfr.json']);
   try {
     // another house number on the same street: the identity offers nothing exact, so nothing is scanned
-    const r = await scanProperty('4323 Example Ave, Los Angeles, CA 90099', { fetch: world('sfr'), now: NOW });
+    const r = await scanListed('4323 Example Ave, Los Angeles, CA 90099', { fetch: world('sfr'), now: NOW });
     assert.equal(r.ok, false);
     assert.notEqual(r.identity.status, 'matched');
     assert.ok(r.identity.reason);
@@ -402,7 +406,7 @@ test('quick scan: an address the identity cannot match exactly is never opened; 
 });
 
 test('quick scan: a building with several homes never shows "entire home"; the realistic net is feasible options only', async () => {
-  const r = await scanProperty(BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
+  const r = await scanListed(BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
   assert.equal(r.ok, true);
   assert.ok(!r.ideas.some((i) => i.key === 'entire_home'), r.ideas.map((i) => i.key).join());
   assert.ok(r.income.removed.some((x) => /entire home/i.test(x.reason)));
@@ -414,7 +418,7 @@ test('quick scan: a building with several homes never shows "entire home"; the r
 test('review #1: scope=unit from the estimator is applied: one unit of a building record never shows the building totals as the unit', async () => {
   identityLayer = layerFrom(['synthetic-assessor-apartments.json']);
   try {
-    const r = await scanProperty(BLDG, { fetch: world('building'), now: NOW, parcel: 'lac-ain:9993000000', scope: 'unit' });
+    const r = await scanListed(BLDG, { fetch: world('building'), now: NOW, parcel: 'lac-ain:9993000000', scope: 'unit' });
     assert.equal(r.ok, true);
     assert.equal(r.identity.scope, 'unit');
     assert.equal(r.type, 'condo', 'one unit, as the estimator shows it');
@@ -426,12 +430,12 @@ test('review #1: scope=unit from the estimator is applied: one unit of a buildin
 
 test('review #2: the identity service down never opens a property in another city, nor another parcel than the one handed over', async () => {
   // the county locator (fixture) knows the Los Angeles house; the owner typed Santa Ana
-  const r = await scanProperty('4321 Example Ave, Santa Ana, CA', { fetch: world('sfr'), now: NOW });
+  const r = await scanListed('4321 Example Ave, Santa Ana, CA', { fetch: world('sfr'), now: NOW });
   assert.equal(r.ok, false, 'nothing is opened');
   assert.equal(r.identity.status, 'not_checked');
   assert.match(r.identity.reason ?? '', /Santa Ana|not an address in/i);
   // a parcel number handed over that the fallback cannot confirm: not opened either
-  const p = await scanProperty(SFR, { fetch: world('sfr'), now: NOW, parcel: 'lac-ain:9991111111' });
+  const p = await scanListed(SFR, { fetch: world('sfr'), now: NOW, parcel: 'lac-ain:9991111111' });
   assert.equal(p.ok, false);
   assert.match(p.identity.reason ?? '', /9991111111/);
 });
@@ -439,7 +443,7 @@ test('review #2: the identity service down never opens a property in another cit
 test('review #3: a handed-over unit that differs from the unit typed asks; it never replaces the typed unit', async () => {
   identityLayer = layerFrom(['synthetic-assessor-condo-complex.json']);
   try {
-    const r = await scanProperty('7700 Sample Ct Unit 2, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW, parcel: 'lac-ain:9990000000', scope: 'unit', handUnit: '1' });
+    const r = await scanListed('7700 Sample Ct Unit 2, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW, parcel: 'lac-ain:9990000000', scope: 'unit', handUnit: '1' });
     assert.notEqual(r.identity.status, 'matched');
     assert.equal(r.ok === true && r.needsUnit === null, false, 'not opened as an exact match');
   } finally { identityLayer = null; }
@@ -451,7 +455,7 @@ test('review #13: the records of a matched parcel cannot be read: not shown as a
   // the identity answers; every other county request (the records read) times out
   const f = async (url, init) => { const d = decodeURIComponent(String(url)); if (/outFields=AIN,APN,SitusHouseNo/.test(d)) return base(url, init); if (/lacounty\.gov/.test(d)) throw new Error('timeout'); return base(url, init); };
   try {
-    const r = await scanProperty(SFR, { fetch: f, now: NOW });
+    const r = await scanListed(SFR, { fetch: f, now: NOW });
     assert.equal(r.ok, false);
     assert.notEqual(r.identity.status, 'matched', 'a failed records read is not an exact match');
     assert.match(r.identity.reason ?? '', /could not be read/);
@@ -460,13 +464,13 @@ test('review #13: the records of a matched parcel cannot be read: not shown as a
 
 test('review #15: "prices sourced" is true only when a listed price was actually used, not when the table merely loaded', async () => {
   const { summarizeScanProfile: sum } = await import('../../estimate/quick-scan.js');
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const empty = sum(r.profile, { type: r.type, now: NOW, asking: { short: {}, monthly: {} } });
   assert.equal(empty.income.pricesSourced, false, 'empty price tables: nothing sourced');
 });
 
 test('review #10: a listed price in use is labelled as sourced (Inside Airbnb, listed asking price, not earnings), never as a default', async () => {
-  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   const withPrice = r.ideas.filter((i) => i.net?.sourced?.some((s) => s.what === 'price'));
   assert.ok(withPrice.length, `some idea is priced from a listed price (${r.ideas.map((i) => i.key).join(', ')})`);
   for (const i of withPrice) {
@@ -477,4 +481,24 @@ test('review #10: a listed price in use is labelled as sourced (Inside Airbnb, l
   // an idea on the built-in price still says so
   const plain = r.ideas.find((i) => i.net?.status === 'estimated' && !i.net.sourced?.some((s) => s.what === 'price'));
   if (plain) assert.ok(plain.net.defaults.includes('price'), plain.key);
+});
+
+test('listed prices are OFF by default: a plain scan reads no aggregate table and prices nothing from listed asking prices', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW, askingSource: './tests/fixtures/does-not-exist.js' });
+  assert.equal(r.ok, true);
+  assert.equal(r.profile.asking ?? null, null, 'no asking prices ride with the profile');
+  assert.equal(r.income.pricesSourced, false);
+  assert.doesNotMatch(JSON.stringify(r), /Inside Airbnb|listed asking price/i);
+});
+
+test('opted in but the aggregate file is absent: a plain scan with no listed prices, no error', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW, listedPrices: true, askingSource: './tests/fixtures/does-not-exist.js' });
+  assert.equal(r.ok, true);
+  assert.equal(r.profile.asking ?? null, null);
+  assert.equal(r.income.pricesSourced, false);
+});
+
+test('opted in with the (fictional) table: listed prices are used', async () => {
+  const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
+  assert.equal(r.income.pricesSourced, true);
 });

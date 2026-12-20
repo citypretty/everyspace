@@ -632,10 +632,13 @@ const RESERVATION_LIMIT = 1000;
 // The assistant, calendar capabilities and steps, and listing kit are plain modules shared with the tests.
 const MODS = { advisor: null, caps: null, kit: null, siteHelp: null, plan: null, guide: null, photos: null, tags: null };
 let modsLoading = null;
+// Listed asking prices (Inside Airbnb aggregates) are OFF unless this page was opened with ?listed=insideairbnb, and then they need the
+// aggregate file, which is not part of the published build (docs/listed-prices-private-testing.md). Off: the file is never requested.
+const LISTED_PRICES = (() => { try { const q = new URLSearchParams(location.search).getAll('listed'); return q.length === 1 && q[0] === 'insideairbnb'; } catch { return false; } })();
 function loadMods() {
   modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', '../core/data/feature-values-la.js',
-    '../core/owner-ops.js', '../core/asking-prices.js', '../core/data/asking-prices-la.js', '../core/geometry.js'].map((u) => import(u).catch(() => null)))
-    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo }); if (S.user && S.ready && !dlg().open) render(); });
+    '../core/owner-ops.js', ...(LISTED_PRICES ? ['../core/asking-prices.js', '../core/data/asking-prices-la.js'] : [null, null]), '../core/geometry.js'].map((u) => (u ? import(u).catch(() => null) : null)))
+    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo, ready: true }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
 // Questions in the host's own words and "Suggest next steps" use the `assistant` and `optimizer` server functions (docs/assistant.md,
@@ -1639,7 +1642,7 @@ const MONEY_PARTS = [['earnings', 'Earnings'], ['expenses', 'Expenses'], ['price
 const fmtMonth = (p) => new Date(`${p.slice(0, 7)}-01T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 function earningsView() {
   const part = MONEY_PARTS.some(([k]) => k === S.money) ? S.money : 'earnings';
-  const sub = { earnings: 'What you earned and spent, per space and month, from your own entries.', expenses: 'What each place and space costs you. Entered by you.', prices: 'Your price for each space, with listed asking prices for comparison where Everyspace has them.' }[part];
+  const sub = { earnings: 'What you earned and spent, per space and month, from your own entries.', expenses: 'What each place and space costs you. Entered by you.', prices: LISTED_PRICES ? 'Your price for each space, with listed asking prices for comparison where Everyspace has them.' : 'Your price for each space.' }[part];
   return `<div class="section-title"><div><h1>Money</h1><p class="muted small" style="margin:4px 0 0">${sub}</p></div></div>
     <div class="seg subnav" role="group" aria-label="Money">${MONEY_PARTS.map(([k, l]) => `<button data-act="money" data-v="${k}" aria-pressed="${k === part}">${l}</button>`).join('')}</div>
     <div data-money="${part}">${({ earnings: earningsPart, expenses: expensesPart, prices: pricesPart })[part]()}</div>`;
@@ -1788,9 +1791,11 @@ function marketHtml(s, unit) {
 // Listed asking prices of similar listings (Inside Airbnb, CC BY 4.0), labelled as such: never earnings. Only for kinds of space the data covers,
 // and only where the address scan gave this place a position (and, for a whole home, its bedrooms).
 function referenceFor(s, unit) {
+  if (!LISTED_PRICES) return '';
   const key = MODS.ops.askingKeyFor(s.category);
   if (!key || !['night', 'month'].includes(unit)) return '';
   const A = MODS.ask, T = MODS.askData, G = MODS.geo, F = MODS.fv?.FEATURE_VALUES_LA;
+  if (MODS.ready && (!A || !T?.ASKING_PRICES_LA?.cells)) return '<p class="small muted" style="margin:10px 0 0" data-ref="unavailable">Listed prices are not available in this build.</p>';
   if (!A || !T || !G || !F) return '';
   const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
   const about = readAbout()[s.property_id];
@@ -1948,7 +1953,7 @@ function handedAssumptions(m, pending) {
 function mountAdd(root, { pending = null, onCancel = null } = {}) {
   const m = ADD.mods;
   const handle = m.panel.mountAddProperty(root, {
-    scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, opts),
+    scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, { ...opts, listedPrices: LISTED_PRICES }),
     summarizeScanProfile: m.scan?.summarizeScanProfile,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,

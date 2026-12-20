@@ -1493,7 +1493,7 @@ function summaryHtml(view) {
 }
 /** Demand evidence from the listed-prices table (only when that switch is on too): a count of similar listings and their review activity, never occupancy. */
 async function loadDemand() {
-  // listed asking prices feed the feasibility estimates (both on by default; ?listed=0 or ?feasible=0 turns this off)
+  // listed asking prices feed the feasibility estimates only on explicit opt-in (?listed=insideairbnb with feasibility on; OFF by default)
   if (!(listedPricesOn() && feasibleOn()) || S.path !== 'county' || !S.profile) return;
   const view = viewNow().view;
   // everything the asking inputs read, the ADU on file included (review #11): core/asking-inputs.js askingKey
@@ -1504,7 +1504,9 @@ async function loadDemand() {
   S.demandFor = key;
   try {
     // the same rule as the Host Console quick scan (core/asking-inputs.js)
-    const { asking, demand } = ai.askingInputs(S.profile, { view }, await ai.loadAskingLib());
+    const lib = await ai.loadAskingLib();
+    if (!lib) return; // the aggregate file is not in this build: no listed prices, the page keeps its own labelled planning defaults
+    const { asking, demand } = ai.askingInputs(S.profile, { view }, lib);
     if (S.demandFor !== key) return;
     S.demand = demand;
     S.asking = asking;
@@ -1733,7 +1735,8 @@ const TITLE_PROPERTY = document.title;
 // yearly figure here: that needs the host's own booked nights, which this page does not have. Nothing is sent anywhere.
 // "Listed asking prices": for the accommodation options only (entire home, apartment, ADU, private room), the median and middle half of
 // what Los Angeles Airbnb listings ASK a night, from the aggregate table (core/asking-prices.js, Inside Airbnb, CC BY 4.0). Behind a
-// switch that is ON by default (aggregated statistics, CC BY 4.0, with attribution); ?listed=0 turns it off. A listed price is not earnings;
+// switch that is OFF by default (private testing only while Inside Airbnb is asked whether publishing the derived statistics fits its
+// community guidelines): ?listed=insideairbnb turns it on, and then only if the aggregate file is present. A listed price is not earnings;
 // occupancy is not known and stays the owner's own assumption. Options a verified rule does not allow get nothing here.
 const listedPricesOn = () => switchOn(location.search, 'listed');
 
@@ -1789,7 +1792,14 @@ async function fillAskingPrices(view) {
     // the same matching as the figures (core/asking-inputs.js): one unit uses only the owner's own bedrooms, an ADU its own (review #7),
     // a lot with two or more homes matches no unit size to the building's total, and "entire home" is not an option there at all
     const ai = await import('../core/asking-inputs.js');
-    const short = ai.askingInputs(S.profile, { view: viewNow().view }, await ai.loadAskingLib()).asking.short;
+    const lib = await ai.loadAskingLib();
+    if (!lib) {
+      if (S.view !== view || !slot.isConnected) return;
+      slot.innerHTML = '<h2 id="h-asking">Listed asking prices nearby</h2><p class="small muted" id="asking-unavailable">Listed prices are not available in this build. The prices above are the page\'s own planning defaults.</p>';
+      slot.hidden = false; foldOnPhone();
+      return;
+    }
+    const short = ai.askingInputs(S.profile, { view: viewNow().view }, lib).asking.short;
     const multi = viewIsMulti();
     const found = rows.filter((r) => !(multi && r.id === 'entire_home')).map((r) => ({ r, a: short[r.id] ?? null })).filter((x) => x.a);
     if (!found.length || S.view !== view || !slot.isConnected) return;

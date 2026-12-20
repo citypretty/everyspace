@@ -82,8 +82,17 @@ const usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD'
 
 // ---- static server --------------------------------------------------------------------------------------------------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
+// The real aggregate file (Inside Airbnb listed asking prices) is not in the repository. A scenario that tests the opt-in turns this on, and
+// the server then answers that one path with the FICTIONAL fixture; otherwise the path is a 404, as in a published build.
+let serveFictionalAsking = false;
+const FICTIONAL_ASKING = path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js');
+const requestedPaths = [];
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  requestedPaths.push(p);
+  if (p === '/core/data/asking-prices-la.js' && serveFictionalAsking) { // as if placed at that path: its import of the neighbourhood centres is rewritten to this folder
+    res.writeHead(200, { 'content-type': MIME['.js'] }); res.end(fs.readFileSync(FICTIONAL_ASKING, 'utf8').replace("'../../data/feature-values-la.js'", "'./feature-values-la.js'")); return;
+  }
   let file = path.join(ROOT, p);
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
@@ -132,7 +141,7 @@ async function scenario(name, fn, viewport = { width: 1280, height: 900 }, dsf =
     failures.push(`${name}: ${e.stack ?? e}`);
     console.log(`  FAIL ${name}\n       ${String(e.message).split('\n')[0]}`);
     try { await page.screenshot({ path: `${SHOTS}/estimate-fail-${failures.length}.png`, fullPage: true }); } catch { /* ignore */ }
-  } finally { await ctx.close(); }
+  } finally { serveFictionalAsking = false; await ctx.close(); }
 }
 
 const text = async (page, sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
@@ -969,6 +978,7 @@ await scenario('listed asking prices: switch OFF (?listed=0) shows nothing and a
 }));
 
 await scenario('listed asking prices: switch ON shows a labelled listed price for accommodation only, with attribution, no earnings claim, occupancy as an assumption', withCounty({}, async (page, rec) => {
+  serveFictionalAsking = true; // private-testing opt-in: the aggregate file is placed locally (here, the invented fixture)
   await page.goto(`${ORIGIN}/estimate/?feasible=0&listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
   const before = rec.mocked.length;
   await toEarn(page);
@@ -990,6 +1000,30 @@ await scenario('listed asking prices: switch ON shows a labelled listed price fo
   assert.equal(await box.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
   assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
   await shoot(page, 'on');
+}));
+
+await scenario('listed asking prices: the DEFAULT page (no switches) asks for no aggregate file and shows no listed-price or Inside Airbnb price wording; its own planning defaults stand', withCounty({}, async (page, rec) => {
+  serveFictionalAsking = true; // even if it were served, the default page must not ask for it
+  requestedPaths.length = 0;
+  await page.goto(`${ORIGIN}/estimate/`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
+  await toEarn(page);
+  await page.waitForSelector('#earn-headline'); await settled(page);
+  assert.deepEqual(requestedPaths.filter((x) => /asking-prices/.test(x)), [], 'the aggregate file is never requested');
+  assert.equal(await page.locator('#asking-prices').isHidden(), true);
+  const earn = await page.evaluate(() => { const c = document.querySelector('main')?.cloneNode(true); c?.querySelector('#worth-adding')?.remove(); return c?.innerText ?? ''; });
+  assert.doesNotMatch(earn, /listed asking price|Inside Airbnb|Listed asking prices/i, 'no listed-price wording or attribution outside the separate amenity card');
+  assert.match(earn, /default assumption|planning default/i, 'prices are the page\'s own labelled defaults');
+  assert.equal(await page.locator('[data-price-kind="listed"]').count(), 0);
+}));
+
+await scenario('listed asking prices: opted in but the aggregate file is not in this build -> a plain note, no error, defaults stand', withCounty({}, async (page, rec) => {
+  serveFictionalAsking = false;
+  await page.goto(`${ORIGIN}/estimate/?listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
+  await toEarn(page);
+  await page.waitForSelector('#asking-unavailable');
+  assert.match(await page.locator('#asking-unavailable').innerText(), /Listed prices are not available in this build/);
+  assert.equal(await page.locator('[data-price-kind="listed"]').count(), 0);
+  assert.equal(await page.locator('[data-asking]').count(), 0);
 }));
 
 await scenario('what comparable listings ask: a different address area, or no bedrooms, shows nothing at all', async (page, rec) => {

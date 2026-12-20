@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { askingFromCsv, MIN_CELL } from '../asking-prices.js';
-import { ASKING_PRICES_LA } from '../data/asking-prices-la.js';
+import { ASKING_PRICES_LA } from './fixtures/asking-prices-fictional.js';
 
 const HEAD = 'id,listing_url,host_id,host_name,name,latitude,longitude,room_type,property_type,bedrooms,price,neighbourhood_cleansed,availability_365,number_of_reviews_ltm,minimum_nights';
 const row = (o) => [o.id ?? 1, 'https://x/y', 99, 'Hosty', 'Cozy "place", nice', 34.1, -118.2, o.room ?? 'Entire home/apt', o.ptype ?? 'Entire home', o.beds ?? '1', o.price ?? '$100.00', o.hood ?? 'Hollywood', o.avail ?? 200, o.rev ?? 3, o.min ?? 2]
@@ -38,7 +38,7 @@ function walk(v, path, fn) {
   else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { fn(k, path); walk(x, `${path}.${k}`, fn); }
 }
 
-test('the shipped Los Angeles file: no listing-level fields and no cell under 10 listings', () => {
+test('the table shape (fictional fixture; the real file is not published): no listing-level fields and no cell under 10 listings', () => {
   walk(ASKING_PRICES_LA, 'root', (k) => assert.ok(!FORBIDDEN.test(k), `forbidden key ${k}`));
   const text = JSON.stringify(ASKING_PRICES_LA);
   assert.ok(!/listing_url|host_id|host_name|"latitude"|"longitude"|https?:\/\/(?!insideairbnb\.com\/get-the-data)/.test(text));
@@ -74,7 +74,7 @@ test('askingFor: accommodation only, listed-price label, area fallback, no figur
   assert.equal(askingFor({ categoryKey: 'entire_home', bedrooms: 2, lat: hw.lat, lng: hw.lng }, fake, centres, distanceM).level, 'area');
 });
 
-import { ASKING_PRICES_LA_MONTHLY } from '../data/asking-prices-la.js';
+import { ASKING_PRICES_LA_MONTHLY } from './fixtures/asking-prices-fictional.js';
 test('two markets: short stays (under 30 nights) and monthly stays (30+ night minimum) are built and looked up separately', () => {
   const rows = [...Array.from({ length: 10 }, (_, i) => ({ id: i, price: '$100.00', min: 2 })), ...Array.from({ length: 10 }, (_, i) => ({ id: 100 + i, price: '$60.00', min: 30 }))];
   const short = askingFromCsv(csv(rows), '2026-01-01');

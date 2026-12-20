@@ -65,17 +65,21 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
-async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = {}) {
+// The real aggregate file (Inside Airbnb listed asking prices) is not in the repository: a scenario that opts in serves the INVENTED fixture at that
+// path ({ asking: true }); otherwise the path is a 404, as in a published build. Every request for it is recorded.
+const FICTIONAL_ASKING = fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js'), 'utf8').replace("'../../data/feature-values-la.js'", "'./feature-values-la.js'");
+async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, asking = false } = {}) {
   const ctx = await browser.newContext({ viewport });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
-  const rec = { external: [], pageErrors: [], consoleErrors: [] };
+  const rec = { external: [], pageErrors: [], consoleErrors: [], askingRequests: [] };
   page.on('pageerror', (e) => rec.pageErrors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') rec.consoleErrors.push(m.text()); });
   await ctx.route('**/*', (route) => {
     const url = route.request().url();
     if (url.startsWith(ORIGIN)) {
       const u = new URL(url);
+      if (/asking-prices/.test(u.pathname)) { rec.askingRequests.push(u.pathname); if (asking && u.pathname === '/core/data/asking-prices-la.js') return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: FICTIONAL_ASKING }); }
       if (STUBS[u.pathname] && !u.search) return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: STUBS[u.pathname] });
       return route.continue();
     }
@@ -88,7 +92,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = 
     return route.abort('failed');
   });
   try {
-    await fn(page);
+    await fn(page, rec);
     assert.deepEqual(rec.pageErrors, [], 'uncaught page errors');
     assert.deepEqual(rec.consoleErrors.filter((m) => !/status of 404|Failed to load resource/.test(m)), [], 'console errors');
     assert.deepEqual(rec.external, [], 'unmocked external requests');
@@ -156,8 +160,31 @@ await scenario('switch on, house: realistic net from feasible options only, gros
   assert.doesNotMatch(JSON.stringify(json), /@|listing_url|host_name/);
 });
 
-await scenario('review #10: an option priced from a listed asking price says so in the ranking, and its price is not called a default', async (page) => {
+await scenario('default page: no request for the aggregate file, no Inside Airbnb or listed-price wording, prices are labelled planning defaults', async (page, rec) => {
   await page.goto(entry(PL.house));
+  await toEarn(page);
+  await settled(page);
+  assert.deepEqual(rec.askingRequests, [], 'the aggregate file is never requested by the default page');
+  assert.equal(await page.locator('[data-sourced-input="price"]').count(), 0);
+  assert.equal(await page.locator('#asking-prices:not([hidden])').count(), 0);
+  const t = await page.evaluate(() => { const c = document.querySelector('main')?.cloneNode(true); c?.querySelector('#worth-adding')?.remove(); return c?.innerText ?? ''; });
+  assert.doesNotMatch(t, /Inside Airbnb|listed asking price/i);
+  assert.match(t, /default assumption/i);
+  const json = JSON.parse(await page.locator('#feas-summary-json').textContent());
+  assert.doesNotMatch(JSON.stringify(json), /Inside Airbnb|listed asking price/i, 'the hand-off summary names no listed prices either');
+});
+
+await scenario('opted in (?listed=insideairbnb) but no aggregate file in this build: a plain note, no error, defaults stand', async (page, rec) => {
+  await page.goto(entry(PL.house, '?listed=insideairbnb'));
+  await toEarn(page);
+  await page.waitForSelector('#asking-unavailable');
+  assert.match(await page.locator('#asking-unavailable').innerText(), /Listed prices are not available in this build/);
+  assert.equal(await page.locator('[data-sourced-input="price"]').count(), 0);
+  assert.ok(rec.askingRequests.length >= 1, 'it did try the file, because the owner opted in');
+});
+
+await scenario('review #10: an option priced from a listed asking price says so in the ranking, and its price is not called a default', async (page) => {
+  await page.goto(entry(PL.house, '?listed=insideairbnb'));
   await toEarn(page);
   await page.waitForSelector('[data-rank-row] [data-sourced-input="price"]', { state: 'attached', timeout: 20000 });
   const rowsWith = await page.$$eval('[data-rank-row]', (trs) => trs.filter((tr) => tr.querySelector('[data-sourced-input="price"]')).map((tr) => tr.innerText));
@@ -167,7 +194,7 @@ await scenario('review #10: an option priced from a listed asking price says so 
     assert.match(t, /not earnings/i);
     assert.doesNotMatch(t, /Default assumptions \(not from local data\):[^\n]*\bprice\b/, t);
   }
-});
+}, { asking: true });
 
 for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
   await scenario(`switch on, ${units}-unit lot: no "entire home", rooms and yard not assumed to be the owner's`, async (page) => {
@@ -249,9 +276,11 @@ await scenario('390 px phone (item 6): long sections start folded; opened, the f
   await page.waitForSelector('#feas-table', { state: 'visible' });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scroll');
   assert.ok(await page.evaluate(() => document.documentElement.scrollHeight) > folded, 'opening it shows the list');
-  // the upper estimate is never shown both struck through and not: every copy of it has the same style
-  const strikes = await page.evaluate(() => [...document.querySelectorAll('#earn-headline strong, #earn-headline-other strong')].map((x) => getComputedStyle(x).textDecorationLine));
-  assert.ok(strikes.every((x) => x === strikes[0]), `same style: ${strikes}`);
+  // a figure is struck through exactly when its own headline says local rules were not applied to it (class "unchecked"), never otherwise, and the
+  // same figure is never shown both struck through and not (the "other" total is unchecked by itself when no option in it has a rule on file)
+  const strikes = await page.evaluate(() => [...document.querySelectorAll('#earn-headline strong, #earn-headline-other strong')].map((x) => ({ id: x.parentElement.id, unchecked: x.parentElement.classList.contains('unchecked'), line: getComputedStyle(x).textDecorationLine })));
+  for (const x of strikes) assert.equal(x.line === 'line-through', x.unchecked, `${x.id}: struck through only when marked unchecked (${JSON.stringify(x)})`);
+  for (const id of new Set(strikes.map((x) => x.id))) assert.equal(new Set(strikes.filter((x) => x.id === id).map((x) => x.line)).size, 1, `${id}: every copy has the same style`);
 }, { viewport: { width: 390, height: 844 } });
 
 await browser.close();

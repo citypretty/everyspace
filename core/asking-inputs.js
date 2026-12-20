@@ -1,6 +1,6 @@
 // @ts-check
 // The listed asking prices and the listed-supply evidence for one property, as both the estimator page and the Host Console quick scan
-// use them (one rule, so the two never disagree): Inside Airbnb's aggregated Los Angeles table (CC BY 4.0, core/asking-prices.js),
+// use them when the owner has opted in (?listed=insideairbnb; OFF by default) and the table is present (one rule, so the two never disagree): Inside Airbnb's aggregated Los Angeles table (CC BY 4.0, core/asking-prices.js),
 // matched by the home's bedrooms where the bedrooms are the home's own. A listed asking price is never earnings; occupancy is not known.
 // Pure: the tables and helpers are passed in (the page loads them lazily).
 import { isHouseWithAdu, mainHomeBedrooms } from './feasibility.js';
@@ -11,10 +11,11 @@ export const ASKING_CATEGORIES = Object.freeze(['entire_home', 'private_room', '
 /**
  * @param {any} profile
  * @param {{view?:string|null}} opts  view 'condo' = one unit (only the owner's own bedrooms are used)
- * @param {{askingFor:Function, table:any, monthly:any, centres:any, distanceM:Function}} lib
+ * @param {{askingFor:Function, table:any, monthly:any, centres:any, distanceM:Function}|null} lib null = the aggregate table is not in this build
  * @returns {{asking:{short:Record<string, any>, monthly:Record<string, any>}, demand:Record<string, {text:string}>}}
  */
 export function askingInputs(profile, { view = null } = {}, lib) {
+  if (!lib) return { asking: { short: {}, monthly: {} }, demand: {} }; // no aggregate table in this build: nothing is matched, nothing is invented
   const at = profile?.attributes ?? {};
   const here = hasValue(at.location) ? at.location.value : null;
   // one unit in a building: only the bedrooms the owner gave for their own unit (the record's are the building's)
@@ -54,8 +55,17 @@ export function askingKey(profile, view) {
   return ['location', 'bedrooms', 'units', 'property_type', 'adu_present', 'adu_bedrooms'].map(v).concat(String(view ?? '')).join('|');
 }
 
-/** The tables and helpers, loaded on demand (both callers import lazily). */
-export async function loadAskingLib() {
-  const [m, d, f, g] = await Promise.all([import('./asking-prices.js'), import('./data/asking-prices-la.js'), import('./data/feature-values-la.js'), import('./geometry.js')]);
+/**
+ * The tables and helpers, loaded on demand (both callers import lazily, and only when the owner opted in with ?listed=insideairbnb).
+ * The aggregate file is not part of the published build (docs/listed-prices-private-testing.md): when it is absent, or is not the table
+ * this code expects, the answer is null and the caller says "listed prices are not available in this build". Never throws.
+ * @param {string} [source] module to read the tables from (default: the private aggregate file)
+ * @returns {Promise<null | {askingFor:Function, table:any, monthly:any, centres:any, distanceM:Function}>}
+ */
+export async function loadAskingLib(source = './data/asking-prices-la.js') { // `source`: tests pass a fictional fixture
+  let d;
+  try { d = await import(source); } catch { return null; }
+  if (!d?.ASKING_PRICES_LA?.cells) return null;
+  const [m, f, g] = await Promise.all([import('./asking-prices.js'), import('./data/feature-values-la.js'), import('./geometry.js')]);
   return { askingFor: m.askingFor, table: d.ASKING_PRICES_LA, monthly: d.ASKING_PRICES_LA_MONTHLY ?? null, centres: f.FEATURE_VALUES_LA.neighbourhoods, distanceM: g.distanceM };
 }

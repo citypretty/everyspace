@@ -207,14 +207,16 @@ try {
     await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
     const page = await context.newPage(); watch(page, errors, (m) => /status of 404/.test(m.text()));
     // 1. the estimator, as a visitor uses it
-    await page.goto(`${base}/estimate/`); // the default page: feasibility and sourced prices on
+    await page.goto(`${base}/estimate/`); // the default page: feasibility on; listed asking prices are OFF by default, so the stay prices are the page's own defaults until typed
     await page.fill('#address', SFR); await page.click('#address-submit');
     await page.waitForSelector('#facts');
     await page.waitForFunction(() => document.getElementById('progress').hidden && !document.querySelector('.fact[data-state="loading"]'));
     await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
     await page.check('#residence-no');
-    // the 30+ day stay is priced from listed asking prices on the default page; the owner types their own rent over it
-    await page.waitForSelector('tr[data-rank-row="entire_home--30plus"][data-status="estimated"]');
+    // the 30+ day stay has no price of its own on the default page (listed asking prices are off); the owner types their own rent
+    await page.waitForSelector('tr[data-rank-row="entire_home--30plus"]');
+    // with no listed price the row starts folded (it has no figure to show): open the panels around its price input
+    await page.evaluate(() => { for (let a = document.querySelector('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]'); a; a = a.parentElement) if (a.tagName === 'DETAILS') a.open = true; });
     await page.locator('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]').first().click();
     await page.waitForSelector('#ei-entire_home--30plus-priceCents');
     await page.fill('#ei-entire_home--30plus-priceCents', '4500');
@@ -331,7 +333,7 @@ try {
     const { legalIncomeView } = await import('/core/legal-income.js');
     const { priceInputs } = await import('/core/price-inputs.js');
     const { type, profile } = window.__scanned;
-    // the estimator's default page: the same sourced prices (listed asking prices, HUD) and feasibility inputs the quick scan uses
+    // the estimator's default page: the same sourced prices (HUD, commercial; no listed asking prices by default) and feasibility inputs the quick scan uses
     const now = new Date().toISOString();
     const L = legalIncomeView(profile, { now, view: type, residence: res, rulePlace: place,
       feasibility: { assumptions: {}, demand: {}, ...priceInputs({ profile, now, view: type, asking: profile.asking ?? null }) } });

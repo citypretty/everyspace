@@ -17,11 +17,12 @@ test('switches: only known switches with their exact value survive; the address 
   assert.equal(keptSearch(undefined), '');
   assert.equal(keptSearch('feasible=1'), '?feasible=1', 'with or without the question mark');
   assert.equal(switchOn('?listed=insideairbnb', 'listed'), true);
-  assert.equal(switchOn('?listed=insideairbnbX', 'listed'), true, 'a malformed value is dropped: the default (on) applies');
+  assert.equal(switchOn('?listed=insideairbnbX', 'listed'), false, 'a malformed value is dropped: the default (off) applies');
   assert.equal(switchOn('?feasible=1', 'feasible'), true);
-  // both are on by default (the property-specific page and the aggregated Inside Airbnb prices); '0' is the escape to the older page
+  // feasibility is on by default; listed Inside Airbnb prices are OFF by default (private testing only, docs/listed-prices-private-testing.md); '0' is the escape to the older page
   assert.equal(switchOn('', 'feasible'), true);
-  assert.equal(switchOn('', 'listed'), true);
+  assert.equal(switchOn('', 'listed'), false, 'listed prices are off unless asked for');
+  assert.equal(switchOn('?listed=1', 'listed'), false, 'only the exact opt-in value turns them on');
   assert.equal(switchOn('?feasible=0', 'feasible'), false);
   assert.equal(switchOn('?listed=0', 'listed'), false);
   assert.equal(switchOn('?feasible=0&feasible=0', 'feasible'), true, 'a repeated switch is not trusted: the default applies');

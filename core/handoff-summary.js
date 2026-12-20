@@ -129,7 +129,10 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
     grossPotential: { centsPerYear: range(grossLo, grossHi), note: 'Before costs, every option with a figure, feasible or not. Not income to count on.' },
     options,
     sources: [...all].sort(),
-    caveats: ['Occupancy is a planning assumption unless the owner entered their own. Prices are planning defaults unless an option has a priceRange (listed asking prices, or a commercial comparison) or the owner entered their own.', 'Listed asking prices (Inside Airbnb, CC BY 4.0) are what hosts ask, not earnings or occupancy.', 'A benchmark (HUD Fair Market Rent beside a 12-month lease) is an area-level gross rent including tenant-paid utilities; it is not used in any figure and is not net income.'],
+    // listed asking prices are named only when an option really carries one (they are off by default; docs/listed-prices-private-testing.md)
+    caveats: [`Occupancy is a planning assumption unless the owner entered their own. Prices are planning defaults unless an option has a priceRange (${options.some((o) => o.priceRange?.kind === 'listed') ? 'listed asking prices, or ' : ''}a commercial comparison) or the owner entered their own.`,
+      ...(options.some((o) => o.priceRange?.kind === 'listed') ? ['Listed asking prices (Inside Airbnb, CC BY 4.0) are what hosts ask, not earnings or occupancy.'] : []),
+      'A benchmark (HUD Fair Market Rent beside a 12-month lease) is an area-level gross rent including tenant-paid utilities; it is not used in any figure and is not net income.'],
   };
 }
 
@@ -168,7 +171,7 @@ export function compactSummary(full) {
       grossPotential: { centsPerYear: full.grossPotential.centsPerYear, note: 'Before costs; not income to count on.' },
       options: options.map((o) => opt(o, withText)), optionsLeftOut: left,
       sourceTable: /** @type {Record<string,string>} */ ({}), sources: /** @type {string[]} */ ([]),
-      caveats: ['Compact form: assumptions, adjustments and caveats are in the full summary. Listed asking prices are not earnings; occupancy is an assumption.'],
+      caveats: [`Compact form: assumptions, adjustments and caveats are in the full summary. ${(full.options ?? []).some((/** @type {any} */ o) => o.priceRange?.kind === 'listed') ? 'Listed asking prices are not earnings; ' : ''}Occupancy is an assumption.`],
     };
     out.sourceTable = Object.fromEntries(table.map((u, i) => [`s${i + 1}`, u]));
     out.sources = [...table];

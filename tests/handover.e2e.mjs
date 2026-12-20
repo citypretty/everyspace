@@ -216,9 +216,15 @@ try {
     // the 30+ day stay has no price of its own on the default page (listed asking prices are off); the owner types their own rent
     await page.waitForSelector('tr[data-rank-row="entire_home--30plus"]');
     // with no listed price the row starts folded (it has no figure to show): open the panels around its price input
-    await page.evaluate(() => { for (let a = document.querySelector('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]'); a; a = a.parentElement) if (a.tagName === 'DETAILS') a.open = true; });
-    await page.locator('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]').first().click();
-    await page.waitForSelector('#ei-entire_home--30plus-priceCents');
+    await page.waitForFunction(() => { // keep opening them until the button shows (a redraw can fold them again)
+      const b = document.querySelector('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]');
+      if (!b) return false;
+      for (let a = b; a; a = a.parentElement) if (a.tagName === 'DETAILS') a.open = true;
+      return b.getClientRects().length > 0;
+    }, null, { timeout: 20000 });
+    // (a script click: the row sits in nested folded panels whose redraw can fold them between the check and a pointer click)
+    await page.evaluate(() => document.querySelector('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]').click());
+    await page.waitForSelector('#ei-entire_home--30plus-priceCents', { state: 'attached' });
     await page.fill('#ei-entire_home--30plus-priceCents', '4500');
     await page.click('#ei-save-entire_home--30plus-priceCents');
     await page.waitForFunction(() => /4,500/.test(document.querySelector('[data-feas-row="entire_home--30plus"]')?.textContent ?? ''));

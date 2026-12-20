@@ -30,6 +30,8 @@ import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
 import { sourcedPrice } from '../core/sourced-prices.js';
 import { buildSummary, encodeSummary } from '../core/handoff-summary.js';
+import { resolveProperty, PARCEL_SERVICE, displayAddress } from '../core/property-identity.js';
+const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
 // ---------------------------------------------------------------------------------------------------------------
 // helpers
@@ -270,7 +272,7 @@ async function lookup(extra = {}) {
   const t0 = Date.now();
   S.busy = true; els.submit.disabled = true; els.submit.classList.add('busy');
   announce('Finding your property…');
-  if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit') S.phase = 'address';
+  if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit' || S.phase === 'identity') S.phase = 'address';
   progress.start();
   renderAll();
   const now = nowIso();
@@ -281,7 +283,44 @@ async function lookup(extra = {}) {
   // what the owner said about the unit, the building and the roof rides on the lookup; the unit typed in the address is read out of it
   const typed = parseUnit(S.address);
   const queryOpts = queryOptions({ ...lookupAnswers(typed.unit) });
-  if (!stayOld) {
+  // 1. Which property is this? The shared identity rule (core/property-identity.js): exactly one assessor parcel at the address (or the parcel
+  // number handed over or picked), else the owner chooses, else the page says why. Never another city, never a default. "I own the whole
+  // building" for a condominium complex keeps the address path below (the complex has no single parcel).
+  let resolved = null;
+  if (!queryOpts.ownsWholeBuilding) {
+    const pick = extra.identityParcel ?? null;
+    const input = pick ? { parcel: pick } : { address: typed.base, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(queryOpts.unit ? { unit: queryOpts.unit } : {}) };
+    const id = await resolveProperty(input, { fetch: lookupFetch, now, timeoutMs: 8000 });
+    if (run !== S.run) return;
+    S.identity = id;
+    if (id.status === 'matched') resolved = id.property;
+    else {
+      S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy'); progress.done();
+      S.base = null; S.extra = {}; recompute();
+      if (id.code === 'several_units' || id.code === 'unit_not_found') {
+        S.result = { kind: 'unit' }; S.phase = 'unit'; S.unitCount = id.candidateCount;
+        S.unitAsk = { units: id.candidates.filter((c) => c.unit).map((c) => ({ unit: c.unit, label: `Unit ${c.unit}` })), unitCount: id.candidateCount, missed: id.code === 'unit_not_found' && queryOpts.unit ? `Unit ${queryOpts.unit}` : null };
+        S.unit = null; unitUi.q = ''; unitUi.active = -1; S.focusId = 'unit-filter';
+        announce(`This address has ${id.candidateCount} homes. Which one is yours?`);
+      } else if (id.status === 'needs_confirmation') {
+        S.result = { kind: 'identity', id }; S.phase = 'identity'; S.focusId = 'id-none';
+        announce(id.reason, true);
+      } else {
+        S.result = { kind: 'none', id }; S.phase = 'results'; S.notFound = true; S.base = createProfile(); recompute(); S.focusId = 'h-profile';
+        announce(`${id.reason} You can add your property's details yourself below.`, true);
+      }
+      renderAll();
+      return;
+    }
+  }
+  if (resolved) {
+    try {
+      const c = await runCountyPath(extra.identityParcel || S.handParcel ? displayAddress(resolved) : typed.base, { queryOpts, fetch: lookupFetch, now, onStage, resolved });
+      if (run !== S.run) return;
+      if (c.kind === 'ok' || c.kind === 'unit') { out = c; S.path = 'county'; }
+    } catch { /* said below */ }
+    if (!out) out = { kind: 'none', profile: createProfile(), pending: [], why: 'The county records for this parcel could not be read just now. Try again, or add the details yourself.' };
+  } else if (!stayOld) {
     try {
       const c = await runCountyPath(typed.base, { queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
       if (c.kind === 'ok') { out = c; S.path = 'county'; }
@@ -289,7 +328,7 @@ async function lookup(extra = {}) {
       else if (c.kind === 'unit') { out = c; S.path = 'county'; }
     } catch { /* the older path below answers instead */ }
   }
-  if (!out && run === S.run) {
+  if (!out && run === S.run && !resolved) {
     S.path = 'fallback';
     const query = extra.confirmMatchedAddress && S.countyMatched && !extra.parcelApn ? S.countyMatched : typed.base;
     out = await new Promise((resolve) => {
@@ -305,7 +344,7 @@ async function lookup(extra = {}) {
   // never accept a match in a different city from the one typed (core/place-check.js): say so instead of showing another property
   // never accept a match in another city, or a handed-over parcel at another address, without the owner saying so (core/place-check.js):
   // show what was found and ask; "Yes" uses exactly that answer, "No" goes back to the address
-  const away = S.placeOk ? null : placeConflict(typed.base, out);
+  const away = S.placeOk || resolved ? null : placeConflict(typed.base, out);
   if (away) {
     progress.done(); S.phase = 'confirm'; S.base = null; S.extra = {}; recompute();
     // a handed-over parcel at another address: "Yes" opens that parcel at its own address (the profile is never a mix of the two)
@@ -333,7 +372,7 @@ async function lookup(extra = {}) {
     acceptOk(out, run, extra, false);
   } else {
     progress.done(); S.phase = 'results'; S.notFound = true; S.base = out.profile ?? createProfile(); S.extra = {}; recompute();
-    announce("We couldn't find that address automatically. Add your property details below.");
+    announce(out.why ?? "We couldn't find that address automatically. Add your property details below.");
     S.focusId = 'h-profile';
   }
   S.keepStatus = S.phase === 'results';
@@ -405,7 +444,7 @@ function resetSession() {
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
-  S.path = ''; S.countyMatched = ''; S.picked = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
+  S.path = ''; S.countyMatched = ''; S.picked = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
 }
@@ -647,9 +686,27 @@ function renderLookup() {
       <ul class="plain" style="list-style:none;padding:0;margin-top:8px">${list}</ul>
       <div style="margin-top:10px"><button class="btn" id="cand-none" type="button" data-act="cand-none">None of these. I will add the details myself</button></div></section>`);
   }
+  if (S.phase === 'identity' && S.result?.id) parts.push(identityHtml(S.result.id));
   if (S.phase === 'unit' && S.unitAsk) parts.push(unitStepHtml());
   els.lookup.innerHTML = parts.join('');
   if (S.phase === 'unit') paintUnitList();
+}
+
+// ---- which property did you mean? (core/property-identity.js needs_confirmation) ----------------------------------------
+const DIFFERS = { city: 'another city', zip: 'another ZIP', number: 'another house number', direction: 'another direction (N/S/E/W)', 'street type': 'another street type', unit: 'another unit',
+  'city not typed': 'no city was typed', 'given as parcel number': 'the parcel number handed over', 'given as address': 'the address typed', 'several at this address': 'same address, separate parcel', 'point not inside': 'near the point', 'under the point': 'under the point' };
+function identityHtml(id) {
+  const list = id.candidates.map((c, i) => `<li class="row between" style="padding:8px 0;border-top:${i ? '1px solid var(--line)' : '0'}">
+      <span><strong>${esc(c.siteAddress)}</strong><br><span class="small muted">${esc([c.city, c.useDescription, (c.differsBy ?? []).map((d) => DIFFERS[d] ?? d).join(', ')].filter(Boolean).join(' · '))}</span></span>
+      <button class="btn sm" id="id-pick-${safeId(c.parcelId ?? i)}" type="button" data-act="id-pick" data-parcel="${esc(c.parcelId ?? '')}"${c.parcelId ? '' : ' disabled'}>This is mine</button></li>`).join('');
+  return `<section class="card" aria-labelledby="h-identity" id="identity-step"><h2 id="h-identity">Which property did you mean?</h2>
+    <p class="callout warn" role="alert" style="margin-top:8px" id="identity-reason">${esc(id.reason)}</p>
+    <p class="small muted" style="margin-top:6px">You typed: ${esc(S.address)}. Nothing is shown until you choose: we never pick a property for you.</p>
+    ${list ? `<ul class="plain" style="list-style:none;padding:0;margin-top:8px">${list}</ul>` : ''}
+    ${id.candidateCount > id.candidates.length ? `<p class="tiny muted">${esc(nf.format(id.candidateCount - id.candidates.length))} more not shown: add the city and ZIP to narrow it.</p>` : ''}
+    <div class="row" style="margin-top:10px"><button class="btn" id="id-none" type="button" data-act="confirm-no">None of these. Edit the address</button>
+    <button class="btn" id="id-manual" type="button" data-act="cand-none">Add the details myself</button></div>
+    <p class="tiny muted" style="margin-top:8px">Parcels: ${esc(PARCEL_CREDIT)}.</p></section>`;
 }
 
 // ---- which unit is yours? ---------------------------------------------------------------------------------------------
@@ -1773,6 +1830,7 @@ document.addEventListener('click', (ev) => {
     return;
   }
   if (act === 'confirm-no') { S.phase = 'address'; S.result = null; announce('Edit the address and search again.'); renderAll(); els.input.focus(); els.input.select(); return; }
+  if (act === 'id-pick') { const pa = b.dataset.parcel; if (/^\d{10}$/.test(pa)) lookup({ identityParcel: pa }); return; }
   if (act === 'pick') { S.parcelApn = b.dataset.apn || null; lookup({ confirmMatchedAddress: S.confirmed, parcelApn: b.dataset.apn }); return; }
   if (act === 'unit-whole') { chooseWhole(); return; }
   if (act === 'own') { chooseOwn(b.value, b.id); return; }

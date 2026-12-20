@@ -377,3 +377,21 @@ function nearOutline(p, outline) {
 }
 
 export { normalizeUnit };
+
+/**
+ * The assessor's site address written for people: "100 N SAMPLE AVE UNIT 2 LOS ANGELES CA 90001" -> "100 N Sample Ave Unit 2, Los Angeles, CA 90001".
+ * Uses the property's own parts (street line, unit, postal city, ZIP); never invents a part.
+ * @param {any} property the resolver's matched property
+ */
+export function displayAddress(property) {
+  if (!property) return '';
+  const site = String(property.siteAddress ?? '').replace(/\s+/g, ' ').trim();
+  const j = property.jurisdiction ?? {};
+  const city = j.postalCity ? j.postalCity.toUpperCase() : null;
+  let line = site;
+  if (j.zip && line.endsWith(j.zip)) line = line.slice(0, -j.zip.length).trim();
+  if (line.endsWith(' CA')) line = line.slice(0, -3).trim();
+  if (city && line.endsWith(` ${city}`)) line = line.slice(0, -city.length - 1).trim();
+  const t = (/** @type {string} */ s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(\d+)(St|Nd|Rd|Th)\b/g, (_m, n, x) => n + x.toLowerCase()).replace(/\b([NSEW])\b/g, (m) => m.toUpperCase());
+  return [t(line), j.postalCity ?? null, ['CA', j.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+}

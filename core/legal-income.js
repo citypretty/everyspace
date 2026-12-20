@@ -14,6 +14,7 @@
 //     confidence label and which inputs are planning defaults.
 
 import { defaultInputs, withOverrides, estimateOpportunity, isShortStay, isShortStayRule } from './revenue.js';
+import { DEFAULT_SOURCE } from './data/assumptions.js';
 import { optimize } from './optimizer.js';
 import { defaultResourceCapacity, identifyOpportunities } from './opportunities.js';
 import { NO_RULES_NOTE } from './regulatory.js';
@@ -503,11 +504,16 @@ function rankRow(o, e, scenario) {
   const row = {
     id: o.id, label: o.label, status: 'needs_input', rules: /** @type {any} */ (rulesKind), rulesText, basis: o.basis ?? null,
     grossCentsPerYear: null, netCentsPerYear: null, netLowCentsPerYear: null, netHighCentsPerYear: null, netIfTaxOnTopCentsPerYear: null,
-    deductions: [], cap: null, confidenceLabel: e?.confidenceLabel ?? 'low', defaults: [], notPermitted: null, needs: [],
+    deductions: [], cap: null, confidenceLabel: e?.confidenceLabel ?? 'low', defaults: [], sourced: [], notPermitted: null, needs: [],
     notIncluded: [], notAvailable: null, rulesApplied: figureRulesApplied(o),
   };
   if (!e) return row;
-  row.defaults = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => e.inputs[/** @type {keyof typeof e.inputs} */ (k)]?.tag === 'estimated').map(([, w]) => w);
+  // a default is only the built-in starting number; an estimated input with a source of its own (a listed asking price, a commercial
+  // comparison) is "sourced" and named with its source and caveat, never called a default (review #10)
+  const input = (/** @type {string} */ k) => /** @type {any} */ (e.inputs)[k];
+  row.defaults = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => input(k)?.tag === 'estimated' && input(k)?.source === DEFAULT_SOURCE).map(([, w]) => w);
+  row.sourced = Object.entries(DEFAULT_INPUT_WORDS).filter(([k]) => input(k)?.tag === 'estimated' && input(k)?.source && input(k).source !== DEFAULT_SOURCE)
+    .map(([k, w]) => ({ what: w, source: String(input(k).source), sourceUrl: input(k).sourceUrl ?? null, note: input(k).note ?? '' }));
   if (e.prohibited) {
     row.status = 'not_permitted';
     row.notPermitted = { reason: e.prohibited.reason, source: e.prohibited.source, ...(e.prohibited.sourceUrl ? { sourceUrl: e.prohibited.sourceUrl } : {}) };

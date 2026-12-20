@@ -464,3 +464,17 @@ test('review #15: "prices sourced" is true only when a listed price was actually
   const empty = sum(r.profile, { type: r.type, now: NOW, asking: { short: {}, monthly: {} } });
   assert.equal(empty.income.pricesSourced, false, 'empty price tables: nothing sourced');
 });
+
+test('review #10: a listed price in use is labelled as sourced (Inside Airbnb, listed asking price, not earnings), never as a default', async () => {
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const withPrice = r.ideas.filter((i) => i.net?.sourced?.some((s) => s.what === 'price'));
+  assert.ok(withPrice.length, `some idea is priced from a listed price (${r.ideas.map((i) => i.key).join(', ')})`);
+  for (const i of withPrice) {
+    assert.ok(!i.net.defaults.includes('price'), `${i.key}: the price is not listed among the defaults`);
+    const s = i.net.sourced.find((x) => x.what === 'price');
+    assert.match(s.source, /Inside Airbnb/); assert.match(s.source, /CC BY 4\.0/); assert.match(s.note, /listed asking price, not earnings/i);
+  }
+  // an idea on the built-in price still says so
+  const plain = r.ideas.find((i) => i.net?.status === 'estimated' && !i.net.sourced?.some((s) => s.what === 'price'));
+  if (plain) assert.ok(plain.net.defaults.includes('price'), plain.key);
+});

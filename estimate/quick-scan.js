@@ -414,7 +414,7 @@ function netOf(r, other) {
     : x.status === 'not_permitted' ? { status: 'not_permitted', reason: x.notPermitted?.reason ?? '', source: x.notPermitted?.source ?? '', sourceUrl: x.notPermitted?.sourceUrl ?? null }
       : { status: x.status });
   return {
-    status: r.status, rules: r.rules, rulesText: r.rulesText, confidence: r.confidenceLabel, defaults: r.defaults,
+    status: r.status, rules: r.rules, rulesText: r.rulesText, confidence: r.confidenceLabel, defaults: r.defaults, sourced: (r.sourced ?? []).map((x) => ({ ...x })),
     grossCents: r.grossCentsPerYear, netCents: r.netCentsPerYear, netIfTaxOnTopCents: r.netIfTaxOnTopCentsPerYear,
     deductions: r.deductions.map((d) => ({ kind: d.kind, label: d.label, cents: d.cents, subtracted: d.subtracted, source: d.source ?? '', sourceUrl: d.sourceUrl ?? null, toVerify: d.toVerify === true, planningDefault: d.planningDefault === true })),
     cap: r.cap ? { nights: r.cap.nights, uncapped: r.cap.uncapped, value: r.cap.value, label: r.cap.label, source: r.cap.source, sourceUrl: r.cap.sourceUrl ?? null,

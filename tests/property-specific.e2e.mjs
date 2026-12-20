@@ -156,6 +156,19 @@ await scenario('switch on, house: realistic net from feasible options only, gros
   assert.doesNotMatch(JSON.stringify(json), /@|listing_url|host_name/);
 });
 
+await scenario('review #10: an option priced from a listed asking price says so in the ranking, and its price is not called a default', async (page) => {
+  await page.goto(entry(PL.house));
+  await toEarn(page);
+  await page.waitForSelector('[data-rank-row] [data-sourced-input="price"]', { state: 'attached', timeout: 20000 });
+  const rowsWith = await page.$$eval('[data-rank-row]', (trs) => trs.filter((tr) => tr.querySelector('[data-sourced-input="price"]')).map((tr) => tr.innerText));
+  assert.ok(rowsWith.length >= 1);
+  for (const t of rowsWith) {
+    assert.match(t, /Price from Inside Airbnb.*listed asking price, CC BY 4\.0/s, t);
+    assert.match(t, /not earnings/i);
+    assert.doesNotMatch(t, /Default assumptions \(not from local data\):[^\n]*\bprice\b/, t);
+  }
+});
+
 for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
   await scenario(`switch on, ${units}-unit lot: no "entire home", rooms and yard not assumed to be the owner's`, async (page) => {
     await page.goto(entry(PL[key]));

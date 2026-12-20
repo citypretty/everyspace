@@ -44,7 +44,7 @@ import { mountAddProperty } from '../../host/add-property.js';
 
 const q = new URLSearchParams(location.search);
 const CASE = q.get('case') ?? 'happy';
-const map = CASE === 'map' || CASE === 'maprules' ? await import('./add-property-map.mjs') : null;
+const map = CASE === 'map' || CASE === 'maprules' || CASE === 'mapsourced' ? await import('./add-property-map.mjs') : null;
 if (map) {
   const css = document.createElement('link');
   css.rel = 'stylesheet';
@@ -97,7 +97,7 @@ async function scan(address, opts) {
   if (map) {
     window.__lateProgress = opts.onProgress;
     window.__scanAsked = [...(window.__scanAsked ?? []), { residence: opts.residence ?? null, rulePlace: opts.rulePlace ?? '' }];
-    return map.mapScan(address, { rules: CASE === 'maprules', residence: opts.residence ?? null });
+    return map.mapScan(address, { rules: CASE === 'maprules' || CASE === 'mapsourced', residence: opts.residence ?? null, lib: CASE === 'mapsourced' ? await map.loadAskingLib() : null });
   }
   if (CASE === 'throws') throw new Error('upstream 503 from the county service');
   if (CASE === 'none') return NOTHING();

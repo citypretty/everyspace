@@ -4,8 +4,9 @@ import { createProfile, setAttribute } from '../../core/profile.js';
 import { sourced } from '../../core/provenance.js';
 import { summarizeScanProfile } from '../../estimate/quick-scan.js';
 import { RULE_PLACES } from '../../core/legal-income.js';
+import { askingInputs, loadAskingLib } from '../../core/asking-inputs.js';
 
-export { summarizeScanProfile };
+export { summarizeScanProfile, loadAskingLib };
 export const MAP_ADDRESS = '4321 Example Ave, Los Angeles, CA 90099';
 export const PHOTO_REQUEST = /^https:\/\/imagery\.nationalmap\.gov\/arcgis\/rest\/services\/USGSNAIPPlus\/ImageServer\/exportImage\?/;
 const NOW = '2026-11-29T12:00:00Z';
@@ -22,7 +23,9 @@ const geometry = {
 };
 
 /** `rules`: the lookup found the City of Los Angeles (so the verified rules apply); otherwise it found no place of rules. */
-export function mapScan(address = MAP_ADDRESS, { rules = false, residence = null } = {}) {
+// `lib` (from loadAskingLib): the parcel is placed at a neighbourhood centre of the listed-price table, so its stay options are priced
+// from listed asking prices (review #10)
+export function mapScan(address = MAP_ADDRESS, { rules = false, residence = null, lib = null } = {}) {
   let profile = createProfile();
   const measured = measureFromGeometry({ ...geometry, driveway: geometry.driveway.polygon }, { now: NOW });
   const values = { property_type: 'single_family', bedrooms: 3, living_area_sqft: 1480, year_built: 1954 };
@@ -30,9 +33,14 @@ export function mapScan(address = MAP_ADDRESS, { rules = false, residence = null
   for (const [key, value] of Object.entries(values)) {
     profile = setAttribute(profile, key, sourced(value, { tag: 'measured', source: 'Synthetic fixture', confidence: 1, retrievedAt: NOW }));
   }
+  let asking = null;
+  if (lib) {
+    profile = setAttribute(profile, 'location', sourced({ lat: lib.centres.Hollywood.lat, lng: lib.centres.Hollywood.lng }, { tag: 'measured', source: 'Synthetic fixture', confidence: 1, retrievedAt: NOW }));
+    asking = askingInputs(profile, { view: 'house' }, lib).asking;
+  }
   if (rules) profile = setAttribute(profile, 'jurisdiction', sourced({ ...RULE_PLACES[0].jurisdiction }, { tag: 'measured', source: 'Synthetic fixture', confidence: 1, retrievedAt: NOW }));
   return { ok: true, needsUnit: null, address, parts: { street: '4321 Example Ave', city: 'Los Angeles', state: 'CA', zip: '90099' }, type: 'house',
-    ...summarizeScanProfile({ ...profile, geometry }, { type: 'house', now: NOW, residence }) };
+    ...summarizeScanProfile({ ...profile, geometry, ...(asking ? { asking } : {}) }, { type: 'house', now: NOW, residence }) };
 }
 
 /** A deterministic image response for the exact existing photo route. */

@@ -1205,7 +1205,9 @@ function rankTable(rows, id, caption) {
       gross = '<span class="muted">—</span>';
       off = `${esc(r.notPermitted?.reason ?? 'Not permitted by the local rules on file')} ${sourceLink(r.notPermitted)}`;
     }
-    const sure = `${esc(CONF_WORDS[r.confidenceLabel] ?? r.confidenceLabel)}${r.defaults.length && r.status !== 'not_permitted' ? `<div class="tiny muted">Default assumptions (not from local data): ${esc(r.defaults.join(', '))}</div>` : ''}`;
+    // inputs with a source of their own are named with it (a listed asking price is never earnings); only the built-in numbers are defaults (review #10)
+    const srcd = r.status !== 'not_permitted' ? (r.sourced ?? []).map((x) => `<div class="tiny" data-sourced-input="${esc(x.what)}">${esc(x.what.charAt(0).toUpperCase() + x.what.slice(1))} from ${esc(x.source)}.${x.note ? ` ${esc(x.note)}` : ''}</div>`).join('') : '';
+    const sure = `${esc(CONF_WORDS[r.confidenceLabel] ?? r.confidenceLabel)}${srcd}${r.defaults.length && r.status !== 'not_permitted' ? `<div class="tiny muted">Default assumptions (not from local data): ${esc(r.defaults.join(', '))}</div>` : ''}`;
     return `<tr data-rank-row="${esc(r.id)}" data-status="${esc(r.status)}"${r.netCentsPerYear !== null ? ` data-net-cents="${r.netCentsPerYear}"` : ''}>
       <th scope="row">${r.status === 'estimated' ? `${i + 1}. ` : ''}${esc(r.label)}<div>${rule}</div></th>
       <td data-label="Net a year">${net}</td><td data-label="Gross a year">${gross}</td><td data-label="Taken off, and why">${off}</td><td data-label="How sure">${sure}</td></tr>`;
@@ -1782,19 +1784,14 @@ document.addEventListener('click', (ev) => {
 async function fillAskingPrices(view) {
   const slot = $('#asking-prices', els.earn);
   if (!slot || !listedPricesOn() || S.path !== 'county') return;
-  const at = S.profile?.attributes ?? {};
-  const here = hasValue(at.location) ? at.location.value : null;
-  const beds = hasValue(at.bedrooms) ? Number(at.bedrooms.value) : null;
   const rows = view.ranking.filter((r) => r.status !== 'not_permitted' && !String(r.id).includes('--'));
-  let ap, table, centres;
   try {
-    const [m, d, f, g] = await Promise.all([import('../core/asking-prices.js'), import('../core/data/asking-prices-la.js'), import('../core/data/feature-values-la.js'), import('../core/geometry.js')]);
-    ap = m; table = d.ASKING_PRICES_LA; centres = f.FEATURE_VALUES_LA.neighbourhoods;
-    // a lot with two or more homes: the bedrooms on file are the whole building's, not one unit's, so no unit-size price is matched
-    // to them, and "entire home" is not an option there at all
+    // the same matching as the figures (core/asking-inputs.js): one unit uses only the owner's own bedrooms, an ADU its own (review #7),
+    // a lot with two or more homes matches no unit size to the building's total, and "entire home" is not an option there at all
+    const ai = await import('../core/asking-inputs.js');
+    const short = ai.askingInputs(S.profile, { view: viewNow().view }, await ai.loadAskingLib()).asking.short;
     const multi = viewIsMulti();
-    const found = rows.filter((r) => !(multi && r.id === 'entire_home'))
-      .map((r) => ({ r, a: ap.askingFor({ categoryKey: r.id, bedrooms: Number.isFinite(beds) && !multi ? beds : null, lat: here?.lat, lng: here?.lng }, table, centres, g.distanceM) })).filter((x) => x.a);
+    const found = rows.filter((r) => !(multi && r.id === 'entire_home')).map((r) => ({ r, a: short[r.id] ?? null })).filter((x) => x.a);
     if (!found.length || S.view !== view || !slot.isConnected) return;
     const d$ = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
     const items = found.map(({ r, a }) => {

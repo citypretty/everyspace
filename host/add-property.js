@@ -142,6 +142,8 @@ function cleanNet(n) {
   return {
     status: n.status, rules: clean(n.rules, 30), rulesText: clean(n.rulesText, 300), confidence: clean(n.confidence, 20),
     defaults: Array.isArray(n.defaults) ? n.defaults.map((d) => clean(d, 60)).filter(Boolean) : [],
+    // inputs from a source of their own (a listed asking price, a commercial comparison), named with it (review #10)
+    sourced: (Array.isArray(n.sourced) ? n.sourced : []).filter((x) => x && x.what && x.source).map((x) => ({ what: clean(x.what, 60), source: clean(x.source, 200), sourceUrl: safeUrl(x.sourceUrl), note: clean(x.note, 200) })),
     grossCents: Number.isFinite(n.grossCents) ? n.grossCents : null, netCents: Number.isFinite(n.netCents) ? n.netCents : null,
     netIfTaxOnTopCents: Number.isFinite(n.netIfTaxOnTopCents) ? n.netIfTaxOnTopCents : null,
     deductions: (Array.isArray(n.deductions) ? n.deductions : []).filter((d) => d && Number.isFinite(d.cents)).map((d) => ({
@@ -708,7 +710,8 @@ export function mountAddProperty(root, deps) {
       if (n.netIfTaxOnTopCents !== null) list.append(h('li', {}, `Or ${dollars(n.netIfTaxOnTopCents)} if the occupancy tax is added on top of your price (to verify).`));
       const det = h('details', { class: 'ap-moneyd', 'data-ap': 'how' },
         h('summary', {}, 'How this net is worked out'), list,
-        h('p', { class: 'ap-idea-note' }, [rulesWords, n.defaults.length ? `Default assumptions (not from local data): ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
+        h('p', { class: 'ap-idea-note' }, [rulesWords, ...n.sourced.map((x) => `${x.what.charAt(0).toUpperCase()}${x.what.slice(1)} from ${x.source}.${x.note ? ` ${x.note}` : ''}`),
+          n.defaults.length ? `Default assumptions (not from local data): ${n.defaults.join(', ')}.` : ''].filter(Boolean).join(' ')));
       det.open = open;
       det.addEventListener('toggle', () => { if (det.open) S.openMoney.add(idea.key); else S.openMoney.delete(idea.key); });
       out.push(det);

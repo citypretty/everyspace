@@ -1031,6 +1031,20 @@ await scenario('review #13: a matched parcel whose records could not be read is 
   }
 });
 
+await scenario('review #10: an idea priced from a listed asking price names the source; its price is not called a default', async (page) => {
+  await open(page, 'case=mapsourced');
+  await scanFor(page, MAP_ADDRESS);
+  await headingIs(page, "Here's what we found");
+  const notes = await page.locator('.ap-idea-note').allTextContents(); // inside folded "how this is worked out" parts
+  const priced = notes.filter((t) => /Price from Inside Airbnb/.test(t));
+  assert.ok(priced.length >= 1, notes.join(' | '));
+  for (const t of priced) {
+    assert.match(t, /listed asking price, CC BY 4\.0/);
+    assert.match(t, /not earnings/i);
+    assert.doesNotMatch(t, /Default assumptions \(not from local data\):[^.]*\bprice\b/, t);
+  }
+});
+
 await browser.close();
 server.close();
 console.log(`\n${passed} scenario(s) passed, ${failures.length} failure(s)`);

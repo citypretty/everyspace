@@ -134,3 +134,21 @@ apart and is not income to count on. The two size thresholds are Everyspace plan
 the page; the middle half of listed prices is the uncertainty range. Occupancy stays a labelled assumption. The owner's own number
 always wins. ADUs are compared with host-labelled "Entire guesthouse" / "Entire guest suite" listings, with a caveat: Inside Airbnb
 has no ADU field.
+
+**Area rent for a 12-month lease** (`core/lease-prices.js`, 2026-12-19): a lease of a whole home (a house, an ADU from its own county
+record, or one unit with the bedrooms the owner gave) is priced at HUD's FY2027 Fair Market Rent for the Los Angeles metro area for that
+bedroom count (`core/data/hud-fmr-la.js`; public domain). It is HUD's 40th-percentile gross rent for the whole metro, not a prediction for
+this home, and is labelled so; HUD publishes one figure, so no price range is made from it. The page shows the gross at exactly that figure
+and says the wider range is the estimator's own scenario spread (section 4). No figure for a room, for 5+ bedrooms, or for a building total.
+
+**Commercial comparison for garage storage** (`core/commercial-prices.js`): Public Storage's 2025 Form 10-K, Los Angeles same-store
+market, realized rent per occupied sq ft (price) and per available sq ft (low end of the range), times the garage area on file; weekly
+prices spread a month over 52/12 weeks. No residential discount is sourced, so none is applied, and the page says a home garage would
+likely rent for less. Other space kinds keep the planning default, labelled "Default assumption: no reusable local price source found"
+(docs/data-sources.md lists what was checked).
+
+**Property identity** (`core/property-identity.js`, `core/identity-profile.js`): every address is first resolved to one LA County
+assessor parcel (or a list to choose from, or a plain reason); the rules city is the record's tax-rate city; the lot area is the record's
+stored outline area; a second, smaller living-area record on a one- or two-home lot is a POSSIBLE ADU (`estimated`, confidence 0.4):
+the lot is then a house plus an ADU (one main home; main-home bedrooms = record total less the second record's), and the ADU option is
+`not_known` until the owner confirms it. A parcel with 2+ homes always asks "whole property or one unit?" before any figure.

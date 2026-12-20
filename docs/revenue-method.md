@@ -106,7 +106,7 @@ Compare projections with actual `revenue_entries` per space after 3, 6, 12 month
 
 **Verified:** the default tables exist in the repo and are uncited (`docs/audit/integrations-booking.md`). **Assumptions:** scenario spreads, effort and privacy scores. **Recommendation:** license one market-data source per category only after owner approval (`docs/costs.md`).
 
-## 10. Feasibility (behind `?feasible=1`, default off)
+## 10. Feasibility (the default page; `?feasible=0` for the older page)
 
 `core/feasibility.js`, used by `core/legal-income.js` `legalIncomeView(..., { feasibility })`. Before any option counts, it gets:
 

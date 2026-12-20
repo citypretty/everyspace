@@ -120,7 +120,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = 
   } finally { await ctx.close(); }
 }
 
-const at = (address, search = '?feasible=1', extra = '') => `${ORIGIN}/estimate/${search}#address=${encodeURIComponent(address)}${extra}`;
+const at = (address, search = '', extra = '') => `${ORIGIN}/estimate/${search}#address=${encodeURIComponent(address)}${extra}`;
 const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && document.getElementById('facts'), null, { timeout: 15000 });
 const summary = async (page) => JSON.parse(await page.locator('#feas-summary-json').textContent());
 async function toEarn(page) { await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline, #scope-ask'); }
@@ -142,7 +142,7 @@ await scenario('success: one parcel at exactly this address, key and rules city 
 });
 
 await scenario('contradiction: a parcel number handed over with another parcel\'s address asks, and shows no property', async (page) => {
-  await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '?feasible=1', '&parcel=9990001002'));
+  await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '', '&parcel=9990001002'));
   await page.waitForSelector('#identity-step');
   assert.match(await page.locator('#identity-reason').innerText(), /9990001002/);
   assert.equal(await page.locator('#facts').count(), 0, 'no property is shown before the owner chooses');
@@ -151,7 +151,7 @@ await scenario('contradiction: a parcel number handed over with another parcel\'
 
 await scenario('contradiction: a chosen point inside another parcel asks (#5)', async (page) => {
   // the suggestion's point lies inside 104 Sample Ave while the address is 100 Sample Ave
-  await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '?feasible=1', '&lat=34.0101&lng=-118.3104&precision=rooftop&source=Photon'));
+  await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '', '&lat=34.0101&lng=-118.3104&precision=rooftop&source=Photon'));
   await page.waitForSelector('#identity-step');
   assert.match(await page.locator('#identity-reason').innerText(), /point given is not on the parcel/);
   await page.click('#id-pick-9990001001');

@@ -84,7 +84,8 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
-const URL_PAGE = `${ORIGIN}/estimate/`;
+// the older page (best combination of every option): its totals are checked against the core here; the default page is covered by property-specific.e2e.mjs
+const URL_PAGE = `${ORIGIN}/estimate/?feasible=0&listed=0`;
 
 const browser = await launchBrowser();
 const failures = [];

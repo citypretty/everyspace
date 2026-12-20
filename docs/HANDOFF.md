@@ -6,21 +6,22 @@ Nothing in either direction carries personal data: no name, e-mail, account, lis
 ## 1. Into Everyspace: open the estimator on one property
 
 ```
-https://citypretty.github.io/everyspace/estimate/?feasible=1&parcel=<AIN>#address=<url-encoded address>
+https://citypretty.github.io/everyspace/estimate/?parcel=lac-ain:<AIN>&scope=whole#address=<url-encoded address>
 ```
 
 | Part | Required | Meaning |
 |---|---|---|
-| `#address=` (or `?address=`) | yes | The street address, URL-encoded, as the other app shows it (`200 Sample Ave, Los Angeles, CA 90066`). |
+| `#address=` (or `?address=`) | yes | The street address, URL-encoded, as the other app shows it (`200 Sample Ave, Los Angeles, CA 90066`). The assessor's own form with no commas (`200 SAMPLE AVE LOS ANGELES CA 90066`) is read too: the street ends at its suffix (AVE, ST, BLVD, …). |
 | `parcel=` (query or fragment) | no | The Los Angeles County assessor parcel number (AIN), 10 digits, dashes allowed (`9990-001-001`), or the shared property key `lac-ain:<AIN>` (`lac-ain:9990001001`). With no address, the parcel opens at the assessor's own site address. |
 | `scope=` (query or fragment) | no | What the owner controls: `whole` (the whole property) or `unit` (one home in it). Kept in the address bar. Applied once, where the page asks "whole property or one unit?" (a parcel with 2+ homes); echoed in the summary as `ownershipScopeFromLink`. |
 | `unit=` | no | With `scope=unit` only: the unit label (letters, digits, `-`, up to 10 characters). |
-| `feasible=1` | no | Turns on "feasibility before price" (section 3). Off by default. |
-| `listed=insideairbnb` | no | Shows the Inside Airbnb listed-asking-price card. Off by default. |
+| `feasible=0` | no | Escape to the older page (best combination of every option, no feasibility step). "Feasibility before price" (section 3) is the default; `feasible=1` is still accepted. |
+| `listed=0` | no | Escape: no Inside Airbnb listed asking prices (card or prices). They are on by default (aggregates of 10 or more listings, CC BY 4.0, attributed on the page); `listed=insideairbnb` is still accepted. |
 
 What the estimator does with them:
 
-- **With a parcel number** it opens exactly that parcel from the LA County assessor layer (`core/providers/la-assessor.js`, step 0). It then
+- **With a parcel number** it opens exactly that parcel from the LA County assessor layer (`core/property-identity.js`). The parcel is
+  authoritative for opening even when the address text cannot be read (it is then shown as the record's own address, with a question). It then
   compares the parcel's own street address (situs) with the address given. If they are the same street address, the property opens with no
   question. If they differ, or the parcel number is not found, it **asks**: "The parcel number handed over (…) is at …, not at the address
   given (…). Is … your property?" "Yes" opens that parcel at its own address; "No" goes back to the address box. It never mixes the two
@@ -35,7 +36,7 @@ Only Los Angeles County parcel numbers are understood. Other places open by addr
 
 ## 2. Out of Everyspace: the property summary
 
-With `?feasible=1`, the earnings page ends with "Summary for other apps": a JSON document the owner can copy (button "Copy summary").
+On the default page (not with `?feasible=0`), the earnings page ends with "Summary for other apps": a JSON document the owner can copy (button "Copy summary").
 Built by `core/handoff-summary.js` `buildSummary`; schema id `everyspace.property-summary/1`.
 
 ```json
@@ -106,9 +107,13 @@ adjustments, caveats and cost lists. If it is still over the limit, options that
 JSON or over 16,000 characters gives `null`); put the compact form in a link. Suggested shape for the receiving app: `https://<receiving app>/…#es=<encoded summary>`.
 Put it in the fragment (`#`), never the query (`?`), so it is not sent to any server. City Pretty does not read it yet.
 
-## 3. The feasibility switch (`?feasible=1`)
+## 3. Feasibility before price (the default; `?feasible=0` for the older page)
 
-Default off, so the live default page is unchanged until reviewed. With it on:
+On by default since the baseline rerun (the property-specific view was invisible to a normal visitor behind the switch). The
+Host Console's quick scan (`estimate/quick-scan.js`) uses the same identity lookup, ownership scope, sourced prices and feasibility
+check; the "Add to the Host Console" link carries the property key (`parcel=`), `scope=` and `feas=net` (the realistic net's options) or
+`feas=unconfirmed` (no option was confirmed feasible, so the upper estimate's options are carried and the Host Console says they were not
+checked). On the page:
 
 - Every option first gets a plain status: rules (allowed / not allowed / rules not on file), physical fit from the records and measured
   outlines (never assumed), conflicts with other options, running costs on file vs assumed, and demand evidence (listed supply only).

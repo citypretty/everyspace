@@ -35,6 +35,13 @@ export function sourcedPrice(option, a, now) {
     'Cleaning and service fees are not in the listed price and are not added.',
     `Uncertainty: the middle half of listed prices, ${usd(a.p25)} to ${usd(a.p75)} a night.`,
   ];
+  // Only the area-wide cell (no nearby neighbourhood has enough listings like this home): the price spread of the scenarios is widened to
+  // at least that cell's own middle half (its 25th and 75th percentiles over its median), so an area-wide price never looks as certain as
+  // a local one (baseline rerun item 4). From the published cell; nothing is made up.
+  const area = a.level !== 'neighbourhood' && a.median > 0;
+  const spread = area ? { conservative: Math.min(0.85, a.p25 / a.median), optimistic: Math.max(1.10, a.p75 / a.median),
+    why: `area-wide price: the low and high cases use at least the middle half of these listed prices (${usd(a.p25)} to ${usd(a.p75)} against a median of ${usd(a.median)})` } : null;
+  if (spread) adjustments.push(`Area-wide, not this neighbourhood: the low and high cases are widened to the middle half of these prices (x${spread.conservative.toFixed(2)} to x${spread.optimistic.toFixed(2)} of the median) and confidence is lower.`);
   const caveats = [a.caveat, a.aduCaveat, a.monthlyCaveat].filter(Boolean);
   const confidence = monthly
     ? (a.level === 'neighbourhood' ? SOURCED_CONFIDENCE.monthlyNeighbourhood : SOURCED_CONFIDENCE.monthlyArea)
@@ -45,6 +52,7 @@ export function sourcedPrice(option, a, now) {
       source: `Inside Airbnb, Los Angeles, snapshot ${a.snapshot} (listed asking price, CC BY 4.0)`, sourceUrl: 'https://insideairbnb.com/get-the-data/', retrievedAt: now,
       method: adjustments.join(' '),
       note: 'A listed asking price, not earnings. How often it would be booked is still your assumption.',
+      ...(spread ? { spread } : {}),
     },
     range: { loCents: Math.round(a.p25 * k * 100), hiCents: Math.round(a.p75 * k * 100), unit: monthly ? 'month' : 'night' },
     adjustments, caveats, level: a.level,

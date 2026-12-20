@@ -17,9 +17,15 @@ test('switches: only known switches with their exact value survive; the address 
   assert.equal(keptSearch(undefined), '');
   assert.equal(keptSearch('feasible=1'), '?feasible=1', 'with or without the question mark');
   assert.equal(switchOn('?listed=insideairbnb', 'listed'), true);
-  assert.equal(switchOn('?listed=insideairbnbX', 'listed'), false);
+  assert.equal(switchOn('?listed=insideairbnbX', 'listed'), true, 'a malformed value is dropped: the default (on) applies');
   assert.equal(switchOn('?feasible=1', 'feasible'), true);
-  assert.equal(switchOn('', 'feasible'), false);
+  // both are on by default (the property-specific page and the aggregated Inside Airbnb prices); '0' is the escape to the older page
+  assert.equal(switchOn('', 'feasible'), true);
+  assert.equal(switchOn('', 'listed'), true);
+  assert.equal(switchOn('?feasible=0', 'feasible'), false);
+  assert.equal(switchOn('?listed=0', 'listed'), false);
+  assert.equal(switchOn('?feasible=0&feasible=0', 'feasible'), true, 'a repeated switch is not trusted: the default applies');
+  assert.equal(keptSearch('?feasible=0&listed=0&address=x'), '?listed=0&feasible=0', 'the escapes stay in the address bar');
   assert.deepEqual(Object.keys(SWITCHES).sort(), ['feasible', 'listed']);
 });
 

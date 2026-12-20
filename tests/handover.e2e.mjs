@@ -207,26 +207,34 @@ try {
     await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
     const page = await context.newPage(); watch(page, errors, (m) => /status of 404/.test(m.text()));
     // 1. the estimator, as a visitor uses it
-    await page.goto(`${base}/estimate/`);
+    await page.goto(`${base}/estimate/`); // the default page: feasibility and sourced prices on
     await page.fill('#address', SFR); await page.click('#address-submit');
     await page.waitForSelector('#facts');
     await page.waitForFunction(() => document.getElementById('progress').hidden && !document.querySelector('.fact[data-state="loading"]'));
     await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
     await page.check('#residence-no');
-    await page.waitForSelector('#need-entire_home--30plus-priceCents');
-    await page.fill('#need-entire_home--30plus-priceCents', '4500');
-    await page.click('#need-save-entire_home--30plus-priceCents');
+    // the 30+ day stay is priced from listed asking prices on the default page; the owner types their own rent over it
     await page.waitForSelector('tr[data-rank-row="entire_home--30plus"][data-status="estimated"]');
+    await page.locator('[data-act="edit-input"][data-oid="entire_home--30plus"][data-key="priceCents"]').first().click();
+    await page.waitForSelector('#ei-entire_home--30plus-priceCents');
+    await page.fill('#ei-entire_home--30plus-priceCents', '4500');
+    await page.click('#ei-save-entire_home--30plus-priceCents');
+    await page.waitForFunction(() => /4,500/.test(document.querySelector('[data-feas-row="entire_home--30plus"]')?.textContent ?? ''));
     const rows = await page.locator('table.rank').first().locator('tr[data-rank-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.rankRow, status: e.dataset.status, net: e.dataset.netCents ? Number(e.dataset.netCents) : null })));
-    const inTotal = await page.locator('#combo-selected [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
+    // the realistic net's options (feasible only): what the Host Console link carries and starts ticked
+    if (process.env.DBG) console.log('DBG', JSON.stringify(await page.locator('[data-feas-row]').evaluateAll((els) => els.map((e) => [e.dataset.feasRow, e.dataset.feasible, e.dataset.inNet, e.querySelector('ul.plain.tiny')?.textContent]))));
+    // or, when no option is confirmed feasible (rules for long stays are not on file here), the upper estimate's options, flagged as unconfirmed
+    const inNet = await page.locator('[data-feas-row][data-in-net="true"]').evaluateAll((els) => els.map((e) => e.dataset.feasRow));
+    const inTotal = inNet.length ? inNet : String(await page.getAttribute('#h-upper', 'data-upper-options')).split(' ').filter(Boolean);
     // options that need a permit or building work are in their own group on the estimate and are not offered by the Host Console's quick scan
     const permits = await page.locator('#combo-investments [data-opp-card]').evaluateAll((els) => els.map((e) => e.dataset.oppCard));
     const est = Object.fromEntries(rows.map((r) => [r.id, r]));
     check(est['entire_home--30plus']?.status === 'estimated' && est['entire_home--30plus'].net > 0, `estimator: the 30+ day stay shows a figure once the rent is typed (${est['entire_home--30plus']?.net})`);
     check(est.entire_home?.status === 'not_permitted', 'estimator: nightly whole-home renting is not permitted when the owner does not live there');
-    check(inTotal.includes('entire_home--30plus'), `estimator: the best combination uses the 30+ day stay (${inTotal})`);
+    check(inTotal.includes('entire_home--30plus'), `estimator: the options carried include the 30+ day stay (${inTotal})`);
     const href = await page.getAttribute('#add-to-host', 'href');
     const q = new URLSearchParams(href.split('#')[1]);
+    check(q.get('feas') === (inNet.length ? 'net' : 'unconfirmed'), `the link says whether its options were confirmed feasible (${q.get('feas')})`);
     check(q.get('spaces').split('|').map((x) => x.split(':')[0]).join() === inTotal.join(), `the link carries the full option keys in the total (${q.get('spaces')})`);
     check(q.get('live') === 'no' && JSON.parse(q.get('assume')).ov['entire_home--30plus'].priceCents === 450000, `the link carries the answer and the typed rent (${q.get('live')} ${q.get('assume')})`);
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'handover-1-estimate.png'), fullPage: true });
@@ -247,6 +255,10 @@ try {
     await page.waitForFunction(() => document.querySelector('.ap [data-ap=heading]')?.textContent === "Here's what we found", null, { timeout: 20000 });
     check(await page.locator('.ap [data-ap=live-no]').isChecked(), 'host: "No, an investment or second home" is already chosen, as on the estimate');
     check(/From your estimate: your price for entire home \(30\+ day stays\) \(please confirm\)/.test(await text(page, '[data-ap=from-estimate-settings]')), 'host: names each number carried from the estimate, to confirm');
+    if (!inNet.length) check(await page.locator('.ap [data-ap=from-estimate-unconfirmed]').isVisible(), 'host: says the ticked options were not confirmed feasible on the estimate');
+    const feasLines = await page.locator('.ap .ap-idea-feas').allTextContents();
+    check(feasLines.length > 0 && feasLines.every((t) => /^(Can run here|Not feasible here|Not confirmed yet)/.test(t.trim())), `host: every idea says whether it can run here (${feasLines.slice(0, 3).join(' | ')})`);
+    check(/parcel was not checked against the county parcel record|One county parcel matches/.test(await text(page, '.ap [data-ap=identity]')), 'host: says whether the parcel was checked against the county record');
     const tickedKeys = await page.locator('.ap [data-ap=idea]:has(input:checked)').evaluateAll((els) => els.map((e) => e.dataset.key));
     check(JSON.stringify(tickedKeys.sort()) === JSON.stringify([...inTotal].sort()), `host: exactly the options in the estimate's total start ticked (${tickedKeys})`);
     const hostIdea = (key) => page.locator(`.ap [data-ap=idea][data-key="${key}"]`).locator('xpath=..');
@@ -318,8 +330,12 @@ try {
   // what core says for the scanned profile with this place and answer (the estimator page's own call)
   const coreRows = (page, rulePlace, residence) => page.evaluate(async ([place, res]) => {
     const { legalIncomeView } = await import('/core/legal-income.js');
+    const { priceInputs } = await import('/core/price-inputs.js');
     const { type, profile } = window.__scanned;
-    const L = legalIncomeView(profile, { now: new Date().toISOString(), view: type, residence: res, rulePlace: place });
+    // the estimator's default page: the same sourced prices (listed asking prices, HUD) and feasibility inputs the quick scan uses
+    const now = new Date().toISOString();
+    const L = legalIncomeView(profile, { now, view: type, residence: res, rulePlace: place,
+      feasibility: { assumptions: {}, demand: {}, ...priceInputs({ profile, now, view: type, asking: profile.asking ?? null }) } });
     const invest = new Set(L.main.opt.investments);
     return L.main.ranking.filter((r) => !invest.has(r.id)).map((r) => ({ id: r.id, status: r.status, net: r.netCentsPerYear, rulesApplied: r.rulesApplied, uncheckedReason: r.uncheckedReason }));
   }, [rulePlace, residence]);

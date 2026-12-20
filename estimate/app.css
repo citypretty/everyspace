@@ -565,3 +565,6 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
 .feas-item ul.plain { margin: 2px 0; }
 .feas-head .headline { margin: 4px 0; }
 #feas-summary-json { background: var(--surface-2); padding: 8px; border-radius: 8px; }
+
+/* an area-wide price carries most of a figure (baseline rerun item 4) */
+.warn-line { border-left: 3px solid var(--warn); padding-left: 8px; }

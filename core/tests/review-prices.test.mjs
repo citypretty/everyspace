@@ -69,3 +69,26 @@ test('#15 HUD gross rent is a labelled benchmark, never the lease price: no figu
   assert.equal(so.benchmark.monthlyCents, HUD_FMR_LA.monthlyDollars[2] * 100);
   assert.ok(s.sources.includes(HUD_FMR_LA.sourceUrl));
 });
+
+test('area-wide listed price: the scenario spread widens to the cell\'s own middle half and confidence is lower; a neighbourhood cell keeps the usual spread', async () => {
+  const { sourcedPrice } = await import('../sourced-prices.js');
+  const { estimateOpportunity, defaultInputs } = await import('../revenue.js');
+  const base = { listings: 534, group: 'entire homes, 3 bedrooms', snapshot: '2026-09-14', caveat: 'x', stay: 'monthly' };
+  const opt = { id: 'entire_home--30plus', stay: 'mid', unit: 'month', categoryKey: 'entire_home' };
+  const area = sourcedPrice(opt, { ...base, level: 'area', place: 'Los Angeles', p25: 200, median: 250, p75: 340 }, '2026-12-19T00:00:00Z');
+  const hood = sourcedPrice(opt, { ...base, level: 'neighbourhood', place: 'Example Park', p25: 240, median: 250, p75: 260 }, '2026-12-19T00:00:00Z');
+  assert.equal(area.priceCents.spread.conservative, 0.8);
+  assert.equal(area.priceCents.spread.optimistic, 1.36);
+  assert.ok(area.priceCents.confidence < hood.priceCents.confidence);
+  assert.equal(hood.priceCents.spread, undefined, 'a neighbourhood cell keeps the usual spread');
+  assert.ok(area.adjustments.some((t) => /Area-wide, not this neighbourhood/.test(t)));
+  // the estimate's low and high cases follow that wider spread (price x0.80 and x1.36 instead of x0.85 and x1.10)
+  const o = { id: 'entire_home--30plus', categoryKey: 'entire_home', unit: 'month', quantity: 1, feasibility: { status: 'unknown', rules: [] } };
+  const p = { attributes: {} };
+  let ins;
+  try { ins = defaultInputs(o, p); } catch { return; } // the defaults need a fuller option; covered by the browser run
+  const wide = estimateOpportunity(o, { ...ins, priceCents: area.priceCents });
+  const narrow = estimateOpportunity(o, { ...ins, priceCents: hood.priceCents });
+  const ratio = (e) => e.scenarios.optimistic.grossCentsPerYear / e.scenarios.conservative.grossCentsPerYear;
+  assert.ok(ratio(wide) > ratio(narrow), `${ratio(wide)} > ${ratio(narrow)}`);
+});

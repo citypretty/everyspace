@@ -122,15 +122,22 @@ const headline = (page) => page.locator('#earn-headline').innerText().then((t) =
 
 console.log('property-specific e2e');
 
-await scenario('switch off: the default page is unchanged (no feasibility section, no realistic net)', async (page) => {
-  await page.goto(entry(PL.house));
+await scenario('escape ?feasible=0: the older page (no feasibility section, no realistic net)', async (page) => {
+  await page.goto(entry(PL.house, '?feasible=0'));
   await toEarn(page);
   assert.equal(await page.locator('#feasibility, #earn-feasible-net').count(), 0);
   assert.match(await headline(page), /^\$[\d,]+ to \$[\d,]+ a year$/);
 });
 
+await scenario('default page (no switch in the link): the realistic net and the feasibility section are shown', async (page) => {
+  await page.goto(entry(PL.house));
+  await toEarn(page);
+  assert.equal(await page.locator('#feasibility').count(), 1);
+  assert.match((await page.locator('#earn-feasible-net').innerText()).replace(/\s+/g, ' '), /^\$[\d,]+ to \$[\d,]+ a year, net$/);
+});
+
 await scenario('switch on, house: realistic net from feasible options only, gross shown apart, upper estimate kept, summary JSON', async (page) => {
-  await page.goto(entry(PL.house, '?feasible=1'));
+  await page.goto(entry(PL.house));
   await toEarn(page);
   const net = (await page.locator('#earn-feasible-net').innerText()).replace(/\s+/g, ' ');
   assert.match(net, /^\$[\d,]+ to \$[\d,]+ a year, net$/, net);
@@ -151,7 +158,7 @@ await scenario('switch on, house: realistic net from feasible options only, gros
 
 for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
   await scenario(`switch on, ${units}-unit lot: no "entire home", rooms and yard not assumed to be the owner's`, async (page) => {
-    await page.goto(entry(PL[key], '?feasible=1'));
+    await page.goto(entry(PL[key]));
     await toEarnWhole(page);
     assert.match(await page.locator('#feas-removed').innerText(), new RegExp(`${units} homes on it`));
     const r = await rows(page);
@@ -163,7 +170,7 @@ for (const [key, units] of [['triplex', 3], ['fourplex', 4]]) {
 }
 
 await scenario('switch on, 34-unit building in Pasadena: whole building vs one unit give different analyses; building totals never shown as the unit', async (page) => {
-  await page.goto(entry(PL.bldg34, '?feasible=1'));
+  await page.goto(entry(PL.bldg34));
   await toEarnWhole(page);
   assert.match(await page.locator('#earn-feasible-net').innerText(), /No option is confirmed feasible yet/);
   const building = await rows(page);
@@ -189,15 +196,15 @@ await scenario('safe switches stay in the address bar after the address loads; m
 });
 
 await scenario('parcel hand-in: the same parcel as the address opens with no question', async (page) => {
-  await page.goto(entry(PL.house, '?feasible=1', '&parcel=9990-001-001'));
+  await page.goto(entry(PL.house, '', '&parcel=9990-001-001'));
   await settled(page);
   assert.equal(await page.locator('#h-confirm').count(), 0);
-  assert.equal(new URL(page.url()).search, '?feasible=1', 'the parcel number is not kept in the address bar');
+  assert.equal(new URL(page.url()).search, '', 'the parcel number is not kept in the address bar');
   assert.equal(JSON.parse(await (await toEarn(page), page.locator('#feas-summary-json').textContent())).parcelId, '9990001001');
 });
 
 await scenario('parcel hand-in: a parcel that is not at the address asks first and never swaps silently', async (page) => {
-  await page.goto(entry(PL.house, '?feasible=1', '&parcel=9990002002'));
+  await page.goto(entry(PL.house, '', '&parcel=9990002002'));
   await page.waitForSelector('#outside-area');
   assert.match(await page.locator('#outside-area').innerText(), /parcel number handed over \(9990002002\) is at 400 N EXAMPLE AVE/);
   assert.equal(await page.locator('#facts').count(), 0, 'no property shown until the owner answers');
@@ -207,7 +214,7 @@ await scenario('parcel hand-in: a parcel that is not at the address asks first a
 });
 
 await scenario('a match in another city is never accepted silently: "Outside the area on file", then the owner decides', async (page) => {
-  await page.goto(entry({ address: '100 W Example Ave, Santa Ana, CA 92704', lat: 33.74, lng: -117.91 }, '?feasible=1'));
+  await page.goto(entry({ address: '100 W Example Ave, Santa Ana, CA 92704', lat: 33.74, lng: -117.91 }));
   await page.waitForSelector('#outside-area');
   assert.match(await page.locator('#outside-area').innerText(), /^Outside the area on file/);
   assert.match(await page.locator('#matched-address').innerText(), /South Gate/);
@@ -217,7 +224,7 @@ await scenario('a match in another city is never accepted silently: "Outside the
 });
 
 await scenario('390 px phone, switch on: the feasibility cards fit with no sideways scroll', async (page) => {
-  await page.goto(entry(PL.house, '?feasible=1'));
+  await page.goto(entry(PL.house));
   await toEarn(page);
   await page.waitForSelector('#feas-table');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'no horizontal scroll');

@@ -27,9 +27,9 @@ import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
 import { keptSearch, linkIdentity, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
-import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
+import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
-import { buildSummary, cityPrettyLink, encodeSummary, ownChoiceForScope } from '../core/handoff-summary.js';
+import { buildSummary, cityPrettyLink, encodeSummary, ownChoiceForScope, scopeOf } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
 import { agreedRulesFrom } from '../core/identity-profile.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
@@ -1356,7 +1356,7 @@ function earnHeadline(view, hasNextSteps) {
   return `${caseLine}<p class="headline none" id="earn-headline" data-empty="true">No estimate yet</p><p class="small muted">${message}</p>${other}`;
 }
 
-// ---- feasibility before price (behind ?feasible=1: core/feasibility.js) ------------------------------------------------
+// ---- feasibility before price (the default; ?feasible=0 shows the older page: core/feasibility.js) ----------------------------
 const feasibleOn = () => switchOn(location.search, 'feasible');
 const LEGAL_CHIPS = { allowed: ['ok', 'Allowed'], not_allowed: ['bad', 'Not allowed'], not_on_file: ['warn', 'Rules not on file'] };
 const FIT_CHIPS = { fits: ['ok', 'Fits'], does_not_fit: ['bad', 'Does not fit'], not_known: ['warn', 'Not known'] };
@@ -1380,6 +1380,23 @@ function feasNetBlock(f, id, title) {
     <p class="small" id="${id}-from">From: ${esc(labels.join(', '))}. Before any cost not on file: cleaning, utilities and insurance are not taken off until you enter them.</p>
     <p class="small muted" id="${id}-gross" data-low-cents="${r.grossLo}" data-high-cents="${r.grossHi}">Gross of these options (before any cost): ${money(r.grossLo)} to ${money(r.grossHi)} a year.</p>`;
 }
+/**
+ * When most of a figure (baseline gross) comes from options priced from an AREA-WIDE listing cell (no nearby neighbourhood has enough
+ * listings like this home), one sentence says so, with those options named (baseline rerun item 4). '' otherwise.
+ * @param {any} estimates @param {string[]} ids @param {any[]} rows assessments
+ */
+function areaWideNote(estimates, ids, rows, id) {
+  let all = 0, area = 0; const names = [];
+  for (const x of ids) {
+    const g = estimates?.[x]?.scenarios?.baseline?.grossCentsPerYear;
+    if (!Number.isFinite(g) || g <= 0) continue;
+    all += g;
+    const r = rows.find((a) => a.id === x);
+    if (r?.figure?.priceRange?.level === 'area') { area += g; names.push(r.label); }
+  }
+  if (!all || area / all < 0.5) return '';
+  return `<p class="small warn-line" id="${id}" data-area-share="${Math.round((100 * area) / all)}">Most of this figure (about ${Math.round((100 * area) / all)}%) comes from ${esc(names.join(', '))}, priced from listings across all of Los Angeles, not this neighbourhood: no nearby neighbourhood has 10 or more listings like this home. Its range is wider and its confidence lower.</p>`;
+}
 function feasHeadlineHtml(view) {
   const f = view.feas;
   const caseTitle = view.residenceMatters ? CASE_WORDS[S.residence ?? 'both'] : '';
@@ -1390,10 +1407,12 @@ function feasHeadlineHtml(view) {
     <p class="earn-goal">Realistic net · feasible options only</p>
     ${feasNetBlock(f, 'earn-feasible-net', caseTitle)}
     ${other}
+    ${f ? areaWideNote(f.estimates, f.selected, f.assessments, 'earn-area-wide-net') : ''}
     ${gross}
+    ${g ? areaWideNote(view.estimates, view.opt.selected, f?.assessments ?? [], 'earn-area-wide-gross') : ''}
     <p class="small"><a href="#feasibility">Why each option is in or out</a></p>
   </div>
-  <h3 class="small muted" id="h-upper" style="margin-top:14px">Upper estimate before the feasibility checks (net after the listing-site fee and verified local taxes)</h3>`;
+  <h3 class="small muted" id="h-upper" data-upper-options="${esc(view.opt.selected.join(' '))}" style="margin-top:14px">Upper estimate before the feasibility checks (net after the listing-site fee and verified local taxes)</h3>`;
 }
 function feasAssumptionsHtml() {
   const A = assumptionsWith(S.feasAssume);
@@ -1424,7 +1443,7 @@ function feasRowHtml(a, cards, view) {
   }).join('');
   const costs = [...a.costs.onFile.map((t) => `<li>On file: ${esc(t)}</li>`), ...a.costs.assumed.map((t) => `<li>Assumed: ${esc(t)}</li>`), ...a.costs.notIncluded.map((t) => `<li class="muted">${esc(t)}</li>`)].join('');
   const why = a.excludedBecause.length ? `<ul class="plain tiny">${a.excludedBecause.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : '';
-  return `<li class="feas-item" data-feas-row="${esc(a.id)}" data-feasible="${esc(a.feasible)}" data-legal="${esc(a.legal.status)}" data-physical="${esc(a.physical.status)}">
+  return `<li class="feas-item" data-feas-row="${esc(a.id)}" data-in-net="${view.feas?.selected?.includes(a.id) ? 'true' : 'false'}" data-feasible="${esc(a.feasible)}" data-legal="${esc(a.legal.status)}" data-physical="${esc(a.physical.status)}">
     <h3>${esc(a.label)} ${chipOf(IN_WORDS[a.feasible === 'yes' && !a.inNet ? 'yesOut' : a.feasible])}</h3>${why}${a.notInNet ? `<div class="tiny muted" data-not-in-net>${esc(nameize(a.notInNet, view.byId))}</div>` : ''}
     <div class="feas-grid">
       <div><h4>Rules</h4>${chipOf(LEGAL_CHIPS[a.legal.status])}<div class="tiny muted">${esc(a.legal.text)}</div></div>
@@ -1472,38 +1491,20 @@ function summaryHtml(view) {
 }
 /** Demand evidence from the listed-prices table (only when that switch is on too): a count of similar listings and their review activity, never occupancy. */
 async function loadDemand() {
-  // the listed-price switch shows the reference card; the feasibility switch also feeds the sourced prices into the estimates
-  if (!(switchOn(location.search, 'listed') || feasibleOn()) || S.path !== 'county' || !S.profile) return;
+  // listed asking prices feed the feasibility estimates (both on by default; ?listed=0 or ?feasible=0 turns this off)
+  if (!(listedPricesOn() && feasibleOn()) || S.path !== 'county' || !S.profile) return;
   const at = S.profile.attributes;
   const here = hasValue(at.location) ? at.location.value : null;
-  // one unit in a building: only the bedrooms the owner gave for their own unit (the record's are the building's)
-  const oneUnit = viewNow().view === 'condo';
-  const beds = hasValue(at.bedrooms) && (!oneUnit || at.bedrooms.tag === 'owner-confirmed') ? Number(at.bedrooms.value) : null;
-  // a house with its ADU (the owner chose the whole property): the main home and the ADU are each matched by their own bedrooms
-  const houseAdu = !oneUnit && isHouseWithAdu(S.profile);
-  const multi = viewIsMulti() && !oneUnit && !houseAdu;
-  const mainBeds = houseAdu ? mainHomeBedrooms(S.profile)?.beds ?? null : beds;
-  const aduBeds = houseAdu && hasValue(at.adu_bedrooms) ? Number(at.adu_bedrooms.value) : null;
-  const key = `${here?.lat},${here?.lng},${beds},${multi},${oneUnit},${houseAdu}`;
+  const view = viewNow().view;
+  const key = `${here?.lat},${here?.lng},${hasValue(at.bedrooms) ? at.bedrooms.value : ''},${at.bedrooms?.tag ?? ''},${hasValue(at.units) ? at.units.value : ''},${view},${hasValue(at.adu_bedrooms) ? at.adu_bedrooms.value : ''}`;
   if (S.demandFor === key) return;
   S.demandFor = key;
   try {
-    const [m, d, f, g] = await Promise.all([import('../core/asking-prices.js'), import('../core/data/asking-prices-la.js'), import('../core/data/feature-values-la.js'), import('../core/geometry.js')]);
-    const out = {};
-    /** @type {{short: Record<string, any>, monthly: Record<string, any>}} */ const asking = { short: {}, monthly: {} };
-    for (const cat of ['entire_home', 'private_room', 'apartment_unit', 'adu']) {
-      // the bedrooms on file for a lot with two or more homes are the building's total, never one unit's: no unit-size match
-      const b = houseAdu ? (cat === 'adu' ? aduBeds : mainBeds) : beds;
-      const q = { categoryKey: cat, bedrooms: Number.isFinite(b) && !multi ? b : null, lat: here?.lat, lng: here?.lng };
-      const a = m.askingFor(q, d.ASKING_PRICES_LA, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM);
-      const mo = d.ASKING_PRICES_LA_MONTHLY ? m.askingFor({ ...q, stay: 'monthly' }, d.ASKING_PRICES_LA_MONTHLY, f.FEATURE_VALUES_LA.neighbourhoods, g.distanceM) : null;
-      if (a) asking.short[cat] = a;
-      if (mo) asking.monthly[cat] = mo;
-      if (a) out[cat] = { text: `Listed supply, not demand: ${a.listings.toLocaleString('en-US')} similar active listings (${a.place}${a.level === 'area' ? ', area-wide' : ''}), median ${a.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
-      if (mo) out[`${cat}:mid`] = { text: `Listed supply, not demand: ${mo.listings.toLocaleString('en-US')} similar active monthly-stay listings, 30+ night minimum (${mo.place}${mo.level === 'area' ? ', area-wide' : ''}), median ${mo.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
-    }
+    // the same rule as the Host Console quick scan (core/asking-inputs.js)
+    const ai = await import('../core/asking-inputs.js');
+    const { asking, demand } = ai.askingInputs(S.profile, { view }, await ai.loadAskingLib());
     if (S.demandFor !== key) return;
-    S.demand = out;
+    S.demand = demand;
     S.asking = asking;
     S.keepStatus = true;
     renderAll();
@@ -1601,7 +1602,13 @@ function hostHandoffHtml(view) {
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   if (!address) return '';
   // the full option id ("entire_home--30plus" for a 30+ day stay, "--lease" for a lease), so the Host Console shows the same stay length
-  const spaces = view.opt.selected.map((id) => `${id}:${String(view.byId[id]?.label ?? '').replace(/[|:]/g, ' ')}`).join('|');
+  // the options in the figure shown: the realistic net's feasible options on the default page, else the best combination
+  // When no option is confirmed feasible (rules not on file, say), the upper estimate's options are carried instead and the link says
+  // so (feas=unconfirmed), so the Host Console never presents them as checked.
+  const chosen = view.feas?.selected?.length ? view.feas.selected : view.opt.selected;
+  const feasFlag = view.feas ? (view.feas.selected.length ? 'net' : 'unconfirmed') : '';
+  const labelOf = (id) => String(view.byId[id]?.label ?? view.feas?.assessments?.find((x) => x.id === id)?.label ?? '').replace(/[|:]/g, ' ');
+  const spaces = chosen.map((id) => `${id}:${labelOf(id)}`).join('|');
   // every idea that has a range and needs no permit or building work, with its yearly range in cents, so the Host Console
   // can point at the ones not added yet (the figures are the ones shown on this page, from core)
   const invest = new Set(view.opt.investments);
@@ -1615,7 +1622,12 @@ function hostHandoffHtml(view) {
     maxUpfrontCents: S.maxUpfront !== '' && Number.isFinite(mu) && mu >= 0 ? Math.round(mu * 100) : null, hoaNo });
   const listing = listingForHandoff();
   const status = listingNow();
-  const href = `../host/#add=1&address=${encodeURIComponent(address)}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}`;
+  // the property key from the shared identity and the ownership scope, so the Host Console opens the same parcel for the same owner
+  const key = S.identity?.status === 'matched' ? S.identity.property?.key ?? null : null;
+  const scope = scopeOf(view.view ?? null);
+  const unit = scope === 'unit' ? (S.unit ?? S.identity?.property?.unit ?? null) : null;
+  const idPart = `${key ? `&parcel=${encodeURIComponent(key)}` : ''}${scope ? `&scope=${scope}` : ''}${unit ? `&unit=${encodeURIComponent(String(unit))}` : ''}${feasFlag ? `&feas=${feasFlag}` : ''}`;
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${idPart}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
       <p class="small" id="listing-line" data-state="${esc(status.state)}"><strong>${esc(status.headline)}.</strong> <span class="muted">${esc(status.detail)}</span></p>
@@ -1708,7 +1720,7 @@ const TITLE_PROPERTY = document.title;
 // yearly figure here: that needs the host's own booked nights, which this page does not have. Nothing is sent anywhere.
 // "Listed asking prices": for the accommodation options only (entire home, apartment, ADU, private room), the median and middle half of
 // what Los Angeles Airbnb listings ASK a night, from the aggregate table (core/asking-prices.js, Inside Airbnb, CC BY 4.0). Behind a
-// switch that is OFF unless the address has ?listed=insideairbnb, so the page is unchanged without it. A listed price is not earnings;
+// switch that is ON by default (aggregated statistics, CC BY 4.0, with attribution); ?listed=0 turns it off. A listed price is not earnings;
 // occupancy is not known and stays the owner's own assumption. Options a verified rule does not allow get nothing here.
 const listedPricesOn = () => switchOn(location.search, 'listed');
 async function fillAskingPrices(view) {

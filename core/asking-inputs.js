@@ -1,0 +1,49 @@
+// @ts-check
+// The listed asking prices and the listed-supply evidence for one property, as both the estimator page and the Host Console quick scan
+// use them (one rule, so the two never disagree): Inside Airbnb's aggregated Los Angeles table (CC BY 4.0, core/asking-prices.js),
+// matched by the home's bedrooms where the bedrooms are the home's own. A listed asking price is never earnings; occupancy is not known.
+// Pure: the tables and helpers are passed in (the page loads them lazily).
+import { isHouseWithAdu, mainHomeBedrooms } from './feasibility.js';
+
+const hasValue = (/** @type {any} */ a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
+export const ASKING_CATEGORIES = Object.freeze(['entire_home', 'private_room', 'apartment_unit', 'adu']);
+
+/**
+ * @param {any} profile
+ * @param {{view?:string|null}} opts  view 'condo' = one unit (only the owner's own bedrooms are used)
+ * @param {{askingFor:Function, table:any, monthly:any, centres:any, distanceM:Function}} lib
+ * @returns {{asking:{short:Record<string, any>, monthly:Record<string, any>}, demand:Record<string, {text:string}>}}
+ */
+export function askingInputs(profile, { view = null } = {}, lib) {
+  const at = profile?.attributes ?? {};
+  const here = hasValue(at.location) ? at.location.value : null;
+  // one unit in a building: only the bedrooms the owner gave for their own unit (the record's are the building's)
+  const oneUnit = view === 'condo';
+  const beds = hasValue(at.bedrooms) && (!oneUnit || at.bedrooms.tag === 'owner-confirmed') ? Number(at.bedrooms.value) : null;
+  // a house with its ADU (the owner chose the whole property): the main home and the ADU are each matched by their own bedrooms
+  const houseAdu = !oneUnit && isHouseWithAdu(profile);
+  const units = hasValue(at.units) ? Number(at.units.value) : null;
+  const multi = units !== null && units >= 2 && !oneUnit && !houseAdu;
+  const mainBeds = houseAdu ? mainHomeBedrooms(profile)?.beds ?? null : beds;
+  const aduBeds = houseAdu && hasValue(at.adu_bedrooms) ? Number(at.adu_bedrooms.value) : null;
+  /** @type {Record<string, {text:string}>} */ const demand = {};
+  /** @type {{short: Record<string, any>, monthly: Record<string, any>}} */ const asking = { short: {}, monthly: {} };
+  for (const cat of ASKING_CATEGORIES) {
+    // the bedrooms on file for a lot with two or more homes are the building's total, never one unit's: no unit-size match
+    const b = houseAdu ? (cat === 'adu' ? aduBeds : mainBeds) : beds;
+    const q = { categoryKey: cat, bedrooms: Number.isFinite(b) && !multi ? b : null, lat: here?.lat, lng: here?.lng };
+    const a = lib.askingFor(q, lib.table, lib.centres, lib.distanceM);
+    const mo = lib.monthly ? lib.askingFor({ ...q, stay: 'monthly' }, lib.monthly, lib.centres, lib.distanceM) : null;
+    if (a) asking.short[cat] = a;
+    if (mo) asking.monthly[cat] = mo;
+    if (a) demand[cat] = { text: `Listed supply, not demand: ${a.listings.toLocaleString('en-US')} similar active listings (${a.place}${a.level === 'area' ? ', area-wide' : ''}), median ${a.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
+    if (mo) demand[`${cat}:mid`] = { text: `Listed supply, not demand: ${mo.listings.toLocaleString('en-US')} similar active monthly-stay listings, 30+ night minimum (${mo.place}${mo.level === 'area' ? ', area-wide' : ''}), median ${mo.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
+  }
+  return { asking, demand };
+}
+
+/** The tables and helpers, loaded on demand (both callers import lazily). */
+export async function loadAskingLib() {
+  const [m, d, f, g] = await Promise.all([import('./asking-prices.js'), import('./data/asking-prices-la.js'), import('./data/feature-values-la.js'), import('./geometry.js')]);
+  return { askingFor: m.askingFor, table: d.ASKING_PRICES_LA, monthly: d.ASKING_PRICES_LA_MONTHLY ?? null, centres: f.FEATURE_VALUES_LA.neighbourhoods, distanceM: g.distanceM };
+}

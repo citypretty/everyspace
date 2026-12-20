@@ -106,3 +106,21 @@ test('the published monthly table has the same privacy shape as the short-stay t
   for (const rooms of Object.values(t.cells)) for (const beds of Object.values(rooms)) for (const c of Object.values(beds)) { assert.ok(c[0] >= MIN_CELL); assert.equal(c.length, t.cellFields.length); }
   assert.doesNotMatch(JSON.stringify(t), /https?:\/\/(?!insideairbnb\.com)|host_|listing_url|latitude/);
 });
+
+test('askingFor: the finest cell published: a cell missing in the nearest neighbourhood falls to the next one within reach, not straight to the whole area', () => {
+  const names = Object.keys(centres);
+  const a = centres[names[0]];
+  // two fictional neighbourhoods 1 km and 3 km away; only the farther one has a 3-bedroom cell
+  const C = { Near: { lat: a.lat + 0.009, lng: a.lng }, Far: { lat: a.lat + 0.027, lng: a.lng } };
+  const cell = [12, 200, 250, 300, 2, 200];
+  const T = { ...ASKING_PRICES_LA, stay: 'short', cells: { Near: { entire: { 2: cell } }, Far: { entire: { 3: [14, 210, 260, 320, 2, 210] } }, '*': { entire: { 3: [500, 150, 240, 400, 2, 250] } } } };
+  const r = askingFor({ categoryKey: 'entire_home', bedrooms: 3, lat: a.lat, lng: a.lng }, T, C, distanceM);
+  assert.equal(r.level, 'neighbourhood'); assert.equal(r.place, 'Far'); assert.equal(r.median, 260);
+  // a neighbourhood beyond reach (over 5 km) is not used: the area-wide cell is, and says so
+  const C2 = { Near: C.Near, Far: { lat: a.lat + 0.09, lng: a.lng } };
+  const r2 = askingFor({ categoryKey: 'entire_home', bedrooms: 3, lat: a.lat, lng: a.lng }, T, C2, distanceM);
+  assert.equal(r2.level, 'area'); assert.equal(r2.median, 240);
+  // a cell with fewer than 10 listings is never used
+  const T3 = { ...T, cells: { ...T.cells, Far: { entire: { 3: [9, 210, 260, 320, 2, 210] } } } };
+  assert.equal(askingFor({ categoryKey: 'entire_home', bedrooms: 3, lat: a.lat, lng: a.lng }, T3, C, distanceM).level, 'area');
+});

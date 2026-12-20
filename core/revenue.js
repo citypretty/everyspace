@@ -538,8 +538,12 @@ export function estimateOpportunity(opportunity, inputs) {
   const available = !effects.prohibited && !REQUIRED_KEYS.some((k) => missing.includes(/** @type {any} */ (k)));
 
   const ownerData = used.priceCents.tag === 'owner-confirmed' && used.unitsPerMonth.tag === 'owner-confirmed';
-  const setName = ownerData ? 'owner-history' : 'uncalibrated';
-  const set = SPREAD_SETS[setName];
+  // a price from an area-wide listing cell carries its own, wider price spread (core/sourced-prices.js); the owner's own price never does
+  const ps = /** @type {any} */ (used.priceCents).spread;
+  const wide = !ownerData && used.priceCents.tag !== 'owner-confirmed' && ps && Number.isFinite(ps.conservative) && Number.isFinite(ps.optimistic) && ps.conservative > 0 && ps.conservative <= 1 && ps.optimistic >= 1;
+  const setName = ownerData ? 'owner-history' : wide ? 'area-wide price' : 'uncalibrated';
+  const set = wide ? { conservative: { ...SPREAD_SETS.uncalibrated.conservative, price: ps.conservative }, baseline: SPREAD_SETS.uncalibrated.baseline, optimistic: { ...SPREAD_SETS.uncalibrated.optimistic, price: ps.optimistic } }
+    : SPREAD_SETS[setName];
 
   /** @type {Array<{key:string, text:string, source:string}>} */
   const assumptions = [];

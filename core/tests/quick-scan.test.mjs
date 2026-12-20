@@ -8,6 +8,10 @@ import { measureFromGeometry } from '../measure.js';
 import { runCountyPath, settleProfile } from '../../estimate/county-path.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../opportunities.js';
 import { legalIncomeView } from '../legal-income.js';
+import { priceInputs } from '../price-inputs.js';
+import { askingInputs, loadAskingLib } from '../asking-inputs.js';
+/** The estimator's default (feasibility) selection, with the listed asking prices when given. */
+const feasOpts = (profile, view, asking = null) => ({ assumptions: {}, demand: {}, ...priceInputs({ profile, now: NOW, view, asking }) });
 
 const NOW = '2026-11-27T12:00:00Z';
 const SFR = '4321 Example Ave, Los Angeles, CA 90099';
@@ -24,6 +28,8 @@ const FILES = {
 const FACT_ORDER = ['lot_area_sqft', 'living_area_sqft', 'bedrooms', 'bathrooms', 'year_built', 'driveway_area_sqft', 'front_yard_sqft', 'usable_front_yard_sqft', 'back_yard_sqft', 'usable_yard_sqft', 'roof_area_sqft', 'pool_present'];
 const STEP_KEYS = ['address', 'lot', 'buildings', 'photo', 'ideas'];
 
+/** The county parcel layer's answer to identity queries, when a test sets one. */
+let identityLayer = null;
 /** The LA County services answered from the fixtures; Overpass with no features; everything else (photo, Overture, Nominatim) "not here". */
 function world(kind) {
   const files = FILES[kind];
@@ -31,6 +37,9 @@ function world(kind) {
   const f = async (url) => {
     const u = String(url); calls.push(u);
     const d = decodeURIComponent(u);
+    // the shared identity's parcel queries (core/property-identity.js): 'not answered' here unless a test gives a layer, so these
+    // scenarios run on the county lookup as before and the result says the parcel was not checked
+    if (d.includes('LACounty_Parcel') && /outFields=AIN,APN,SitusHouseNo/.test(d)) return identityLayer ? json(identityLayer(new URL(u).searchParams)) : json({ error: { code: 503, message: 'not answered in this test' } });
     if (d.includes('CAMS_Locator')) return files ? json(fx(`providers/${files[0]}`)) : json({ candidates: [] });
     if (files && d.includes('LACounty_Parcel')) return json(fx(`providers/${files[1]}`));
     if (files && d.includes('LARIAC')) return json(fx(`providers/${files[2]}`));
@@ -48,7 +57,9 @@ async function direct(address, kind, queryOpts, answers = {}) {
   assert.equal(c.kind, 'ok');
   const profile = await settleProfile(c);
   const outlines = await c.pending.find((part) => part.part === 'buildings').promise;
-  const L = legalIncomeView(profile, { now: NOW, view: answers.view ?? null, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '' });
+  const view = answers.view ?? null;
+  const asking = answers.asking === false ? null : askingInputs(profile, { view }, await loadAskingLib()).asking;
+  const L = legalIncomeView(profile, { now: NOW, view, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '', feasibility: feasOpts(profile, view, asking) });
   return { profile, geometry: outlines.geometry, L };
 }
 
@@ -92,7 +103,8 @@ test('a scan returns the settled profile and the measured geometry for the photo
   const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
   const { profile, geometry } = await direct(SFR, 'sfr');
   assert.ok(geometry.parcel && geometry.buildings.length, 'the lookup supplied outlines');
-  assert.deepEqual(r.profile, { ...profile, geometry });
+  // the listed asking prices the scan found ride with the profile (the same rule as the estimator page: core/asking-inputs.js)
+  assert.deepEqual(r.profile, { ...profile, geometry, asking: askingInputs(profile, { view: 'house' }, await loadAskingLib()).asking });
   assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }), { profile: r.profile, facts: r.facts, ideas: r.ideas, income: r.income });
 });
 
@@ -110,7 +122,7 @@ test('edited geometry values can rebuild facts and ranges, with the looked-up pr
   assert.equal(fact(changed, 'lot_area_sqft').tag, 'owner-confirmed');
   assert.equal(changed.profile.geometry, r.profile.geometry);
   assert.deepEqual(fact(changed, 'bedrooms'), fact(r, 'bedrooms'));
-  const L = legalIncomeView(changed.profile, { now: NOW, view: r.type });
+  const L = legalIncomeView(changed.profile, { now: NOW, view: r.type, feasibility: feasOpts(changed.profile, r.type, r.profile.asking) });
   for (const idea of changed.ideas) {
     const row = L.main.ranking.find((x) => x.id === idea.key);
     assert.equal(idea.lowCents, row.status === 'estimated' ? row.netLowCentsPerYear : null, idea.key);
@@ -166,7 +178,9 @@ test('no number appears in any why or text that is not in the profile', async ()
 test('an address the fixtures do not know: ok false, nothing invented', async () => {
   const steps = [];
   const r = await scanProperty(UNKNOWN, { fetch: world(null), now: NOW, onProgress: (s) => steps.push(s) });
-  assert.deepEqual(r, { ok: false, needsUnit: null, address: UNKNOWN, parts: { street: '1 Nowhere Rd', city: 'Faketown', state: 'CA', zip: '90000' }, type: null, facts: [], ideas: [], profile: null });
+  // the parcel layer did not answer the identity question here: said so (not checked), and the older lookup found nothing either
+  assert.deepEqual(r, { ok: false, needsUnit: null, address: UNKNOWN, parts: { street: '1 Nowhere Rd', city: 'Faketown', state: 'CA', zip: '90000' }, type: null, facts: [], ideas: [], profile: null,
+    identity: { status: 'not_checked', code: 'service_error', key: null, reason: 'The county parcel service did not answer (service error: not answered in this test). Nothing is assumed.', scope: null, candidates: [] } });
   assert.deepEqual(steps.map((s) => `${s.key}:${s.done}`), ['address:false', 'address:true']);
   // a lookup whose every request fails is the same plain answer, never a throw
   const broken = await scanProperty(SFR, { fetch: async () => { throw new TypeError('network down'); }, now: NOW });
@@ -322,9 +336,13 @@ test('stay-length options: 30+ days and a 12-month lease carry none of the short
   const long = q.ideas.filter((i) => i.stay === 'mid' || i.stay === 'lease');
   assert.ok(long.length >= 2, long.map((i) => i.key).join());
   for (const i of long) {
-    assert.deepEqual(i.net.deductions, [], i.key); assert.equal(i.net.cap, null, i.key);
-    assert.equal(i.net.status, 'needs_input', `${i.key}: no sourced monthly rent is on file`);
-    assert.equal(i.lowCents, null); assert.equal(i.highCents, null);
+    assert.equal(i.net.cap, null, i.key);
+    assert.ok(i.net.deductions.every((d) => d.kind !== 'occupancy_tax' && d.kind !== 'registration'), `${i.key}: no short-stay tax or registration`);
+    if (i.stay === 'lease') {
+      // a 12-month lease has no sourced price (HUD rent is a benchmark only): no figure
+      assert.equal(i.net.status, 'needs_input', `${i.key}: no sourced rent for a lease`);
+      assert.equal(i.lowCents, null); assert.equal(i.highCents, null);
+    }
   }
 });
 
@@ -343,4 +361,51 @@ test('the place of rules the owner chooses is used only when the lookup found no
   assert.deepEqual(chosen.income.places, ['City of Los Angeles']);
   const { L } = await direct(SFR, 'sfr', undefined, { view: 'house', residence: 'yes', rulePlace: 'us-ca-los-angeles' });
   assert.equal(chosen.ideas.find((i) => i.key === 'private_room').net.netCents, L.main.ranking.find((x) => x.id === 'private_room').netCentsPerYear);
+});
+
+// ---- the Host Console's quick scan uses the estimator's identity and default feasibility (baseline rerun item 3a) -------------------
+/** A fictional parcel layer answering identity queries from the same synthetic records (no geometry: a square around the record's point). */
+function layerFrom(files) {
+  const recs = files.map((n) => fx(`providers/${n}`).features[0].attributes);
+  const sq = [[[-118.30, 34.00], [-118.299, 34.00], [-118.299, 34.001], [-118.30, 34.001], [-118.30, 34.00]]];
+  return (p) => {
+    const w = p.get('where') ?? ''; let hits = []; let m;
+    if ((m = /AIN='(\d+)'/.exec(w))) hits = recs.filter((a) => String(a.AIN) === m[1]);
+    else if ((m = /^SitusHouseNo='(\d+)' AND SitusStreet LIKE '([A-Z0-9 ]+)%'$/.exec(w))) hits = recs.filter((a) => String(a.SitusHouseNo) === m[1] && String(a.SitusStreet).startsWith(m[2]));
+    return p.get('returnCountOnly') ? { count: hits.length } : { features: hits.map((a) => ({ attributes: a, ...(p.get('returnGeometry') === 'true' ? { geometry: { rings: sq } } : {}) })) };
+  };
+}
+
+test('quick scan: one parcel at the address is opened by the shared identity, and its key is carried', async () => {
+  identityLayer = layerFrom(['synthetic-assessor-sfr.json', 'synthetic-assessor-apartments.json']);
+  try {
+    const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+    assert.equal(r.ok, true);
+    assert.equal(r.identity.status, 'matched');
+    assert.equal(r.identity.key, 'lac-ain:9999999999');
+    // every idea says whether it is feasible, as the estimator's default page does; the realistic net is the feasible options only
+    assert.ok(r.ideas.length && r.ideas.every((i) => ['yes', 'no', 'unknown'].includes(i.feasible) && typeof i.feasibleWhy === 'string'));
+    assert.equal(r.income.pricesSourced, true, 'the listed asking prices were used');
+  } finally { identityLayer = null; }
+});
+
+test('quick scan: an address the identity cannot match exactly is never opened; the reason goes back', async () => {
+  identityLayer = layerFrom(['synthetic-assessor-sfr.json']);
+  try {
+    // another house number on the same street: the identity offers nothing exact, so nothing is scanned
+    const r = await scanProperty('4323 Example Ave, Los Angeles, CA 90099', { fetch: world('sfr'), now: NOW });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.identity.status, 'matched');
+    assert.ok(r.identity.reason);
+    assert.deepEqual(r.ideas, []);
+  } finally { identityLayer = null; }
+});
+
+test('quick scan: a building with several homes never shows "entire home"; the realistic net is feasible options only', async () => {
+  const r = await scanProperty(BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
+  assert.equal(r.ok, true);
+  assert.ok(!r.ideas.some((i) => i.key === 'entire_home'), r.ideas.map((i) => i.key).join());
+  assert.ok(r.income.removed.some((x) => /entire home/i.test(x.reason)));
+  assert.equal(r.identity.status, 'not_checked', 'the parcel layer did not answer here: said, not assumed');
+  assert.equal(r.identity.scope, 'whole');
 });

@@ -56,6 +56,25 @@ const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const dollars = (cents) => (typeof cents === 'number' && Number.isFinite(cents) ? `$${Math.round(cents / 100).toLocaleString('en-US')}` : 'not available');
 
 /** "about $1,200 to $3,400 a year", or '' unless both ends exist and differ (a range is never shown as one number). */
+/** Whether an idea can run here, in the estimator's words (its default page checks rules and fit before a figure counts). */
+function feasText(idea) {
+  const why = idea.feasibleWhy ? `: ${idea.feasibleWhy}` : '';
+  if (idea.feasible === 'yes') return idea.inNet ? 'Can run here: counted in the realistic net' : `Can run here, not counted${why}`;
+  if (idea.feasible === 'no') return `Not feasible here${why}`;
+  return `Not confirmed yet${why}`;
+}
+/** Which parcel the scan opened, in words: the county record's key, or that it was not checked, or why nothing was opened. */
+function identityText(idn, found) {
+  if (!idn) return '';
+  if (idn.status === 'matched' && idn.key) return `One county parcel matches this address exactly (key ${idn.key}).`;
+  if (found) return 'This property was found by the address search; its parcel was not checked against the county parcel record this time.';
+  return idn.reason ?? '';
+}
+function cleanIdentity(x) {
+  if (!x || typeof x !== 'object') return null;
+  return { status: clean(x.status, 30), key: /^lac-ain:\d{10}$/.test(String(x.key ?? '')) ? String(x.key) : null, reason: clean(x.reason, 400) || null,
+    scope: ['whole', 'unit'].includes(x.scope) ? x.scope : null };
+}
 function rangeText(idea) {
   const lo = idea.lowCents, hi = idea.highCents;
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo < 0 || hi < lo) return '';
@@ -150,9 +169,11 @@ function readFindings(result) {
     if (!i || typeof i.key !== 'string' || !i.key || !clean(i.label) || ideas.some((x) => x.key === i.key)) continue;
     ideas.push({ key: i.key, label: clean(i.label, 80), easy: i.easy === true, stay: i.stay === 'mid' || i.stay === 'lease' ? i.stay : null, why: clean(i.why, 240),
       lowCents: Number.isFinite(i.lowCents) ? i.lowCents : null, highCents: Number.isFinite(i.highCents) ? i.highCents : null, net: cleanNet(i.net), rulesApplied: i.rulesApplied === true,
-      uncheckedReason: i.rulesApplied === true ? null : ['long_stay', 'no_rule_on_file'].includes(i.uncheckedReason) ? i.uncheckedReason : 'not_checked' });
+      uncheckedReason: i.rulesApplied === true ? null : ['long_stay', 'no_rule_on_file'].includes(i.uncheckedReason) ? i.uncheckedReason : 'not_checked',
+      // the estimator's feasibility check for this idea; a scan that did not give one says "not confirmed", never "feasible"
+      feasible: ['yes', 'no'].includes(i.feasible) ? i.feasible : 'unknown', inNet: i.feasible === 'yes' && i.inNet === true, feasibleWhy: clean(i.feasibleWhy, 240) });
   }
-  return { facts, ideas, income: cleanIncome(result?.income) };
+  return { facts, ideas, income: cleanIncome(result?.income), identity: cleanIdentity(result?.identity) };
 }
 
 function tickIcon() {
@@ -296,7 +317,7 @@ export function mountAddProperty(root, deps) {
       h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'change', onclick: () => { if (!S.busy) changeAddress(); } }, 'Change address'));
   }
   function changeAddress() {
-    S.result = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.linkChoice.clear(); S.done = false;
+    S.result = null; S.identity = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.linkChoice.clear(); S.done = false;
     renderAsk({ focus: true });
   }
 
@@ -362,7 +383,11 @@ export function mountAddProperty(root, deps) {
 
     let res = null;
     try {
-      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, assumptions: deps.prefill?.assumptions ?? null, onProgress, signal });
+      // the parcel and scope the estimator found ride along only while the address is the one it sent (the scan checks them together)
+      const same = deps.prefill && S.typed === clean(deps.prefill.address, 200);
+      const handed = same ? { parcel: deps.prefill.parcel ?? null, scope: deps.prefill.scope ?? null } : {};
+      const handUnit = same && deps.prefill.scope === 'unit' ? deps.prefill.unit ?? null : null;
+      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? handUnit ?? null, ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, assumptions: deps.prefill?.assumptions ?? null, onProgress, signal, ...handed });
     } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
     settled = true;
     if (destroyed || seq !== mine) return;
@@ -374,6 +399,7 @@ export function mountAddProperty(root, deps) {
     const ask = res && res.needsUnit && typeof res.needsUnit === 'object' ? res.needsUnit : null;
     if (ask) { renderUnits(ask); return; }
     const { facts, ideas, income } = readFindings(res?.ok === true ? res : null);
+    S.identity = cleanIdentity(res?.identity);
     const found = facts.length > 0 || ideas.length > 0;
     S.result = found ? res : null;
     S.facts = facts; S.ideas = ideas; S.income = income; S.ownerEdits = Object.create(null); S.openMoney.clear();
@@ -709,6 +735,7 @@ export function mountAddProperty(root, deps) {
       };
       line('ap-idea-why', idea.why, true);
       line('ap-idea-range', rangeText(idea), false);
+      line('ap-idea-feas', feasText(idea), false);
       row.extra.dataset.status = idea.net?.status ?? '';
       row.extra.replaceChildren(...extraNodes(idea));
       return row.node;
@@ -743,7 +770,10 @@ export function mountAddProperty(root, deps) {
       placeField, placeNote,
       // what the estimate carried over besides the answers above, so the figures here are explained, not silently different
       ...((Array.isArray(deps.prefill?.assumptionNotes) ? deps.prefill.assumptionNotes : []).length
-        ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-settings' }, `From your estimate: ${deps.prefill.assumptionNotes.map((t) => clean(t, 600)).join('; ')}.`)] : []));
+        ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-settings' }, `From your estimate: ${deps.prefill.assumptionNotes.map((t) => clean(t, 600)).join('; ')}.`)] : []),
+      // the estimator confirmed none of its options feasible: the ticked ones came from its upper estimate and are not checked
+      ...(deps.prefill?.feas === 'unconfirmed' && prefillKeys.size
+        ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-unconfirmed' }, 'None of the options ticked from your estimate was confirmed feasible there (for example, the rules are not on file). They are ticked because they made up its upper estimate, not because they were checked. Check each one before renting it out.')] : []));
     function syncIncome() {
       const inc = S.income;
       incomeBox.hidden = !inc;
@@ -790,7 +820,9 @@ export function mountAddProperty(root, deps) {
     const head = heading(found ? "Here's what we found" : 'Add what you rent here.');
     const canShowPhoto = S.result?.profile && S.result.type !== 'condo' && !S.result.profile.geometry?.shared && typeof deps.summarizeScanProfile === 'function';
     const photoSlot = canShowPhoto ? h('div', { 'data-ap': 'photo', hidden: true }) : null;
-    const parts = [whereLine(), head, found ? factsList : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
+    const idText = identityText(S.identity, found);
+    const idLine = idText ? h('p', { class: 'ap-muted', 'data-ap': 'identity', 'data-identity': S.identity?.status ?? '' }, idText) : null;
+    const parts = [whereLine(), head, idLine, found ? factsList : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
 
     if (!found) {
       const field = (name, label, attrs) => {

@@ -731,12 +731,22 @@ function pendingFrom(address, spacesText) {
 function assumeText(v) { const t = String(v ?? ''); return t.length > 0 && t.length <= 4000 && t.startsWith('{') ? t : ''; }
 // The listing link the estimator carried over ("Already renting it out?"): kept only if it is a plain web address.
 function listingFrom(v) { const t = clean(v, 600); return /^https?:\/\/[^\s]+$/i.test(t) ? t : ''; }
+// Which parcel and what the owner controls, from the estimator's shared identity: a property key, 'whole' or 'unit', and the unit label.
+// Kept only in exactly these shapes; the Host Console's own lookup checks the key against the address again.
+function identityFrom(get) {
+  const parcel = /^lac-ain:\d{10}$/.test(String(get('parcel') ?? '')) ? String(get('parcel')) : null;
+  const scope = ['whole', 'unit'].includes(get('scope')) ? get('scope') : null;
+  const unit = scope === 'unit' && /^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(String(get('unit') ?? '')) ? String(get('unit')) : null;
+  // which options the estimator carried: its realistic net ('net') or, when none was confirmed feasible, its upper estimate ('unconfirmed')
+  const feas = ['net', 'unconfirmed'].includes(get('feas')) ? get('feas') : null;
+  return { parcel, scope, unit, feas };
+}
 function readPending() {
   try {
     const hp = new URLSearchParams(location.hash.slice(1));
     if (hp.get('add')) {
       const p = pendingFrom(hp.get('address'), hp.get('spaces'));
-      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); p.residence = ['yes', 'no'].includes(hp.get('live')) ? hp.get('live') : null; p.assume = assumeText(hp.get('assume')); }
+      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); p.residence = ['yes', 'no'].includes(hp.get('live')) ? hp.get('live') : null; p.assume = assumeText(hp.get('assume')); Object.assign(p, identityFrom((k) => hp.get(k))); }
       history.replaceState(null, '', location.pathname + location.search); // the address does not stay in the address bar
       if (p) { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* private window: kept for this page view only */ } return p; }
     }
@@ -745,7 +755,7 @@ function readPending() {
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
     const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && OPTION_ID.test(k)))].slice(0, 12);
-    return { address, spaces, keys, assume: assumeText(kept.assume), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24).map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key })) };
+    return { address, spaces, keys, ...identityFrom((k) => kept[k] ?? null), assume: assumeText(kept.assume), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24).map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key })) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -1942,7 +1952,7 @@ function mountAdd(root, { pending = null, onCancel = null } = {}) {
     summarizeScanProfile: m.scan?.summarizeScanProfile,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
-    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, ...handedAssumptions(m, pending) } : null,
+    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : null,
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
     onDone: (result) => saveProperty(result, pending),
     ...(onCancel ? { onCancel } : {}),

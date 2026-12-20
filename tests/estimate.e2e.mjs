@@ -93,7 +93,11 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
-const URL_PAGE = `${ORIGIN}/estimate/`;
+// This suite covers the OLDER page (every option's best combination, no feasibility step, no Inside Airbnb prices): since the
+// property-specific page became the default, it is reached with ?feasible=0&listed=0. The default page is covered by
+// property-specific.e2e.mjs and identity.e2e.mjs.
+const OLD_PAGE = '?feasible=0&listed=0';
+const URL_PAGE = `${ORIGIN}/estimate/${OLD_PAGE}`;
 
 // ---- harness ----------------------------------------------------------------------------------------------------
 const browser = await launchBrowser();
@@ -694,7 +698,7 @@ const nominatimQs = (rec) => rec.mocked.filter((u) => u.includes('nominatim')).m
 await scenario('arrival URLs: no address, empty, malformed and very long values never break the page', async (page, rec) => {
   for (const suffix of ['', '#address=', '?address=', '#address=%20%20', '#foo=bar']) {
     await page.goto('about:blank');
-    await page.goto(URL_PAGE + suffix);
+    await page.goto(URL_PAGE + suffix.replace(/^\?/, '&'));
     await page.waitForSelector('#address');
     assert.equal(await page.locator(OUTCOME).count(), 0, `nothing runs for "${suffix}"`);
     assert.equal(rec.mocked.length, 0, `no request for "${suffix}"`);
@@ -709,7 +713,7 @@ await scenario('arrival URLs: no address, empty, malformed and very long values 
   // the shared property identity reads the typed text first: a 5,000-letter "address" cannot be read, so the page says so and asks no
   // geocoder at all; whatever is asked is still capped at 300 characters
   assert.ok(qs.every((q) => q.length <= 300), `address is capped at 300 characters (${qs.map((q) => q.length)})`);
-  assert.equal(await page.evaluate(() => location.hash + location.search), '', 'arrival address removed from the URL');
+  assert.equal(await page.evaluate(() => location.hash + location.search), '?listed=0&feasible=0', 'arrival address removed from the URL; only the page switches stay');
   assert.equal(await page.getAttribute('#address', 'maxlength'), '300');
 });
 
@@ -953,7 +957,7 @@ async function shoot(page, tag) {
   }
 }
 
-await scenario('listed asking prices: switch OFF (the default) shows nothing and asks nothing', withCounty({}, async (page, rec) => {
+await scenario('listed asking prices: switch OFF (?listed=0) shows nothing and asks nothing', withCounty({}, async (page, rec) => {
   await countyPage(page);
   await toEarn(page);
   await page.waitForSelector('#worth-adding:not([hidden])');
@@ -963,7 +967,7 @@ await scenario('listed asking prices: switch OFF (the default) shows nothing and
 }));
 
 await scenario('listed asking prices: switch ON shows a labelled listed price for accommodation only, with attribution, no earnings claim, occupancy as an assumption', withCounty({}, async (page, rec) => {
-  await page.goto(`${URL_PAGE}?listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
+  await page.goto(`${ORIGIN}/estimate/?feasible=0&listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
   const before = rec.mocked.length;
   await toEarn(page);
   await page.waitForSelector('#asking-prices:not([hidden])');

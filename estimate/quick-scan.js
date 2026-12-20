@@ -10,6 +10,11 @@ import * as CORE_PARCEL from '../core/parcel.js';
 import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
 import { parseUnit, queryOptions, viewFor, TYPE_OF_VIEW } from './unit-adapter.js';
+import { resolveProperty, displayAddress, parseTyped } from '../core/property-identity.js';
+import { agreedRulesFrom } from '../core/identity-profile.js';
+import { priceInputs } from '../core/price-inputs.js';
+import { summarize } from '../core/revenue.js';
+import { askingInputs, loadAskingLib } from '../core/asking-inputs.js';
 
 // the estimator page hands the adapter the core's unit reader at load (estimate/app.js); the same reader is used here
 UA.useCoreParser(CORE_PARCEL.stripUnit ?? PP.parseUnit ?? null);
@@ -88,16 +93,53 @@ async function run(address, deps, signal) {
     if (ownerType) answers.ownerPropertyType = TYPE_OF_VIEW[ownerType];
     if (ownerType === 'building') answers.ownsWholeBuilding = true;
     else if (ownerType !== 'house' && ownerType !== 'land') { const u = unit ?? typed.unit; if (u) answers.unit = u; }
-    const queryOpts = queryOptions(answers);
+    let queryOpts = queryOptions(answers);
     const limiter = { lastAt: null };
     const onStage = (s) => { if (s === 'records') progress.to(1); };
     const t0 = Date.now();
 
+    // 1. Which property is this? The same shared identity rule as the estimator page (core/property-identity.js): exactly one assessor
+    // parcel at the address, else the owner chooses, else the reason. Never another city, never a default.
+    /** @type {{status:string, code:string|null, key:string|null, reason:string|null, scope:'whole'|'unit'|null, candidates:Array<{address:string, key:string|null}>}} */
+    const handScope = deps.scope === 'whole' || deps.scope === 'unit' ? deps.scope : null;
+    const handParcel = typeof deps.parcel === 'string' && /^lac-ain:\d{10}$/.test(deps.parcel) ? deps.parcel : null;
+    const identity = { status: 'not_checked', code: null, key: null, reason: null, scope: ownerType === 'building' ? 'whole' : answers.unit ? 'unit' : handScope, candidates: [] };
+    let resolved = null, rulesFrom = null, rulesDisagree = false;
+    const at = deps.picked && Number.isFinite(deps.picked.lat) && Number.isFinite(deps.picked.lng) ? { lat: deps.picked.lat, lng: deps.picked.lng } : {};
+    try {
+      // a parcel key handed over by the estimator is checked together with the address (both must agree, or the owner is asked)
+      const id = await resolveProperty({ address: typed.base, ...(handParcel ? { parcel: handParcel } : {}), ...(answers.unit ? { unit: answers.unit } : {}), ...at }, { fetch: fetchFn, now, timeoutMs: 8000 });
+      if (signal?.aborted) throw reasonOf(signal);
+      Object.assign(identity, { status: id.status, code: id.code, reason: id.reason, candidates: (id.candidates ?? []).slice(0, 5).map((c) => ({ address: String(c.siteAddress ?? ''), key: c.key ?? null })) });
+      const units = id.code === 'several_units' || id.code === 'unit_not_found';
+      if (id.status === 'matched') { resolved = id.property; identity.key = id.property.key; }
+      else if (units && !answers.ownsWholeBuilding && handScope !== 'whole') {
+        progress.to(1); progress.end();
+        const us = (id.candidates ?? []).filter((c) => c.unit).map((c) => ({ unit: String(c.unit), label: `Unit ${c.unit}` }));
+        return { ...empty(), ok: true, identity, needsUnit: { units: us, unitCount: id.candidateCount } };
+      } else if (units) {
+        // the whole complex (the owner said so here, or the estimator's scope said so): the county lookup reads it as a whole building
+        if (!answers.ownsWholeBuilding) { answers.ownsWholeBuilding = true; queryOpts = queryOptions(answers); }
+        // the whole of a condominium complex: its rules city from its unit records when they all agree (as the estimator page)
+        const unitCand = agreedRulesFrom(id.candidates ?? []);
+        rulesDisagree = !unitCand;
+        if (unitCand) { const u = await resolveProperty({ parcel: unitCand }, { fetch: fetchFn, now, timeoutMs: 8000 }); if (u.status === 'matched') rulesFrom = u.property; }
+      } else if (id.code === 'service_error') identity.status = 'not_checked'; // the county parcel service did not answer: the older lookup, said so
+      else if (!(id.status === 'outside_coverage' && (() => { const t = parseTyped(typed.base); return t.ok && t.state && t.state !== 'CA'; })())) {
+        // asked or not found: nothing is opened for the owner here; the reason and any candidates go back with the result
+        progress.end();
+        return { ...empty(), identity };
+      }
+    } catch (e) { if (signal?.aborted) throw e; identity.status = 'not_checked'; }
+
     let out = null;
     try {
-      const c = await runCountyPath(typed.base, { queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
+      const c = resolved
+        ? await runCountyPath(displayAddress(resolved), { queryOpts, fetch: fetchFn, now, onStage, resolved })
+        : await runCountyPath(typed.base, { rulesFrom, rulesDisagree, queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
       if (c.kind === 'ok' || c.kind === 'confirm' || c.kind === 'unit') out = c;
     } catch (e) { if (signal?.aborted) throw e; /* the older path answers instead */ }
+    if (resolved && !out) { progress.end(); return { ...empty(), identity: { ...identity, reason: 'The county records for this parcel could not be read just now. Try again.' } }; }
     if (signal?.aborted) throw reasonOf(signal);
     if (!out) {
       out = await new Promise((resolve) => {
@@ -112,12 +154,12 @@ async function run(address, deps, signal) {
     if (out.kind === 'unit') {
       progress.to(1); progress.end();
       const matched = String(out.matchedAddress ?? typedText);
-      return { ...empty(matched), ok: true, needsUnit: { units: out.units.map((u) => ({ unit: String(u.unit), label: String(u.label) })), unitCount: out.unitCount } };
+      return { ...empty(matched), ok: true, identity, needsUnit: { units: out.units.map((u) => ({ unit: String(u.unit), label: String(u.label) })), unitCount: out.unitCount } };
     }
     // a near match ("is this your property?") or several parcels: nothing is taken as the owner's without them saying so.
     // The matched address is given back; calling again with it exactly is the owner's "yes".
-    if (out.kind === 'confirm') { progress.end(); return empty(String(out.matchedAddress ?? typedText)); }
-    if (out.kind !== 'ok') { progress.end(); return empty(); }
+    if (out.kind === 'confirm') { progress.end(); return { ...empty(String(out.matchedAddress ?? typedText)), identity }; }
+    if (out.kind !== 'ok') { progress.end(); return { ...empty(), identity }; }
 
     progress.to(2);
     const pending = out.pending ?? [];
@@ -133,11 +175,15 @@ async function run(address, deps, signal) {
 
     progress.to(4);
     const type = viewNow(settled, ownerType, unit);
-    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '', assumptions: deps.assumptions ?? null });
+    // the listed asking prices, by the same rule as the estimator page (core/asking-inputs.js); none when the table cannot be loaded
+    let asking = null;
+    try { asking = askingInputs({ ...settled, attributes: { ...settled.attributes } }, { view: type }, await loadAskingLib()).asking; } catch { asking = null; }
+    if (signal?.aborted) throw reasonOf(signal);
+    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '', assumptions: deps.assumptions ?? null, asking });
     progress.end();
     const a = findings.profile.attributes.address;
     const addr = hasValue(a) ? String(a.value) : typedText;
-    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type, ...findings };
+    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type, identity, ...findings };
   } catch (e) {
     if (signal?.aborted) throw reasonOf(signal);
     progress.end();
@@ -151,12 +197,13 @@ async function run(address, deps, signal) {
  * @param {ScanProfile} base
  * @param {{type?: ScanResult['type'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
  */
-export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '', assumptions = null } = {}) {
+export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '', assumptions = null, asking = base?.asking ?? null } = {}) {
   // the estimate's "my HOA does not allow rentals" answer, handed over: only that restrictive answer travels, and only for a condo
   const hoa = assumptions?.hoaNo === true && type === 'condo' && !owner.hoa_allows_rentals ? { hoa_allows_rentals: { value: 'no', at: now } } : {};
-  const profile = { ...mergeProfile(base, {}, { ...owner, ...hoa }, now), geometry: base.geometry ?? null };
+  // the listed asking prices found by the scan ride with the profile, so a later recount (an owner edit) keeps the same prices
+  const profile = { ...mergeProfile(base, {}, { ...owner, ...hoa }, now), geometry: base.geometry ?? null, ...(asking ? { asking } : {}) };
   const facts = factsOf(profile);
-  const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions);
+  const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions, asking);
   return { profile, facts, ideas, income };
 }
 
@@ -263,7 +310,7 @@ function whyOf(f) {
  * the "you live here" figure is shown with the "you do not live here" figure beside it). `rulePlace` is a place the owner chose when
  * the lookup found none.
  */
-function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions = null) {
+function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions = null, asking = null) {
   const income = { residence, rulePlace, placeKnown: false, askPlace: false, rulesApplied: false, anyUnchecked: false, rulesCoverage: 'none', uncovered: [], residenceMatters: false, places: [], placeChoices: RULE_PLACES.map((p) => ({ id: p.id, label: p.label })), error: false };
   try {
     // `assumptions` = what the owner set on the estimator page and handed over (core/handover.js): typed numbers and the "What matters to you"
@@ -271,7 +318,11 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
     const A = assumptions ?? {};
     // typed numbers are checked again here: only what a link may carry (price, volume, the owner's own costs), never a tax or fee
     const L = legalIncomeView(profile, { now, view, residence, rulePlace, overrides: carriedOverrides(A.overrides), goal: A.goal ?? 'max_net_income', includeInvestments: A.includeInvestments === true,
-      onlyKnownRules: A.onlyKnownRules === true, noStrangers: A.noStrangers === true, maxUpfrontCents: typeof A.maxUpfrontCents === 'number' ? A.maxUpfrontCents : null });
+      onlyKnownRules: A.onlyKnownRules === true, noStrangers: A.noStrangers === true, maxUpfrontCents: typeof A.maxUpfrontCents === 'number' ? A.maxUpfrontCents : null,
+      // the same feasibility selection as the estimator's default page: each option checked for rules and fit before its figure counts,
+      // with the same sourced prices (listed asking prices when the table loaded; a commercial comparison for garage storage)
+      feasibility: { assumptions: {}, demand: {}, ...priceInputs({ profile, now, view, asking }) } });
+    const feasRows = new Map((L.main.feasibility?.assessments ?? []).map((a) => [a.id, a]));
     const invest = new Set(L.main.opt.investments);
     const byKey = new Map(facts.map((f) => [f.key, f]));
     const otherRows = L.other ? new Map(L.other.ranking.map((r) => [r.id, r])) : null;
@@ -286,7 +337,8 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
         // false: no verified local rule was applied to this figure, and the page says so next to it
         rulesApplied: r ? r.rulesApplied === true : false,
         // 'full' | 'none' for this one figure, and why none: 'not_checked' | 'long_stay' | 'no_rule_on_file' (core: uncheckedReason)
-        rulesCoverage: r?.rulesApplied === true ? 'full' : 'none', uncheckedReason: r && r.rulesApplied !== true ? (r.uncheckedReason ?? 'not_checked') : null };
+        rulesCoverage: r?.rulesApplied === true ? 'full' : 'none', uncheckedReason: r && r.rulesApplied !== true ? (r.uncheckedReason ?? 'not_checked') : null,
+        ...feasOf(feasRows.get(o.id)) };
     };
     const held = L.hold.filter((o) => !PERMIT_BASES.has(o.basis));
     const out = [...L.main.opps.filter((o) => !invest.has(o.id)).map(idea),
@@ -304,12 +356,26 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
       // 'none' (to none of them, or no place known)
       rulesCoverage: !shown.length ? 'none' : shown.every((i) => i.rulesApplied) ? 'full' : shown.some((i) => i.rulesApplied) ? 'partial' : 'none',
       uncovered: shown.filter((i) => !i.rulesApplied).map((i) => ({ key: i.key, label: i.label, reason: i.uncheckedReason })),
-      residenceMatters: L.residenceMatters, places: L.places });
+      residenceMatters: L.residenceMatters, places: L.places,
+      // the realistic net over the options confirmed feasible (the estimator's default headline); null when none is confirmed yet
+      feasibleNet: feasibleNetOf(L.main.feasibility), pricesSourced: Boolean(asking), removed: (L.main.feasibility?.removed ?? []).map((x) => ({ label: x.label, reason: x.reason })) });
     return { ideas: out, income };
   } catch {
     income.error = true;
     return { ideas: [], income };
   }
+}
+
+/** An option's feasibility as the estimator shows it: feasible yes/no/unknown, in the realistic net or not, and why it is left out. */
+function feasOf(a) {
+  if (!a) return { feasible: 'unknown', inNet: false, feasibleWhy: 'Not checked' };
+  return { feasible: a.feasible, inNet: a.inNet === true, feasibleWhy: a.feasible === 'yes' ? (a.inNet ? 'In the realistic net' : String(a.notInNet ?? 'Feasible, not in this total')) : String((a.excludedBecause ?? [])[0] ?? 'Not known') };
+}
+/** The realistic net (feasible options only), baseline year, as the estimator's default headline. */
+function feasibleNetOf(f) {
+  if (!f || !f.selected?.length) return null;
+  // the same sum as the estimator page's headline (estimate/app.js rangesOf)
+  return { lowCents: summarize(f.estimates, f.selected, 'conservative').noiCentsPerYear, highCents: summarize(f.estimates, f.selected, 'optimistic').noiCentsPerYear, options: [...f.selected] };
 }
 
 /** One option's money story, as plain data for the page: net, what was taken off (with sources), the cap, or why it is not permitted. */

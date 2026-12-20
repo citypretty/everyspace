@@ -4,11 +4,15 @@
 // itself (it is read once and cleared), and every money or rule value (price, fee, tax, nights): those come only from the owner typing
 // them on the page or from the Host Console handover (core/handover.js), which checks them strictly. Pure: no I/O.
 
-/** Switch name -> the one value that turns it on. Nothing else is kept. */
+/** Switch name -> the one value that turns it on. Nothing else is kept. Both are ON by default; OFF_VALUE turns one off. */
 export const SWITCHES = Object.freeze({
-  listed: 'insideairbnb', // listed Inside Airbnb asking prices next to the accommodation options (estimate/app.js fillAskingPrices)
+  listed: 'insideairbnb', // listed Inside Airbnb asking prices (aggregated, CC BY 4.0): the reference card and, with feasibility, the estimates' prices
   feasible: '1', // feasibility before price: per-option rules, physical fit, conflicts, costs, and a realistic net from feasible options only
 });
+/** The one value that turns a switch off (the older page: ?feasible=0; no Inside Airbnb data: ?listed=0). */
+export const OFF_VALUE = '0';
+/** Switches that are on when the address does not name them. */
+export const ON_BY_DEFAULT = Object.freeze({ listed: true, feasible: true });
 
 /**
  * Settings that say what the owner controls, carried by a hand-off link (City Pretty, the summary's reopen link). Kept when the value is
@@ -38,15 +42,18 @@ export function scopeFrom(search) {
 export function keptSearch(search) {
   let q;
   try { q = new URLSearchParams(String(search ?? '').replace(/^\?/, '')); } catch { return ''; }
-  const keep = Object.entries(SWITCHES).filter(([k, v]) => q.getAll(k).length === 1 && q.get(k) === v);
+  const keep = Object.entries(SWITCHES).filter(([k, v]) => q.getAll(k).length === 1 && (q.get(k) === v || q.get(k) === OFF_VALUE)).map(([k]) => [k, String(q.get(k))]);
   const sc = scopeFrom(search);
   if (sc) { keep.push(['scope', sc.scope]); if (sc.unit) keep.push(['unit', sc.unit]); }
   return keep.length ? `?${keep.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&')}` : '';
 }
 
-/** Is this switch on in the given query? @param {string} search @param {keyof typeof SWITCHES} name */
+/** Is this switch on in the given query? Named with its on value: on; with '0': off; not named (or malformed): its default. @param {string} search @param {keyof typeof SWITCHES} name */
 export function switchOn(search, name) {
-  return keptSearch(search).replace(/^\?/, '').split('&').includes(`${name}=${SWITCHES[name]}`);
+  const kept = keptSearch(search).replace(/^\?/, '').split('&');
+  if (kept.includes(`${name}=${SWITCHES[name]}`)) return true;
+  if (kept.includes(`${name}=${OFF_VALUE}`)) return false;
+  return ON_BY_DEFAULT[name] === true;
 }
 
 /** A parcel number as a link may carry it: 'lac-ain:<10 digits>', or 10 digits with or without dashes -> the 10 digits; else null. @param {string} v */

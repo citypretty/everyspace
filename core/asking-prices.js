@@ -151,20 +151,26 @@ export function askingFor(q, table, centres, distanceM) {
   const b = rule.bedrooms === 'property' ? q.bedrooms : rule.bedrooms;
   if (typeof b !== 'number' || !Number.isInteger(b) || b < 0 || b > 8) return null;
   const beds = b >= 5 ? '5+' : String(b);
-  /** @type {{name: string, km: number} | null} */ let nearest = null;
+  /** @type {Array<{name: string, km: number}>} */ const near = [];
   for (const [name, at] of Object.entries(centres ?? {})) {
     const km = distanceM({ lat, lng }, { lat: at.lat, lng: at.lng }) / 1000;
-    if (Number.isFinite(km) && (!nearest || km < nearest.km || (km === nearest.km && name < nearest.name))) nearest = { name, km };
+    if (Number.isFinite(km)) near.push({ name, km });
   }
+  near.sort((x, y) => x.km - y.km || (x.name < y.name ? -1 : 1));
+  const nearest = near[0] ?? null;
   if (!nearest || nearest.km > 8) return null; // outside the area this table speaks for
   const get = (/** @type {string} */ hood) => table.cells?.[hood]?.[rule.room]?.[beds] ?? null;
-  const local = nearest.km <= NEIGHBOURHOOD_REACH_KM ? get(nearest.name) : null;
+  // the finest cell the table publishes for this room type and bedroom count: the nearest neighbourhood within reach that HAS such a cell
+  // (10 or more listings), else the area-wide cell (baseline rerun item 4: a cell missing in the very nearest neighbourhood no longer
+  // jumps straight to the whole area)
+  const hood = near.find((x) => x.km <= NEIGHBOURHOOD_REACH_KM && (get(x.name)?.[0] ?? 0) >= MIN_CELL) ?? null;
+  const local = hood ? get(hood.name) : null;
   const cell = local ?? get('*');
   if (!cell || !(cell[0] >= MIN_CELL)) return null;
   const [n, p25, median, p75, reviews, open] = cell;
   return {
     level: local ? 'neighbourhood' : 'area',
-    place: local ? nearest.name : table.area,
+    place: local && hood ? hood.name : table.area,
     group: `${rule.what}, ${beds === '5+' ? '5 or more bedrooms' : beds === '0' ? 'studio' : `${beds} bedroom${beds === '1' ? '' : 's'}`}`,
     listings: n, p25, median, p75, reviewsLast12Months: reviews, daysOpenPerYear: open,
     snapshot: table.snapshot,

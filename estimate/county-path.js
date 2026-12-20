@@ -29,7 +29,7 @@ import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profi
 import { sourced } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
 import { unitRequest } from './unit-adapter.js';
-import { withIdentity } from '../core/identity-profile.js';
+import { withIdentity, identityAttributes } from '../core/identity-profile.js';
 
 /** Per-request timeout for the county services and the older path. */
 export const REQUEST_TIMEOUT_MS = 5000;
@@ -285,7 +285,9 @@ export async function runCountyPath(typed, ctx) {
   const pctx = (reg) => ({ registry: reg, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs });
   // a parcel number handed over with the address (?parcel=): the assessor opens exactly that parcel (core/providers/la-assessor.js)
   const qo = R ? { ...(ctx.queryOpts ?? {}), apn: R.parcelId } : ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts;
-  const asProfile = (pj) => (R ? withIdentity(countyProfile(pj, ctx.now), R, ctx.now) : countyProfile(pj, ctx.now));
+  // the whole of a condominium complex: the rules city comes from one of its own unit records (they share the lot and the city); no key
+  const rulesOnly = (/** @type {any} */ p) => (ctx.rulesFrom ? setAttribute(p, 'jurisdiction', identityAttributes(ctx.rulesFrom, ctx.now).jurisdiction) : p);
+  const asProfile = (pj) => (R ? withIdentity(countyProfile(pj, ctx.now), R, ctx.now) : rulesOnly(countyProfile(pj, ctx.now)));
   const pRecords = buildPropertyProfile(withOpts(query, qo), pctx(recordsOnly(registry)));
   const pFull = buildPropertyProfile(withOpts(query, qo), pctx(registry));
   pFull.catch(() => {});
@@ -295,7 +297,11 @@ export async function runCountyPath(typed, ctx) {
   if (ask) { stopAll.abort(); return { kind: 'unit', ...ask, matchedAddress: pj.fields?.address?.value ?? query }; }
   const fl = pj.fields ?? {};
   if (!fl.address || fl.address.value === null) return giveUp('the county address locator gave no result');
-  if (!pj.details?.parcel_boundary || !fl.apn || fl.apn.value === null) return giveUp('the county assessor has no matching parcel');
+  // the whole of a condominium complex (the owner said they own the whole building) has no single parcel number: each unit has its own;
+  // its record is the unit records added up (core/providers/la-assessor.js wholeBuildingFields), on the shared lot (defect D7: this used to
+  // give up and fall to the older lookup, which opened one unit as if it were the building)
+  const wholeComplex = ctx.queryOpts?.ownsWholeBuilding === true && pj.details?.parcel_boundary && typeof fl.units?.value === 'number' && fl.units.value >= 2;
+  if (!pj.details?.parcel_boundary || ((!fl.apn || fl.apn.value === null) && !wholeComplex)) return giveUp('the county assessor has no matching parcel');
 
   const profile = asProfile(pj);
   const boundary = pj.details.parcel_boundary;

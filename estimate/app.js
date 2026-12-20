@@ -25,13 +25,13 @@ import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
-import { keptSearch, switchOn } from '../core/url-switches.js';
+import { keptSearch, scopeFrom, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
 import { sourcedPrice } from '../core/sourced-prices.js';
 import { leasePrice } from '../core/lease-prices.js';
 import { commercialPrice } from '../core/commercial-prices.js';
-import { buildSummary, encodeSummary } from '../core/handoff-summary.js';
+import { buildSummary, cityPrettyLink, encodeSummary } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseParcel, parseTyped } from '../core/property-identity.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
@@ -330,8 +330,15 @@ async function lookup(extra = {}) {
     } catch { /* said below */ }
     if (!out) out = { kind: 'none', profile: createProfile(), pending: [], why: 'The county records for this parcel could not be read just now. Try again, or add the details yourself.' };
   } else if (!stayOld) {
+    // the owner owns the whole condominium complex: the rules city is read from one of its unit records (same lot, same city)
+    let rulesFrom = null;
+    const unitCand = queryOpts.ownsWholeBuilding && (S.identity?.code === 'several_units' || S.identity?.code === 'unit_not_found') ? S.identity.candidates?.[0]?.parcelId : null;
+    if (unitCand) {
+      try { const u = await resolveProperty({ parcel: unitCand }, { fetch: lookupFetch, now, timeoutMs: 8000 }); if (u.status === 'matched') rulesFrom = u.property; } catch { /* rules then stay not chosen */ }
+      if (run !== S.run) return;
+    }
     try {
-      const c = await runCountyPath(typed.base, { queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
+      const c = await runCountyPath(typed.base, { rulesFrom, queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
       if (c.kind === 'ok') { out = c; S.path = 'county'; }
       else if (c.kind === 'confirm') { out = c; S.path = 'county'; S.countyMatched = c.matchedAddress; }
       else if (c.kind === 'unit') { out = c; S.path = 'county'; }
@@ -503,6 +510,7 @@ els.form.addEventListener('submit', (ev) => {
   resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++;
   // a handed-over parcel number belongs to the address it came with: it is used for that first lookup only
   S.handParcel = S.nextParcel && q === S.nextAddress ? S.nextParcel : null; S.nextParcel = null;
+  S.linkScope = q === S.nextAddress && S.nextScope ? { scope: S.nextScope, unit: S.nextUnit ?? null } : null;
   S.handScope = q === S.nextAddress ? S.nextScope ?? null : null; S.handUnit = S.handScope === 'unit' ? S.nextUnit ?? null : null; S.nextScope = null; S.nextUnit = null;
   renderAll();
   lookup();
@@ -1429,12 +1437,17 @@ function summaryHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
-  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? null : null,
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? null : null, linkScope: S.linkScope ?? null,
     netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
   const text = JSON.stringify(summary, null, 1);
   S.summaryText = text;
+  const cpLink = cityPrettyLink(summary);
   return dKey('feas-summary', 'Summary for other apps (JSON, no personal data)', `<p class="small muted">The same figures as above, in the shape documented in docs/HANDOFF.md, for City Pretty or any other app. It holds the address, the parcel number and the options; nothing about you.</p>
-    <p><button class="btn sm" type="button" data-act="copy-summary" id="copy-summary">Copy the summary</button> <span class="small muted" id="copy-summary-status" role="status"></span></p>
+    <p><button class="btn sm" type="button" data-act="copy-summary" id="copy-summary">Copy the summary</button>
+      <button class="btn sm" type="button" data-act="download-summary" id="download-summary">Download summary (.json)</button>
+      ${cpLink ? `<a class="btn sm" id="open-city-pretty" href="${esc(cpLink)}" target="_blank" rel="noopener">Open in City Pretty</a>` : ''}
+      <span class="small muted" id="copy-summary-status" role="status"></span></p>
+    <p class="small muted">"Open in City Pretty" carries the compact form of this summary in the link's # part (not sent to any server): feasible options, figures, legal status and sources; the full summary is the copied or downloaded one.</p>
     ${summary.reopenLink ? `<p class="small">Link that reopens exactly this parcel${summary.ownershipScope ? ` (${summary.ownershipScope === 'unit' ? 'one unit' : 'the whole property'})` : ''}: <a id="reopen-link" href="${esc(summary.reopenLink)}">${esc(summary.reopenLink)}</a></p>` : ''}
     <pre class="tiny" id="feas-summary-json" data-encoded-length="${encodeSummary(summary).length}" style="max-height:320px;overflow:auto;white-space:pre-wrap">${esc(text)}</pre>`, false, 'panel');
 }
@@ -1941,6 +1954,16 @@ document.addEventListener('click', (ev) => {
     announce(`${factLabel(key)} is back to the looked-up value.`);
     return;
   }
+  if (act === 'download-summary') {
+    const st = document.getElementById('copy-summary-status');
+    try {
+      const url = URL.createObjectURL(new Blob([S.summaryText ?? ''], { type: 'application/json' }));
+      const a = document.createElement('a'); a.href = url; a.download = 'everyspace-summary.json'; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (st) st.textContent = 'Downloaded.';
+    } catch { if (st) st.textContent = 'Could not download: select the text below instead.'; }
+    return;
+  }
   if (act === 'copy-summary') {
     const st = document.getElementById('copy-summary-status');
     navigator.clipboard?.writeText(S.summaryText ?? '').then(() => { if (st) st.textContent = 'Copied.'; }, () => { if (st) st.textContent = 'Could not copy: select the text below instead.'; });
@@ -2094,10 +2117,10 @@ if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
     // also the property key the hand-off summary carries (lac-ain:<AIN>)
     handParcel = parseParcel(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '');
     // what the owner controls, carried by the summary's reopen link: whole property or one unit (and which unit)
-    const sc = String(frag.get('scope') || new URLSearchParams(location.search).get('scope') || '').toLowerCase();
-    S.nextScope = sc === 'whole' || sc === 'unit' ? sc : null;
-    const un = CORE_PARCEL.cleanUnit(frag.get('unit') || new URLSearchParams(location.search).get('unit') || '');
-    S.nextUnit = S.nextScope === 'unit' && un ? un : null;
+    // read strictly by core/url-switches.js (query first, else the fragment); kept in the address bar like the switches
+    const sc = scopeFrom(location.search) ?? scopeFrom(location.hash.replace(/^#/, ''));
+    S.nextScope = sc?.scope ?? null;
+    S.nextUnit = sc?.unit ? CORE_PARCEL.cleanUnit(sc.unit) : null;
   } catch { addr = ''; }
   addr = addr.trim().slice(0, MAX_ADDRESS);
   if (!addr && handParcel) {

@@ -100,3 +100,9 @@ test('a house with its ADU: the main home\'s bedrooms are the record total less 
   assert.equal(leasePrice(lease('entire_home'), p, NOW).priceCents.value, HUD_FMR_LA.monthlyDollars[2] * 100);
   assert.equal(leasePrice(lease('adu'), p, NOW).priceCents.value, HUD_FMR_LA.monthlyDollars[1] * 100);
 });
+
+test('identity: the lot area is the resolver\'s stored outline area; not set for a condominium unit', () => {
+  const base = { key: 'lac-ain:9990001003', parcelId: '9990001003', jurisdiction: { city: 'Los Angeles' }, characteristics: { lotAreaSqft: { value: 7330 }, secondDwelling: { value: null } } };
+  assert.equal(identityAttributes(base, NOW).lot_area_sqft.value, 7330);
+  assert.equal(identityAttributes({ ...base, unit: '4' }, NOW).lot_area_sqft, undefined);
+});

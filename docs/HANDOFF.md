@@ -12,7 +12,9 @@ https://citypretty.github.io/everyspace/estimate/?feasible=1&parcel=<AIN>#addres
 | Part | Required | Meaning |
 |---|---|---|
 | `#address=` (or `?address=`) | yes | The street address, URL-encoded, as the other app shows it (`200 Sample Ave, Los Angeles, CA 90066`). |
-| `parcel=` (query or fragment) | no | The Los Angeles County assessor parcel number (AIN), 10 digits, dashes allowed (`9990-001-001`). |
+| `parcel=` (query or fragment) | no | The Los Angeles County assessor parcel number (AIN), 10 digits, dashes allowed (`9990-001-001`), or the shared property key `lac-ain:<AIN>` (`lac-ain:9990001001`). With no address, the parcel opens at the assessor's own site address. |
+| `scope=` (query or fragment) | no | What the owner controls: `whole` (the whole property) or `unit` (one home in it). Kept in the address bar. Applied once, where the page asks "whole property or one unit?" (a parcel with 2+ homes); echoed in the summary as `ownershipScopeFromLink`. |
+| `unit=` | no | With `scope=unit` only: the unit label (letters, digits, `-`, up to 10 characters). |
 | `feasible=1` | no | Turns on "feasibility before price" (section 3). Off by default. |
 | `listed=insideairbnb` | no | Shows the Inside Airbnb listed-asking-price card. Off by default. |
 
@@ -79,10 +81,29 @@ Field rules:
 - `ownership`: what the owner said they own (`house`, `condo` = one unit in a building, `building` = the whole building, `land`), or null.
 - Each `property` fact keeps its `tag` (`measured`, `estimated`, `owner-confirmed`) and `source`.
 
+Added 2026-12-19 (same schema id; readers ignore fields they do not know):
+
+- `propertyKey`: the shared property identity key `lac-ain:<AIN>` when one assessor parcel matched; null otherwise.
+- `rulesPlace`: `{city, unincorporated, county}`: the local rules applied, from the assessor record's tax-rate city (not the mailing city).
+- `ownershipScope`: `whole` or `unit` (from `ownership`); `unit`: the unit label when one unit; `ownershipScopeFromLink`: `{scope, unit}` as a link said it.
+- `reopenLink`: an estimator link that opens exactly this parcel with the same scope (`?feasible=1&parcel=lac-ain:<AIN>&scope=…#address=…`).
+- per option: `priceBasis` (`default assumption` = no reusable local price source found, `listed asking price`, `area rent` (HUD FMR), `commercial comparison`, `owner`), and `priceRange.kind`, `priceRange.source`, `priceRange.sourceUrl`. An area rent has `lowCents`/`highCents` null (the source publishes one figure) and `grossAtPrice`.
+
+### 2b. The compact form (formVersion 2) for links
+
+The full summary is now longer than a link may carry (the 16,000-character `#es=` limit both apps apply). `compactSummary(full)` gives the form a
+link carries: the same `schema` id, plus `"form": "compact"` and `"formVersion": 2`. It keeps the identity fields, `realisticNet`,
+`grossPotential`, and per option `id`, `label`, `stay`, `feasible`, `legal` (`status` and a short `text`), `physical.status`, gross and net,
+`priceBasis`, `priceRange` (`kind`, `lowCents`, `highCents`, `per`), `conflictsWith`, `confidence`, and `sourceIds` pointing into one
+`sourceTable` (`{"s1": "https://…"}`; `sources` lists the same URLs once). Per-option `sources` is an empty list. It drops assumption prose,
+adjustments, caveats and cost lists. If it is still over the limit, options that are neither feasible nor in the realistic net are dropped
+(`optionsLeftOut` counts them), then the legal-status text. "Open in City Pretty" on the page opens
+`https://city-pretty-phi.vercel.app/#es=<compact>`; "Copy the summary" and "Download summary (.json)" give the full form.
+
 ### Passing it in a link
 
 `encodeSummary(summary)` gives URL-safe text (base64url of the UTF-8 JSON); `decodeSummary(text)` reads it back strictly (wrong schema, not
-JSON or over 40,000 characters gives `null`). Suggested shape for the receiving app: `https://<receiving app>/…#es=<encoded summary>`.
+JSON or over 16,000 characters gives `null`); put the compact form in a link. Suggested shape for the receiving app: `https://<receiving app>/…#es=<encoded summary>`.
 Put it in the fragment (`#`), never the query (`?`), so it is not sent to any server. City Pretty does not read it yet.
 
 ## 3. The feasibility switch (`?feasible=1`)

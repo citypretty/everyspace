@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { keptSearch, switchOn, SWITCHES } from '../url-switches.js';
 import { typedCity, matchedCity, cityConflict, outsideAreaText } from '../place-check.js';
-import { buildSummary, encodeSummary, decodeSummary, SUMMARY_SCHEMA, MAX_SUMMARY_CHARS } from '../handoff-summary.js';
+import { buildSummary, encodeSummary, decodeSummary, compactSummary, SUMMARY_SCHEMA, MAX_SUMMARY_CHARS } from '../handoff-summary.js';
 import { legalIncomeView } from '../legal-income.js';
 
 test('switches: only known switches with their exact value survive; the address and every number are dropped', () => {
@@ -92,10 +92,12 @@ test('summary carries no personal data and survives the link encoding', () => {
   const s = summaryFor(HOUSE);
   const text = JSON.stringify(s);
   assert.doesNotMatch(text, /@|owner_?name|email|phone|listing_?url|airbnb\.com\/rooms|token/i);
-  const enc = encodeSummary(s);
+  // a link carries the compact form (the full one is copied or downloaded)
+  const enc = encodeSummary(compactSummary(s));
   assert.match(enc, /^[A-Za-z0-9_-]+$/);
   assert.ok(enc.length < MAX_SUMMARY_CHARS);
-  assert.deepEqual(decodeSummary(enc), s);
+  assert.deepEqual(decodeSummary(enc), compactSummary(s));
+  assert.doesNotMatch(JSON.stringify(compactSummary(s)), /@|owner_?name|email|phone|listing_?url|airbnb\.com\/rooms|token/i);
   assert.equal(decodeSummary('not json!'), null);
   assert.equal(decodeSummary(encodeSummary({ schema: 'other', options: [] })), null);
   assert.equal(decodeSummary('A'.repeat(MAX_SUMMARY_CHARS + 1)), null);
@@ -119,4 +121,38 @@ test('hand-off: property key, ownership scope, reopen link and each option\'s pr
   assert.equal(reopenLink({ propertyKey: null, address: 'x', scope: null }), null);
   assert.equal(new URL(reopenLink({ propertyKey: 'lac-ain:9990001002', address: '2 Test St', scope: 'unit', unit: '4' })).searchParams.get('unit'), '4');
   assert.equal(buildSummary({ profile: HOUSE, address: 'x', residence: 'yes', feasibility: v.main.feasibility, ranking: [], opps: [], now: NOW }).reopenLink, null);
+});
+
+test('url: scope and unit are kept only in their exact forms and read back strictly', async () => {
+  const { scopeFrom } = await import('../url-switches.js');
+  assert.equal(keptSearch('?feasible=1&scope=unit&unit=4B&price=9'), '?feasible=1&scope=unit&unit=4B');
+  assert.equal(keptSearch('?scope=whole&unit=4'), '?scope=whole');
+  assert.equal(keptSearch('?scope=all'), '');
+  assert.equal(keptSearch('?scope=unit&unit=<x>'), '?scope=unit');
+  assert.equal(keptSearch('?scope=unit&scope=whole'), '');
+  assert.deepEqual(scopeFrom('scope=unit&unit=12'), { scope: 'unit', unit: '12' });
+  assert.equal(scopeFrom('feasible=1'), null);
+});
+
+test('compact summary: same schema, fits the 16,000-character link, sources by id in one table; City Pretty link', async () => {
+  const { compactSummary, cityPrettyLink, COMPACT_FORM_VERSION } = await import('../handoff-summary.js');
+  const withKey = { attributes: { ...HOUSE.attributes, property_key: { ...SV('lac-ain:9990001001'), hidden: true } }, history: {} };
+  const v = legalIncomeView(withKey, { now: NOW, view: 'house', feasibility: {} });
+  const full = buildSummary({ profile: withKey, address: '1 Test St, Los Angeles, CA 90066', residence: 'yes', feasibility: v.main.feasibility, ranking: v.main.ranking, opps: v.main.opps, now: NOW, ownership: 'house', linkScope: { scope: 'whole', unit: null } });
+  // make it big: long prose on every option, as the live page has
+  for (const o of full.options) { o.assumptions = o.assumptions.map((x) => ({ ...x, source: 'x'.repeat(900) })); o.sources = [...o.sources, 'https://example.org/a', 'https://example.org/b']; }
+  assert.ok(encodeSummary(full).length > MAX_SUMMARY_CHARS, 'the full form is over the link limit in this test');
+  const c = compactSummary(full);
+  assert.equal(c.schema, SUMMARY_SCHEMA);
+  assert.equal(c.form, 'compact');
+  assert.equal(c.formVersion, COMPACT_FORM_VERSION);
+  assert.ok(encodeSummary(c).length <= MAX_SUMMARY_CHARS);
+  assert.deepEqual(decodeSummary(encodeSummary(c)).options.map((o) => o.id), c.options.map((o) => o.id));
+  for (const o of c.options) for (const id of o.sourceIds) assert.match(c.sourceTable[id], /^https:\/\//);
+  assert.equal(c.propertyKey, 'lac-ain:9990001001');
+  assert.deepEqual(c.ownershipScopeFromLink, { scope: 'whole', unit: null });
+  assert.equal(c.options.every((o) => !('assumptions' in o)), true);
+  const link = cityPrettyLink(full);
+  assert.match(link, /^https:\/\/city-pretty-phi\.vercel\.app\/#es=[A-Za-z0-9_-]+$/);
+  assert.equal(MAX_SUMMARY_CHARS, 16000);
 });

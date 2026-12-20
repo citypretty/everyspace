@@ -191,10 +191,12 @@ test('an address with several homes: needsUnit; a second call with the unit retu
   // a unit typed in the address works the same way
   const typed = await scanProperty('7700 Sample Ct Apt 18, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW });
   assert.deepEqual(typed.facts, c.facts); assert.equal(typed.type, 'condo');
-  // "the whole building" instead: the estimator's county path asks the county for the summed record; on this fixture that record has no parcel
-  // number, so the county path hands over to the older path (Nominatim, which knows nothing here): a plain answer, nothing invented, no unit question
+  // "the whole building" instead: the estimator's county path asks the county for the summed record (no single parcel number)
   const whole = await scanProperty(CONDO, { fetch: world('condo'), now: NOW, ownerType: 'building' });
-  assert.equal(whole.needsUnit, null); assert.equal(whole.ok, false); assert.deepEqual(whole.facts, []); assert.deepEqual(whole.ideas, []);
+  // defect D7 fixed: the whole building is the unit records added up on the shared lot (it used to hand over to the older path and come back empty)
+  assert.equal(whole.needsUnit, null); assert.equal(whole.ok, true); assert.equal(whole.type, 'building');
+  const wf = Object.fromEntries(whole.facts.map((x) => [x.key, x.value]));
+  assert.ok(wf.living_area_sqft > 980 && wf.bedrooms > 1, 'sums of the unit records, not one unit');
 });
 
 test('ownerType: what the owner says they own decides the type', async () => {

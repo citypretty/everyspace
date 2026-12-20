@@ -30,6 +30,11 @@ export function identityAttributes(property, now) {
     : `assessor record: tax-rate city ${j.city ?? 'not given'}${j.postalCity && j.city && j.postalCity !== j.city ? ` (postal city ${j.postalCity})` : ''}`,
   note: 'The city whose rules apply is the incorporated city on the assessor record, not the name in the mailing address.' }));
   out.property_key = { ...sourced(property.key, meta(0.95, { method: 'property-identity/1: one assessor parcel at exactly this address' })), hidden: true }; // carried in the summary, not listed as a fact
+  // the lot area every app shows for this parcel: the shared resolver's value (the county's stored outline area, Shape.STArea()), not an
+  // area re-measured from the outline here; a condominium unit's lot is the shared lot, so it is not set for one
+  const lot = property.characteristics?.lotAreaSqft?.value;
+  if (!property.unit && typeof lot === 'number' && lot > 0) out.lot_area_sqft = sourced(lot, meta(0.9, { unit: 'sqft', method: "the county's stored parcel outline area (Shape.STArea()), the shared property identity's value",
+    note: "The county's stored outline area, not the deeded lot size." }));
   const sd = property.characteristics?.secondDwelling;
   if (sd?.value) {
     out.adu_present = sourced(true, { tag: 'estimated', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: SECOND_DWELLING_CONFIDENCE,

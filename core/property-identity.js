@@ -119,7 +119,8 @@ export function parseTyped(address) {
     if (z) { zip = zip ?? z[1]; seg = seg.slice(0, z.index).trim(); }
     if (!seg) continue;
     const st = /^(.*?)\s*\b(CALIFORNIA|[A-Z]{2})$/.exec(seg);
-    if (st && (st[2] === 'CALIFORNIA' || STATES.has(st[2])) && state === null && (st[1] || i === rest.length - 1)) {
+    // a state on its own is read as the state only when nothing but a ZIP or the country follows it ("…, CA, 90001" as the county writes it)
+    if (st && (st[2] === 'CALIFORNIA' || STATES.has(st[2])) && state === null && city === null && (st[1] || rest.slice(i + 1).every((x) => /^(\d{5}(-\d{4})?|USA|US|UNITED STATES)$/i.test(x.trim())))) {
       state = st[2] === 'CALIFORNIA' ? 'CA' : st[2];
       seg = st[1].trim();
       if (!seg) continue;
@@ -235,6 +236,30 @@ export function jurisdictionOf(rec) {
   const uninc = trc === 'UNINCORPORATED';
   return { city: !trc || uninc ? null : title(trc), unincorporated: uninc, postalCity: title(cityOfRecord(rec.SitusCity)) || null, zip: String(rec.SitusZIP ?? '').slice(0, 5) || null,
     county: COVERAGE.county, countyFips: COVERAGE.countyFips, state: 'CA', basis: 'TaxRateCity on the assessor record (the incorporated city whose taxes apply), not the postal city' };
+}
+
+/**
+ * Is a typed place (a complete ZIP, or a complete city name) in the area covered? Asked before any address suggestion is offered, so
+ * an address in another county says so instead of offering a same-numbered street inside Los Angeles County (baseline rerun D2).
+ * Returns {inside:false, reason} only when the parcel layer has no parcel with that ZIP or city; {inside:true} when it has; null when
+ * nothing complete was typed or the service did not answer (nothing is said then).
+ * @param {{zip?:string|null, city?:string|null}} place @param {{fetch?:any, now?:string, timeoutMs?:number}} deps
+ * @returns {Promise<{inside:boolean, reason?:string}|null>}
+ */
+export async function placeInCoverage(place, deps = {}) {
+  const zip = /^\d{5}$/.test(String(place?.zip ?? '')) ? String(place.zip) : null;
+  const city = place?.city && /^[A-Z][A-Z ]{1,40}$/.test(upper(place.city)) ? upper(place.city) : null;
+  if (!zip && !city) return null;
+  const where = zip ? `SitusZIP LIKE '${zip}%'` : `SitusCity LIKE '${city} %' OR SitusCity='${city}' OR TaxRateCity='${city}'`;
+  // outFields is ignored by a count; it is sent so the request has the same shape as every other identity request
+  const url = `${PARCEL_SERVICE.url}?${qs({ where, returnCountOnly: 'true', outFields: OUT_FIELDS, f: 'json' })}`;
+  try {
+    const r = await callJson(url, { ...deps, fetch: deps.fetch });
+    if (!r.ok || r.json?.error || !Number.isFinite(Number(r.json?.count))) return null;
+    if (Number(r.json.count) > 0) return { inside: true };
+    return { inside: false, reason: zip ? `No Los Angeles County parcel has the ZIP ${zip}: it is outside the area covered (Los Angeles County only), so no address is suggested.`
+      : `${title(city)} is not a place name on any Los Angeles County parcel: it is outside the area covered (Los Angeles County only), so no address is suggested.` };
+  } catch { return null; }
 }
 
 /**

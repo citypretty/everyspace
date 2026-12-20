@@ -5,7 +5,7 @@
 // The property screen appears as soon as the address and the parcel records are in; building-derived values and the
 // optional map extras fill in afterwards without moving focus or replacing anything the owner typed.
 import { runCountyPath, runOlderPath, sessionFetch, mergeProfile } from './county-path.js';
-import { attachAddressSuggest, getPickedLocation, setPickedLocation } from './address-suggest.js';
+import { attachAddressSuggest, getPickedLocation, setPickedLocation, getPickedDifference } from './address-suggest.js';
 import { createProfile } from '../core/profile.js';
 import { unavailable as unavailableValue } from '../core/provenance.js';
 import { confidenceLabel } from '../core/provenance.js';
@@ -30,7 +30,7 @@ import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
 import { buildSummary, cityPrettyLink, encodeSummary, ownChoiceForScope } from '../core/handoff-summary.js';
-import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped } from '../core/property-identity.js';
+import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
 import { agreedRulesFrom } from '../core/identity-profile.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
@@ -481,7 +481,7 @@ function resetSession() {
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
-  S.path = ''; S.countyMatched = ''; S.picked = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
+  S.path = ''; S.countyMatched = ''; S.picked = null; S.pickedDiff = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
 }
@@ -520,7 +520,7 @@ els.form.addEventListener('submit', (ev) => {
   if (!q) { announce('Please type an address first.', true); els.input.focus(); return; }
   if (!canRestart()) return;
   if (S.address && q.toLowerCase() !== String(S.address).toLowerCase()) { els.listing.value = ''; showListingStatus(); } // a link belongs to one property
-  resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++;
+  resetSession(); S.address = q; S.picked = getPickedLocation(q); S.pickedDiff = getPickedDifference(q); S.run++;
   // a handed-over parcel number belongs to the address it came with: it is used for that first lookup only
   S.handParcel = S.nextParcel && q === S.nextAddress ? S.nextParcel : null; S.nextParcel = null;
   S.linkScope = q === S.nextAddress && S.nextScope ? { scope: S.nextScope, unit: S.nextUnit ?? null } : null;
@@ -914,7 +914,9 @@ function identityLineHtml() {
   if (!id || id.status !== 'matched' || !id.property) return '';
   const j = id.property.jurisdiction;
   const rulesOf = j.unincorporated ? 'unincorporated Los Angeles County' : j.city ? `the City of ${j.city}` : 'not known';
-  return `<div class="small muted" id="identity-line"><p>One county parcel matches this address exactly (key ${esc(id.property.key)}). Local rules: ${esc(rulesOf)}${j.postalCity && j.city && j.postalCity !== j.city ? ` (the mailing city is ${esc(j.postalCity)})` : ''}, from the assessor record.</p>
+  const pd = S.pickedDiff;
+  const chosen = pd ? `<p class="identity-note" id="picked-differs" role="note"><strong>This is not the address you typed.</strong> You chose a suggested address (another ${esc(pd.differsBy.join(', '))}); you typed “${esc(pd.typed)}”. Check that this is your property.</p>` : '';
+  return `<div class="small muted" id="identity-line">${chosen}<p>One county parcel matches this address exactly (key ${esc(id.property.key)}). Local rules: ${esc(rulesOf)}${j.postalCity && j.city && j.postalCity !== j.city ? ` (the mailing city is ${esc(j.postalCity)})` : ''}, from the assessor record.</p>
     ${id.notes.map((n) => `<p class="identity-note">${esc(n)}</p>`).join('')}</div>`;
 }
 function profileHtml() {
@@ -2122,7 +2124,7 @@ document.addEventListener('toggle', (ev) => {
 // The property is not saved, so arriving at #earn (a reload, a bookmark) has no property to show: start on page 1.
 try { if (location.hash === '#earn') history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
 renderAll();
-attachAddressSuggest(els.input);
+attachAddressSuggest(els.input, { coverage: (place) => placeInCoverage(place, { fetch: lookupFetch, now: nowIso(), timeoutMs: 4000 }) });
 
 // Firefox can restore the previous address on reload even though the estimate has been cleared.
 if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {

@@ -149,6 +149,9 @@ label.f:has(+ .suggest-wrap) { margin-bottom: 5px; }
 .suggest-wrap input { display: block; width: 100%; }
 .suggest-list { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); max-height: 60vh; overflow-y: auto; }
 .suggest-list[hidden] { display: none; }
+.suggest-list li .sug-diff { display: block; font-size: 13px; font-weight: 600; color: var(--warn); }
+.suggest-note { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft); color: var(--ink); }
+.suggest-note[hidden] { display: none; }
 .suggest-list li { padding: 9px 10px; border-radius: 8px; cursor: pointer; font-size: 15px; line-height: 1.35; overflow-wrap: anywhere; }
 .suggest-list li:hover, .suggest-list li.active { background: var(--accent-soft); }
 .suggest-list li.active { outline: 2px solid var(--accent); outline-offset: -2px; }

@@ -40,8 +40,9 @@ let checkMode = null; // ({street, n}) => {status, body, delay}
 const candidate = (address, score = 100) => ({ address, score, location: { x: -118.3, y: 34.1 }, attributes: {} });
 const defaultSuggest = ({ q }) => ({ status: 200, delay: 0, body: { suggestions: [1, 2, 3, 4, 5].map((i) => ({ text: `${q} #${i}, Los Angeles, CA`, magicKey: `k${i}`, isCollection: false })) } });
 
-async function scenario(name, url, fn, { viewport = { width: 1280, height: 900 }, allowConsole = null, mode = null, photon = null, check = null } = {}) {
-  const ctx = await browser.newContext({ viewport });
+async function scenario(name, url, fn, { viewport = { width: 1280, height: 900 }, allowConsole = null, mode = null, photon = null, check = null, layer = null } = {}) {
+  // layer: the county parcel layer's answer (the place check before suggestions); without it the layer is answered 'unavailable'
+  const ctx = await browser.newContext({ viewport, ...(layer ? { identity: true } : {}) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(15000);
   const rec = { photonLive: 0, photonMax: 0, external: [], other: [], photon: [], suggests: [], checks: [], live: 0, maxLive: 0, failed: 0, consoleErrors: [], pageErrors: [] };
@@ -60,6 +61,10 @@ async function scenario(name, url, fn, { viewport = { width: 1280, height: 900 }
     const u = route.request().url();
     if (u.startsWith(ORIGIN) || u.startsWith('data:')) return route.continue();
     const parsed = new URL(u);
+    if (layer && parsed.hostname === 'public.gis.lacounty.gov' && u.includes('/LACounty_Parcel/MapServer/0/query')) {
+      rec.layer = [...(rec.layer ?? []), parsed.searchParams.get('where') ?? ''];
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(layer(parsed.searchParams)) });
+    }
     if (parsed.hostname === 'public.gis.lacounty.gov' && u.includes('CAMS_Locator/GeocodeServer/suggest')) {
       const q = parsed.searchParams.get('text') ?? '';
       rec.suggests.push({ q, at: Date.now(), max: parsed.searchParams.get('maxSuggestions') });
@@ -361,7 +366,7 @@ for (const [label, url] of PAGES) {
   await scenario(`${label}: Photon answers only after the county has nothing; US addresses with a number only; the county is not asked for another state`, url, async (page, rec) => {
     await typeSlow(page, '121 N LaSalle St, Chicago, IL');
     await page.waitForSelector('[role="option"]');
-    assert.deepEqual(await opts(page).allInnerTexts(), ['121 North LaSalle Street, Chicago, IL 60602', '1211 North LaSalle Drive, Chicago, IL 60610'], 'Canadian and street-less results are dropped');
+    assert.deepEqual(await opts(page).allInnerTexts(), ['121 North LaSalle Street, Chicago, IL 60602', '1211 North LaSalle Drive, Chicago, IL 60610\nNot the address you typed: another house number, street type'], 'Canadian and street-less results are dropped; the one that is not the typed address says so');
     assert.equal(rec.suggests.length, 0, 'text that names Illinois never goes to the county service');
     assert.ok(rec.photon.length >= 1);
     assert.ok(rec.photon.every((x) => x.q.length >= 4), 'no Photon request under 4 characters');
@@ -501,6 +506,34 @@ for (const [label, url] of PAGES) {
     assert.equal(await page.inputValue('#address'), '200 N Spring St, Los Angeles, CA #7');
   }, { mode: ({ q }) => ({ status: 200, delay: 0, body: { suggestions: [{ text: `${q}, Los Angeles, CA`, magicKey: 'k1' }] } }), allowConsole: /Failed to load resource/ });
 }
+
+// ---- baseline rerun D2: a place outside the area covered says so first; another street is never shown as the typed address --------
+// fictional places: "Otherton" has no parcel in the county layer; the county suggest service answers a same-numbered street elsewhere
+const outsideLayer = (p) => ({ count: /OTHERTON|92999/.test(p.get('where') ?? '') ? 0 : 5 });
+const elsewhere = () => ({ status: 200, delay: 0, body: { suggestions: [{ text: '3300 Sample St, Sampleville, CA, 90001', magicKey: 'k1' }] } });
+for (const [label, url] of PAGES) {
+  await scenario(`${label}: an address in a city outside the county says so, and no same-numbered street elsewhere is offered (D2)`, url, async (page, rec) => {
+    await typeSlow(page, '3300 W Example Ave, Otherton, CA', 5);
+    await page.waitForSelector('.suggest-note:not([hidden])');
+    assert.match(await page.locator('.suggest-note').innerText(), /Otherton is not a place name on any Los Angeles County parcel.*no address is suggested/);
+    assert.equal(await opts(page).count(), 0, 'no suggestion shown');
+    assert.ok((rec.layer ?? []).some((w) => /OTHERTON/.test(w)), 'the county layer was asked about the place');
+  }, { mode: elsewhere, layer: outsideLayer });
+  await scenario(`${label}: a suggestion on another street is labelled as not the typed address (D2)`, url, async (page) => {
+    await typeSlow(page, '3300 W Example Ave', 5);
+    await page.waitForSelector('[role="option"]');
+    assert.match(await opts(page).first().innerText(), /Not the address you typed: another street/);
+  }, { mode: elsewhere, layer: outsideLayer });
+}
+await scenario('estimator: choosing a suggestion that is not the typed address says so above the property (D2)', `${ORIGIN}/estimate/`, async (page) => {
+  await typeSlow(page, '3300 W Example Ave', 5);
+  await page.waitForSelector('[role="option"]');
+  await page.locator('#address').press('ArrowDown');
+  await page.locator('#address').press('Enter');
+  assert.equal(await page.inputValue('#address'), '3300 Sample St, Sampleville, CA, 90001');
+  const diff = await page.evaluate(async () => (await import('/estimate/address-suggest.js')).getPickedDifference('3300 Sample St, Sampleville, CA, 90001'));
+  assert.deepEqual(diff, { typed: '3300 W Example Ave', chosen: '3300 Sample St, Sampleville, CA, 90001', differsBy: ['street'] });
+}, { mode: elsewhere, layer: outsideLayer });
 
 await browser.close();
 server.close();

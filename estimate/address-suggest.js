@@ -12,6 +12,60 @@
 // export) are asked after the registered ones.
 
 import { parseUnit, withUnit, sameAddress } from './unit-adapter.js';
+import { parseTyped } from '../core/property-identity.js';
+
+/**
+ * How a suggestion differs from what was typed (baseline rerun D2): the house number, the street, its direction or type, the city or
+ * the ZIP. Only what the visitor has typed is compared; the last word typed may be unfinished, so it is compared as the start of a word.
+ * [] when nothing typed disagrees (or too little was typed to tell).
+ * @param {string} typed @param {string} suggestion @returns {string[]}
+ */
+export function suggestionDiffers(typed, suggestion) {
+  const raw = String(typed ?? '').trim();
+  const T = parseTyped(raw), S = parseTyped(String(suggestion ?? ''));
+  if (!T.ok || !S.ok) return [];
+  const d = [];
+  if (T.houseNo !== S.houseNo) d.push('house number');
+  const endsInStreet = !raw.includes(','); // the street is still being typed: its last word may be unfinished
+  const tw = T.core, sw = S.core;
+  const streetOk = tw.length <= sw.length + (S.suffix ? 1 : 0) && tw.every((w, i) => {
+    const target = i < sw.length ? sw[i] : S.suffix ?? '';
+    return i === tw.length - 1 && endsInStreet && !T.suffix ? target.startsWith(w) : w === target;
+  });
+  if (!streetOk) d.push('street');
+  else if (T.suffix && S.suffix && T.suffix !== S.suffix) d.push('street type');
+  if (T.dir && S.dir && T.dir !== S.dir) d.push('direction');
+  const lastPart = raw.split(',').length - 1;
+  if (T.city && S.city && !(lastPart === 1 && !T.state && !T.zip ? S.city.startsWith(T.city) : S.city === T.city)) d.push('city');
+  if (T.zip && S.zip && T.zip !== S.zip) d.push('ZIP');
+  return d;
+}
+
+/**
+ * The place typed, when it is complete enough to check: a five-digit ZIP, or a city followed by a comma, a state or a ZIP.
+ * @param {string} typed @returns {{zip:string|null, city:string|null}|null}
+ */
+export function completePlace(typed) {
+  const raw = String(typed ?? '').trim();
+  const T = parseTyped(raw);
+  if (!T.ok) return null;
+  if (T.state && T.state !== 'CA') return null; // another state has its own nationwide lookup and suggestions (Photon): not asked here
+  if (T.zip) return { zip: T.zip, city: null };
+  const parts = raw.split(',').map((x) => x.trim());
+  if (T.city && (parts.length >= 3 || T.state)) return { zip: null, city: T.city };
+  return null;
+}
+
+/** What a suggestion that is not the typed address was chosen over: the typed text and how they differ. Session memory only. */
+let pickedDiff = null;
+/**
+ * When `text` is the suggestion last chosen and it differed from what had been typed: {typed, chosen, differsBy}; else null.
+ * @param {string} text
+ */
+export function getPickedDifference(text) {
+  return pickedDiff && typeof text === 'string' && (pickedDiff.chosen === text.trim() || sameAddress(parseUnit(text).base, pickedDiff.chosen)) ? { ...pickedDiff } : null;
+}
+
 
 export const MIN_CHARS = 3;
 export const DEBOUNCE_MS = 150;
@@ -220,7 +274,7 @@ let uid = 0;
 
 /**
  * @param {HTMLInputElement} input   a text input inside a positioned wrapper (`.suggest-wrap`)
- * @param {{sources?:Array<{id?:string, suggest:Function, appliesTo?:Function}>, debounceMs?:number, minChars?:number, maxItems?:number, onChoose?:(text:string)=>void}} [opts]
+ * @param {{sources?:Array<{id?:string, suggest:Function, appliesTo?:Function}>, debounceMs?:number, minChars?:number, maxItems?:number, onChoose?:(text:string)=>void, coverage?:(place:{zip:string|null, city:string|null})=>Promise<{inside:boolean, reason?:string}|null>}} [opts]
  *   `onChoose(text)` is called after a suggestion has filled the field (the Host Console uses it to fill the city).
  */
 export function attachAddressSuggest(input, opts = {}) {
@@ -234,7 +288,12 @@ export function attachAddressSuggest(input, opts = {}) {
   list.id = `${id}-list`; list.className = 'suggest-list'; list.setAttribute('role', 'listbox'); list.setAttribute('aria-label', 'Address suggestions'); list.hidden = true;
   const live = document.createElement('div');
   live.className = 'sr-only'; live.setAttribute('role', 'status'); live.setAttribute('aria-live', 'polite');
-  wrap.append(list, live);
+  const note = document.createElement('p');
+  note.id = `${id}-note`; note.className = 'suggest-note small'; note.setAttribute('role', 'status'); note.hidden = true;
+  wrap.append(list, live, note);
+  /** @type {Map<string, Promise<any>>} */
+  const placeChecks = new Map();
+  const showNote = (msg) => { note.textContent = msg ?? ''; note.hidden = !msg; };
   input.dataset.suggest = 'on';
   input.setAttribute('role', 'combobox');
   input.setAttribute('aria-autocomplete', 'list');
@@ -261,6 +320,9 @@ export function attachAddressSuggest(input, opts = {}) {
   const choose = (i) => {
     const t = items[i];
     if (typeof t !== 'string') return;
+    const typedNow = parseUnit(input.value).base.trim();
+    const differsBy = suggestionDiffers(typedNow, t);
+    pickedDiff = differsBy.length ? { typed: typedNow, chosen: t, differsBy } : null;
     input.value = withUnit(t, parseUnit(input.value).designator); // programmatic: fires no `input` event, so no new request and no submit; a unit the owner typed stays
     picked = located.get(t) ?? null; // a source that returned coordinates lets the lookup skip geocoding
     cancel(); close(); live.textContent = '';
@@ -272,6 +334,15 @@ export function attachAddressSuggest(input, opts = {}) {
       const li = document.createElement('li');
       li.id = `${id}-o${i}`; li.setAttribute('role', 'option'); li.setAttribute('aria-selected', 'false');
       highlight(li, t, typed);
+      // a suggestion that is not what was typed says so, in words, before it can be chosen (never presented as the typed address)
+      const diff = suggestionDiffers(typed, t);
+      if (diff.length) {
+        const tag = document.createElement('span');
+        tag.className = 'sug-diff';
+        tag.textContent = ` Not the address you typed: another ${diff.join(', ')}`;
+        li.append(tag);
+        li.dataset.differs = diff.join(',');
+      }
       li.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the field
       li.addEventListener('click', () => { choose(i); input.focus(); });
       list.append(li);
@@ -294,6 +365,7 @@ export function attachAddressSuggest(input, opts = {}) {
   input.addEventListener('input', () => {
     cancel();
     want = { active: false, choose: false };
+    showNote(null);
     // the suggestions are asked for the address without its unit ("123 Main St Apt 4" asks for "123 Main St"); a chosen address stays chosen when only a unit is added
     const pu = parseUnit(input.value);
     if (!(picked && pu.unit && sameAddress(pu.base, picked.text))) picked = null;
@@ -307,6 +379,15 @@ export function attachAddressSuggest(input, opts = {}) {
       timer = null;
       if (mine !== seq) return;
       ctl = new AbortController();
+      // an address whose ZIP or city is not in the area covered says so before (and instead of) any suggestion (baseline rerun D2)
+      const place = opts.coverage ? completePlace(text) : null;
+      if (place) {
+        const k = `${place.zip ?? ''}|${place.city ?? ''}`;
+        if (!placeChecks.has(k)) placeChecks.set(k, Promise.resolve(opts.coverage(place)).catch(() => null));
+        const c = await placeChecks.get(k);
+        if (mine !== seq) return;
+        if (c && c.inside === false) { ctl = null; close(); showNote(c.reason); live.textContent = c.reason; return; }
+      }
       const found = await suggestFor(text, ctl.signal, opts.sources);
       if (mine !== seq || found === null) return;
       ctl = null;

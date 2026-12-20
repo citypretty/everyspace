@@ -124,3 +124,17 @@ test('askingFor: the finest cell published: a cell missing in the nearest neighb
   const T3 = { ...T, cells: { ...T.cells, Far: { entire: { 3: [9, 210, 260, 320, 2, 210] } } } };
   assert.equal(askingFor({ categoryKey: 'entire_home', bedrooms: 3, lat: a.lat, lng: a.lng }, T3, C, distanceM).level, 'area');
 });
+
+test('review #7: an ADU is compared with guesthouse listings of its own bedroom count; unknown bedrooms say they were taken as one', () => {
+  const hw = centres.Hollywood;
+  const two = askingFor({ categoryKey: 'adu', bedrooms: 2, lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM);
+  assert.match(two.group, /2 bedrooms/);
+  const area2 = ASKING_PRICES_LA.cells['*'].guesthouse['2'];
+  if (two.level === 'area') assert.equal(two.median, area2[2]);
+  const zero = askingFor({ categoryKey: 'adu', bedrooms: 0, lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM);
+  assert.match(zero.group, /studio/);
+  const unknown = askingFor({ categoryKey: 'adu', bedrooms: null, lat: hw.lat, lng: hw.lng }, ASKING_PRICES_LA, centres, distanceM);
+  assert.match(unknown.group, /1 bedroom/);
+  assert.match(unknown.aduCaveat, /bedrooms are not on file/);
+  assert.doesNotMatch(two.aduCaveat, /bedrooms are not on file/);
+});

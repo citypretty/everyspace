@@ -126,7 +126,7 @@ export const ACCOMMODATION = Object.freeze({
   entire_home: { room: 'entire', bedrooms: 'property', what: 'entire homes' },
   apartment_unit: { room: 'entire', bedrooms: 'property', what: 'entire homes and apartments' },
   // no ADU field in the data: compared with listings whose HOST called them a guesthouse or guest suite (GUESTHOUSE_TYPES), with ADU_CAVEAT
-  adu: { room: 'guesthouse', bedrooms: 1, what: 'listings called "Entire guesthouse" or "Entire guest suite" by their hosts' },
+  adu: { room: 'guesthouse', bedrooms: 'own', what: 'listings called "Entire guesthouse" or "Entire guest suite" by their hosts' },
   private_room: { room: 'private', bedrooms: 1, what: 'private rooms' },
 });
 export const NEIGHBOURHOOD_REACH_KM = 5;
@@ -148,7 +148,9 @@ export function askingFor(q, table, centres, distanceM) {
   if (!rule || !table?.cells) return null;
   const { lat, lng } = q;
   if (typeof lat !== 'number' || typeof lng !== 'number' || !Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  const b = rule.bedrooms === 'property' ? q.bedrooms : rule.bedrooms;
+  // an ADU is matched by its own bedrooms (review #7); when they are not on file it is compared with 1-bedroom listings, and says so
+  const aduGuess = rule.bedrooms === 'own' && !(typeof q.bedrooms === 'number' && Number.isInteger(q.bedrooms));
+  const b = rule.bedrooms === 'property' ? q.bedrooms : rule.bedrooms === 'own' ? (aduGuess ? 1 : q.bedrooms) : rule.bedrooms;
   if (typeof b !== 'number' || !Number.isInteger(b) || b < 0 || b > 8) return null;
   const beds = b >= 5 ? '5+' : String(b);
   /** @type {Array<{name: string, km: number}>} */ const near = [];
@@ -178,7 +180,7 @@ export function askingFor(q, table, centres, distanceM) {
     attribution: ATTRIBUTION.replace('{snapshot}', table.snapshot),
     caveat: NOT_EARNINGS,
     stay: table.stay ?? 'short',
-    ...(q.categoryKey === 'adu' ? { aduCaveat: ADU_CAVEAT } : {}),
+    ...(q.categoryKey === 'adu' ? { aduCaveat: aduGuess ? `${ADU_CAVEAT} Its bedrooms are not on file: compared with 1-bedroom listings.` : ADU_CAVEAT } : {}),
     ...(table.stay === 'monthly' ? { monthlyCaveat: MONTHLY_CAVEAT } : {}),
   };
 }

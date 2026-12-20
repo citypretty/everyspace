@@ -1493,15 +1493,15 @@ function summaryHtml(view) {
 async function loadDemand() {
   // listed asking prices feed the feasibility estimates (both on by default; ?listed=0 or ?feasible=0 turns this off)
   if (!(listedPricesOn() && feasibleOn()) || S.path !== 'county' || !S.profile) return;
-  const at = S.profile.attributes;
-  const here = hasValue(at.location) ? at.location.value : null;
   const view = viewNow().view;
-  const key = `${here?.lat},${here?.lng},${hasValue(at.bedrooms) ? at.bedrooms.value : ''},${at.bedrooms?.tag ?? ''},${hasValue(at.units) ? at.units.value : ''},${view},${hasValue(at.adu_bedrooms) ? at.adu_bedrooms.value : ''}`;
+  // everything the asking inputs read, the ADU on file included (review #11): core/asking-inputs.js askingKey
+  let ai;
+  try { ai = await import('../core/asking-inputs.js'); } catch { return; }
+  const key = ai.askingKey(S.profile, view);
   if (S.demandFor === key) return;
   S.demandFor = key;
   try {
     // the same rule as the Host Console quick scan (core/asking-inputs.js)
-    const ai = await import('../core/asking-inputs.js');
     const { asking, demand } = ai.askingInputs(S.profile, { view }, await ai.loadAskingLib());
     if (S.demandFor !== key) return;
     S.demand = demand;

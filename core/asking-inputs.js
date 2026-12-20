@@ -30,7 +30,8 @@ export function askingInputs(profile, { view = null } = {}, lib) {
   /** @type {{short: Record<string, any>, monthly: Record<string, any>}} */ const asking = { short: {}, monthly: {} };
   for (const cat of ASKING_CATEGORIES) {
     // the bedrooms on file for a lot with two or more homes are the building's total, never one unit's: no unit-size match
-    const b = houseAdu ? (cat === 'adu' ? aduBeds : mainBeds) : beds;
+    // the ADU is priced by its own bedrooms (review #7): those on the record of the second home, never the main home's
+    const b = cat === 'adu' ? aduBeds : houseAdu ? mainBeds : beds;
     const q = { categoryKey: cat, bedrooms: Number.isFinite(b) && !multi ? b : null, lat: here?.lat, lng: here?.lng };
     const a = lib.askingFor(q, lib.table, lib.centres, lib.distanceM);
     const mo = lib.monthly ? lib.askingFor({ ...q, stay: 'monthly' }, lib.monthly, lib.centres, lib.distanceM) : null;
@@ -40,6 +41,17 @@ export function askingInputs(profile, { view = null } = {}, lib) {
     if (mo) demand[`${cat}:mid`] = { text: `Listed supply, not demand: ${mo.listings.toLocaleString('en-US')} similar active monthly-stay listings, 30+ night minimum (${mo.place}${mo.level === 'area' ? ', area-wide' : ''}), median ${mo.reviewsLast12Months ?? 'unknown'} reviews in the last 12 months (an activity proxy, not occupancy). Inside Airbnb, CC BY 4.0.` };
   }
   return { asking, demand };
+}
+
+/**
+ * What askingInputs reads from a profile, as one string: when it is unchanged the answer is the same, so a page may keep it (review #11:
+ * the ADU on file, its bedrooms and the property type decide which homes are priced, so they are in the key).
+ * @param {any} profile @param {string|null} view
+ */
+export function askingKey(profile, view) {
+  const at = profile?.attributes ?? {};
+  const v = (/** @type {string} */ k) => (hasValue(at[k]) ? `${JSON.stringify(at[k].value)}:${at[k].tag ?? ''}` : '-');
+  return ['location', 'bedrooms', 'units', 'property_type', 'adu_present', 'adu_bedrooms'].map(v).concat(String(view ?? '')).join('|');
 }
 
 /** The tables and helpers, loaded on demand (both callers import lazily). */

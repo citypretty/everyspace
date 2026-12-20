@@ -138,3 +138,26 @@ test('#10 bedrooms of a whole building are never priced as one apartment\'s', ()
   // one unit the owner holds (view condo): their own bedrooms are that unit's
   assert.equal(leasePrice(lease('apartment_unit'), duplex, NOW, { view: 'condo' }).priceCents.value, HUD_FMR_LA.monthlyDollars[4] * 100);
 });
+
+test('review #7: the short-stay ADU price uses the ADU\'s own bedrooms; a house with no second home never lends its own', async () => {
+  const { askingInputs, loadAskingLib } = await import('../asking-inputs.js');
+  const lib = await loadAskingLib();
+  const at = { location: A({ lat: lib.centres.Hollywood.lat, lng: lib.centres.Hollywood.lng }) };
+  const withAdu = prof({ ...at, property_type: A('single_family', 'estimated'), units: A(2), bedrooms: A(5), adu_present: A(true, 'estimated'), adu_bedrooms: A(2, 'estimated') });
+  const a = askingInputs(withAdu, { view: 'house' }, lib).asking.short.adu;
+  assert.match(a.group, /2 bedrooms/, a.group);
+  const house = prof({ ...at, property_type: A('single_family', 'estimated'), units: A(1), bedrooms: A(3) });
+  const h = askingInputs(house, { view: 'house' }, lib).asking.short.adu;
+  assert.doesNotMatch(h.group, /3 bedrooms/, 'the house\'s bedrooms are not the ADU\'s');
+  assert.match(h.aduCaveat, /bedrooms are not on file/);
+});
+
+test('review #11: the asking-price inputs key changes with everything askingInputs reads, the ADU on file included', async () => {
+  const { askingKey } = await import('../asking-inputs.js');
+  const base = { location: A({ lat: 34.1, lng: -118.3 }), property_type: A('single_family', 'estimated'), units: A(2), bedrooms: A(4), adu_bedrooms: A(1, 'estimated') };
+  const off = askingKey(prof({ ...base, adu_present: A(false, 'owner-confirmed') }), 'house');
+  const on = askingKey(prof({ ...base, adu_present: A(true, 'estimated') }), 'house');
+  assert.notEqual(off, on);
+  assert.notEqual(askingKey(prof({ ...base, property_type: A('multi_family', 'estimated') }), 'house'), askingKey(prof(base), 'house'));
+  assert.equal(askingKey(prof(base), 'house'), askingKey(prof(base), 'house'));
+});

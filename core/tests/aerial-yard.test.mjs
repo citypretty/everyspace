@@ -542,6 +542,13 @@ test('outlines failed or incomplete (baseline rerun item 7): the usable yard and
   const b = await buildPropertyProfile(Q, { registry: reg2, fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
   assert.equal(b.fields.usable_yard_sqft.value, null);
   assert.match(JSON.stringify(b.fields.usable_yard_sqft), /look incomplete/);
+  // review #8: the page's profile does not rebuild "open ground" from those outlines either: no yard figure of any kind
+  const { countyProfile } = await import('../../estimate/county-path.js');
+  const page = countyProfile(b, NOW);
+  for (const k of ['yard_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'usable_yard_sqft', 'usable_back_yard_sqft']) {
+    const v = page.attributes[k];
+    assert.ok(!v || v.value === null || v.value === undefined, `${k}: ${JSON.stringify(v?.value)}`);
+  }
   // the normal case is unchanged: house and garage outlines, a usable yard is measured
   const c = await buildPropertyProfile(Q, { registry: registry(), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard });
   assert.ok(c.fields.usable_yard_sqft.value > 0);
@@ -552,6 +559,10 @@ test('measureFromGeometry (item 7): no building outline, or outlines flagged inc
   assert.equal(none.usable_yard_sqft, null); assert.ok(none.reasons.some((r) => /outlines unavailable/.test(r)));
   const flagged = measureFromGeometry({ parcel: L50, buildings: [{ polygon: garage }], outlinesWhy: 'the building outlines found look incomplete' }, { now: NOW });
   assert.equal(flagged.usable_yard_sqft, null); assert.ok(flagged.reasons.some((r) => /look incomplete/.test(r)));
+  // review #8: no yard figure of any kind from incomplete outlines (front, back, open ground), even with a street reference
+  const flaggedRef = measureFromGeometry({ parcel: L50, buildings: [{ polygon: garage }], outlinesWhy: 'the building outlines found look incomplete', frontEdge: { coordinates: [P(0, 0), P(50, 0)] } }, { now: NOW });
+  assert.ok(measureFromGeometry({ parcel: L50, buildings: [{ polygon: garage }], frontEdge: { coordinates: [P(0, 0), P(50, 0)] } }, { now: NOW }).back_yard_sqft > 0, 'without the flag the same geometry is split (the check below is not vacuous)');
+  for (const k of ['yard_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'usable_front_yard_sqft', 'usable_back_yard_sqft']) assert.equal(flaggedRef[k], null, k);
   const vacant = measureFromGeometry({ parcel: L50, buildings: [], vacant: true }, { now: NOW });
   assert.ok(vacant.usable_yard_sqft > 0);
   const house = measureFromGeometry({ parcel: L50, buildings: [{ polygon: H50, main: true }] }, { now: NOW });

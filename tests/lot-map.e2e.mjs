@@ -166,6 +166,7 @@ async function scenario(name, fn, { patch = null, viewport = { width: 1280, heig
       const out = { ...g };
       if (o.driveway) out.driveway = { polygon: { type: 'Polygon', coordinates: [[[-118.299995, 33.99998], [-118.299955, 33.99998], [-118.299955, 34.000068], [-118.299995, 34.000068], [-118.299995, 33.99998]]] }, areaSqft: 0, source: 'test', confidence: 0.4 };
       if (o.kind) out.buildings = g.buildings.map((b) => ({ ...b, kind: b.main ? 'house' : 'garage' }));
+      if (o.outlinesWhy) out.outlinesWhy = 'the building outlines found look incomplete'; // review #9
       return out;
     };
   }, patch);
@@ -1805,6 +1806,22 @@ await scenario('dark screenshot while editing with the photo moved', async (page
 }, { colorScheme: 'dark', viewport: { width: 1360, height: 900 } });
 
 if (allExternal.length) failures.push(`unmocked external requests: ${allExternal.join(', ')}`);
+await scenario('review #9: outlines flagged incomplete stay flagged when the lot is edited; only moving a building outline lifts the flag', async (page) => {
+  world = 'county'; photoMode = 'png';
+  await open(page); await mapReady(page); await settled(page);
+  await edit(page, 'lot');
+  const hs = await handles(page, 'lot');
+  await drag(page, hs.reduce((a, h) => (h.y < a.y ? h : a)), -14, -20);
+  await page.waitForFunction(() => document.querySelector('.fact[data-key="lot_area_sqft"]').dataset.state === 'edited');
+  await page.waitForTimeout(400);
+  for (const k of ['back_yard_sqft', 'usable_yard_sqft']) assert.notEqual(await state(page, k), 'edited', `${k}: a lot edit does not measure the yard from incomplete outlines`);
+  await done(page);
+  await edit(page, 'house');
+  const b = await handles(page, 'bld');
+  await drag(page, b.reduce((a, h) => (h.x + h.y > a.x + a.y ? h : a)), 12, 9);
+  await page.waitForFunction(() => document.querySelector('.fact[data-key="back_yard_sqft"]')?.dataset.state === 'edited');
+}, { patch: { outlinesWhy: true } });
+
 await browser.close();
 server.close();
 console.log(`\n${passed} scenario(s) passed, ${failures.length} failure(s)`);

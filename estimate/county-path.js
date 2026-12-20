@@ -215,7 +215,7 @@ async function poolAndTransit(osm, point, boundary, deps) {
 }
 
 /** The county assembler's output -> the estimator's profile (same additions as before: city, total open ground). */
-function countyProfile(pj, now) {
+export function countyProfile(pj, now) {
   let profile = toSourcedProfile(pj);
   const strip = (k) => { const { [k]: _a, ...attributes } = profile.attributes; const { [k]: _h, ...history } = profile.history; profile = { attributes, history }; };
   strip('place_id'); // only a Google Places key could fill it; it is not shown
@@ -227,7 +227,8 @@ function countyProfile(pj, now) {
   const buildings = pj.details?.buildings ?? [];
   const lot = profile.attributes.lot_area_sqft;
   const yardTotal = profile.attributes.yard_area_sqft;
-  if (boundary && (!yardTotal || yardTotal.value === null) && buildings.length && lot && lot.value !== null) {
+  // never from outlines the lookup flagged as incomplete or failed (review #8): no "open ground" either, until the owner corrects them
+  if (boundary && !pj.geometry?.outlinesWhy && (!yardTotal || yardTotal.value === null) && buildings.length && lot && lot.value !== null) {
     const y = yardAreaSqft(boundary, buildings, lot.value);
     profile = setAttribute(profile, 'yard_area_sqft', sourced(Math.round(y.yardSqft), { tag: 'estimated', source: 'Everyspace: lot area minus building outlines', confidence: CONFIDENCE.yard, retrievedAt: now, unit: 'sqft',
       method: 'lot area minus the LARIAC building outlines on the parcel, floored at 0', note: 'Includes driveways, pools and any structure the outlines lack.' }));

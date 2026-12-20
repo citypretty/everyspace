@@ -373,6 +373,12 @@ export function initLotMap(opts) {
     return vs.map((v) => [v.lng + (nx * FRONT_OFFSET_M) / kx, v.lat + (ny * FRONT_OFFSET_M) / ky]);
   };
 
+  /** true when a live building outline differs from what the lookup gave: moved, reshaped, or drawn by the owner */
+  const buildingOutlinesChanged = () => live().some((b) => {
+    if (b.added) return true;
+    const was = M.base?.blds?.find((x) => x.id === b.id);
+    return !was || was.verts.length !== b.verts.length || was.verts.some((v, i) => v.lng !== b.verts[i].lng || v.lat !== b.verts[i].lat);
+  });
   const bundle = () => {
     const rest = { ...M.rest };
     if (M.source === 'attributes') {
@@ -381,7 +387,9 @@ export function initLotMap(opts) {
       rest.roof = { yearBuilt: num(v('year_built')) ? v('year_built') : null, propertyType: typeof v('property_type') === 'string' ? v('property_type') : null, stories: num(v('floors')) ? v('floors') : null, state: rest.roof?.state ?? null };
     }
     const g = { ...rest, parcel: M.lot ? toGeo(M.lot) : null, buildings: live().map((b) => ({ polygon: toGeo(b), main: b.main, kind: b.what ?? null })) };
-    if (M.edited) delete g.outlinesWhy; // the owner drew or moved an outline: the lot as they drew it is measured
+    // only a building-outline correction (an outline moved, reshaped or drawn) lifts the "outlines incomplete" flag; editing the lot, the
+    // driveway, a yard or what a building is does not (review #9). Derived from the shapes, so undo and reset put the flag back.
+    if (buildingOutlinesChanged()) delete g.outlinesWhy;
     const yf = M.yards.front && !M.yards.front.inert ? M.yards.front : null, yb = M.yards.back && !M.yards.back.inert ? M.yards.back : null;
     if (yf || yb) g.yards = { ...(yf ? { front: toGeo(yf) } : {}), ...(yb ? { back: toGeo(yb) } : {}), later: M.yardLater };
     if (M.drv) { const dg = toGeo(M.drv); g.driveway = dg; if (!core.aware && M.drv.touched) g.exclude = [...(rest.exclude ?? []), dg]; } // core without driveway support: keep the owner's driveway out of the usable yard here

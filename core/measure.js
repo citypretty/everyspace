@@ -148,6 +148,9 @@ export function measureFromGeometry(g, ctx) {
   // no building outline on the lot (the outlines failed to load, or none is drawn yet): the usable yard is NOT measured; it would otherwise
   // be nearly the whole lot (baseline rerun item 7). A lot the owner says is vacant (g.vacant) is measured whole.
   if ((mainIdx < 0 && g.vacant !== true) || typeof g.outlinesWhy === 'string') {
+    // incomplete outlines: no yard figure of any kind, not the split, the open ground nor a drawn yard less those outlines (review #8);
+    // only a building-outline correction lifts the flag (estimate/lot-map.js)
+    if (typeof g.outlinesWhy === 'string') { out.front_yard_sqft = null; out.back_yard_sqft = null; out.yard_area_sqft = null; delete out.side_yard_sqft_hidden; }
     out.reasons.push(`usable yard: ${typeof g.outlinesWhy === 'string' ? g.outlinesWhy : 'no building outline on the lot (outlines unavailable), so it is not measured'}`);
     out.yard = yard; out.usable = null;
     return out;

@@ -11,7 +11,9 @@ import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
 import { parseUnit, queryOptions, viewFor, TYPE_OF_VIEW } from './unit-adapter.js';
 import { resolveProperty, displayAddress, parseTyped } from '../core/property-identity.js';
-import { agreedRulesFrom } from '../core/identity-profile.js';
+import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
+import { cityConflict, outsideAreaText } from '../core/place-check.js';
+import { addressMismatch } from '../core/parcel.js';
 import { priceInputs } from '../core/price-inputs.js';
 import { summarize } from '../core/revenue.js';
 import { askingInputs, loadAskingLib } from '../core/asking-inputs.js';
@@ -89,10 +91,18 @@ async function run(address, deps, signal) {
     const fetchFn = sessionFetch(guard(deps.fetch ?? ((u, i) => fetch(u, i)), signal));
     // what the owner said rides on the lookup's query, as on the estimator page (lookupAnswers + queryOptions)
     const typed = parseUnit(typedText);
+    // a unit handed over by the estimator rides along only when the address names no other unit (review #3): when they differ, ask
+    const handUnit = typeof deps.handUnit === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(deps.handUnit) ? deps.handUnit : null;
+    const sameUnit = (/** @type {any} */ a, /** @type {any} */ b) => String(a).replace(/^0+/, '').toUpperCase() === String(b).replace(/^0+/, '').toUpperCase();
+    if (handUnit && !unit && typed.unit && !sameUnit(handUnit, typed.unit)) {
+      progress.end();
+      return { ...empty(), identity: { status: 'needs_confirmation', code: 'inputs_disagree', key: null, scope: 'unit', candidates: [],
+        reason: `The unit handed over (Unit ${handUnit}) is not the unit in the address (Unit ${typed.unit}). Which one is yours? Check the address and scan again.` } };
+    }
     const answers = {};
     if (ownerType) answers.ownerPropertyType = TYPE_OF_VIEW[ownerType];
     if (ownerType === 'building') answers.ownsWholeBuilding = true;
-    else if (ownerType !== 'house' && ownerType !== 'land') { const u = unit ?? typed.unit; if (u) answers.unit = u; }
+    else if (ownerType !== 'house' && ownerType !== 'land') { const u = unit ?? typed.unit ?? handUnit; if (u) answers.unit = u; }
     let queryOpts = queryOptions(answers);
     const limiter = { lastAt: null };
     const onStage = (s) => { if (s === 'records') progress.to(1); };
@@ -104,6 +114,8 @@ async function run(address, deps, signal) {
     const handScope = deps.scope === 'whole' || deps.scope === 'unit' ? deps.scope : null;
     const handParcel = typeof deps.parcel === 'string' && /^lac-ain:\d{10}$/.test(deps.parcel) ? deps.parcel : null;
     const identity = { status: 'not_checked', code: null, key: null, reason: null, scope: ownerType === 'building' ? 'whole' : answers.unit ? 'unit' : handScope, candidates: [] };
+    // what the owner controls, from the estimator's scope when the owner said nothing here (review #1): one unit is the condo view
+    const viewType = ownerType ?? (handScope === 'unit' ? 'condo' : handScope === 'whole' ? null : null);
     let resolved = null, rulesFrom = null, rulesDisagree = false;
     const at = deps.picked && Number.isFinite(deps.picked.lat) && Number.isFinite(deps.picked.lng) ? { lat: deps.picked.lat, lng: deps.picked.lng } : {};
     try {
@@ -139,7 +151,8 @@ async function run(address, deps, signal) {
         : await runCountyPath(typed.base, { rulesFrom, rulesDisagree, queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
       if (c.kind === 'ok' || c.kind === 'confirm' || c.kind === 'unit') out = c;
     } catch (e) { if (signal?.aborted) throw e; /* the older path answers instead */ }
-    if (resolved && !out) { progress.end(); return { ...empty(), identity: { ...identity, reason: 'The county records for this parcel could not be read just now. Try again.' } }; }
+    // the parcel matched but its records could not be read: not an exact match on screen (review #13); the reason says try again
+    if (resolved && !out) { progress.end(); return { ...empty(), identity: { ...identity, status: 'not_checked', code: 'records_unread', reason: 'The county records for this parcel could not be read just now, so it was not opened. Try again.' } }; }
     if (signal?.aborted) throw reasonOf(signal);
     if (!out) {
       out = await new Promise((resolve) => {
@@ -160,6 +173,20 @@ async function run(address, deps, signal) {
     // The matched address is given back; calling again with it exactly is the owner's "yes".
     if (out.kind === 'confirm') { progress.end(); return { ...empty(String(out.matchedAddress ?? typedText)), identity }; }
     if (out.kind !== 'ok') { progress.end(); return { ...empty(), identity }; }
+    // the identity did not open it (the parcel service did not answer): the estimator's checks apply (review #2). Never another city than
+    // the one typed, and never another parcel than the one handed over.
+    if (!resolved) {
+      const at2 = out.profile?.attributes ?? {};
+      const matched = hasValue(at2.address) && typeof at2.address.value === 'string' ? at2.address.value : null;
+      const pid = hasValue(at2.parcel_id) ? String(at2.parcel_id.value).replace(/-/g, '') : null;
+      if (handParcel && pid !== handParcel.slice('lac-ain:'.length)) {
+        progress.end();
+        return { ...empty(), identity: { ...identity, status: 'not_checked', reason: `The parcel number handed over (${handParcel.slice('lac-ain:'.length)}) could not be confirmed${pid ? `: the lookup found parcel ${pid}` : ''}, so nothing was opened. Try again.` } };
+      }
+      const fips = hasValue(at2.jurisdiction) ? at2.jurisdiction.value?.countyFips ?? null : null;
+      const c = matched ? cityConflict(typed.base, matched, { countyFips: fips, sameStreet: !addressMismatch(typed.base, matched) }) : null;
+      if (c) { progress.end(); return { ...empty(), identity: { ...identity, status: 'not_checked', reason: outsideAreaText(c, /** @type {string} */ (matched)) } }; }
+    }
 
     progress.to(2);
     const pending = out.pending ?? [];
@@ -174,7 +201,7 @@ async function run(address, deps, signal) {
     const geometry = outlines.reduce((last, part) => part?.geometry ?? last, null);
 
     progress.to(4);
-    const type = viewNow(settled, ownerType, unit);
+    const type = viewNow(settled, viewType, unit ?? answers.unit ?? null);
     // the listed asking prices, by the same rule as the estimator page (core/asking-inputs.js); none when the table cannot be loaded
     let asking = null;
     try { asking = askingInputs({ ...settled, attributes: { ...settled.attributes } }, { view: type }, await loadAskingLib()).asking; } catch { asking = null; }
@@ -201,7 +228,10 @@ export function summarizeScanProfile(base, { type = viewNow(base, null, null), o
   // the estimate's "my HOA does not allow rentals" answer, handed over: only that restrictive answer travels, and only for a condo
   const hoa = assumptions?.hoaNo === true && type === 'condo' && !owner.hoa_allows_rentals ? { hoa_allows_rentals: { value: 'no', at: now } } : {};
   // the listed asking prices found by the scan ride with the profile, so a later recount (an owner edit) keeps the same prices
-  const profile = { ...mergeProfile(base, {}, { ...owner, ...hoa }, now), geometry: base.geometry ?? null, ...(asking ? { asking } : {}) };
+  const merged = mergeProfile(base, {}, { ...owner, ...hoa }, now);
+  // one unit: a whole-building record's totals are not the unit's (the estimator's rule, core/identity-profile.js; review #1)
+  const own = type === 'condo' ? unitOfBuildingRecord(merged, base.attributes) : merged;
+  const profile = { ...own, geometry: base.geometry ?? null, ...(asking ? { asking } : {}) };
   const facts = factsOf(profile);
   const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions, asking);
   return { profile, facts, ideas, income };
@@ -358,7 +388,7 @@ function incomeOf(profile, view, facts, now, residence, rulePlace, assumptions =
       uncovered: shown.filter((i) => !i.rulesApplied).map((i) => ({ key: i.key, label: i.label, reason: i.uncheckedReason })),
       residenceMatters: L.residenceMatters, places: L.places,
       // the realistic net over the options confirmed feasible (the estimator's default headline); null when none is confirmed yet
-      feasibleNet: feasibleNetOf(L.main.feasibility), pricesSourced: Boolean(asking), removed: (L.main.feasibility?.removed ?? []).map((x) => ({ label: x.label, reason: x.reason })) });
+      feasibleNet: feasibleNetOf(L.main.feasibility), pricesSourced: (L.main.feasibility?.assessments ?? []).some((x) => x.figure?.priceRange?.kind === 'listed'), /* a listed price actually used (review #15) */ removed: (L.main.feasibility?.removed ?? []).map((x) => ({ label: x.label, reason: x.reason })) });
     return { ideas: out, income };
   } catch {
     income.error = true;

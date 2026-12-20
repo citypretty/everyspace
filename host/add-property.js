@@ -66,7 +66,8 @@ function feasText(idea) {
 /** Which parcel the scan opened, in words: the county record's key, or that it was not checked, or why nothing was opened. */
 function identityText(idn, found) {
   if (!idn) return '';
-  if (idn.status === 'matched' && idn.key) return `One county parcel matches this address exactly (key ${idn.key}).`;
+  // an exact match only when the property was actually opened; otherwise the reason (review #13)
+  if (idn.status === 'matched' && idn.key && found) return `One county parcel matches this address exactly (key ${idn.key}).`;
   if (found) return 'This property was found by the address search; its parcel was not checked against the county parcel record this time.';
   return idn.reason ?? '';
 }
@@ -386,8 +387,13 @@ export function mountAddProperty(root, deps) {
       // the parcel and scope the estimator found ride along only while the address is the one it sent (the scan checks them together)
       const same = deps.prefill && S.typed === clean(deps.prefill.address, 200);
       const handed = same ? { parcel: deps.prefill.parcel ?? null, scope: deps.prefill.scope ?? null } : {};
-      const handUnit = same && deps.prefill.scope === 'unit' ? deps.prefill.unit ?? null : null;
-      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? handUnit ?? null, ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, assumptions: deps.prefill?.assumptions ?? null, onProgress, signal, ...handed });
+      // the handed-over unit goes as handUnit: the scan checks it against any unit in the address and asks when they differ (review #3)
+      const handUnit = same && deps.prefill.scope === 'unit' ? clean(deps.prefill.unit, 20) || null : null;
+      // the estimate's typed prices and settings belong to the address it sent: another address is scanned without them (review #6)
+      S.handAssume = same ? deps.prefill?.assumptions ?? null : null;
+      res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ...(handUnit && !extra.unit ? { handUnit } : {}), ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume, onProgress, signal, ...handed });
+      // the handed-over unit, once the scan opened the property with it, names the unit in the saved street (review #5)
+      if (res?.ok === true && !res.needsUnit && !S.unit && handUnit && (res.identity?.scope ?? 'unit') === 'unit') S.unit = handUnit;
     } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
     settled = true;
     if (destroyed || seq !== mine) return;
@@ -548,7 +554,7 @@ export function mountAddProperty(root, deps) {
   function recompute({ keepOrder = false } = {}) {
     const scan = S.result;
     if (!scan?.profile || typeof deps.summarizeScanProfile !== 'function') return false;
-    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace, assumptions: deps.prefill?.assumptions ?? null });
+    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume ?? null });
     const { facts, ideas, income } = readFindings(next);
     S.facts = facts; S.income = income; S.profileNow = next.profile;
     if (keepOrder) { // the photo: keep the order of the ideas already on screen as their ranges change
@@ -769,7 +775,7 @@ export function mountAddProperty(root, deps) {
         radio('yes', 'Yes, it is my primary residence'), radio('no', 'No, an investment or second home'), radio('skip', 'Skip: show both')),
       placeField, placeNote,
       // what the estimate carried over besides the answers above, so the figures here are explained, not silently different
-      ...((Array.isArray(deps.prefill?.assumptionNotes) ? deps.prefill.assumptionNotes : []).length
+      ...(S.handAssume && (Array.isArray(deps.prefill?.assumptionNotes) ? deps.prefill.assumptionNotes : []).length
         ? [h('p', { class: 'ap-muted', 'data-ap': 'from-estimate-settings' }, `From your estimate: ${deps.prefill.assumptionNotes.map((t) => clean(t, 600)).join('; ')}.`)] : []),
       // the estimator confirmed none of its options feasible: the ticked ones came from its upper estimate and are not checked
       ...(deps.prefill?.feas === 'unconfirmed' && prefillKeys.size

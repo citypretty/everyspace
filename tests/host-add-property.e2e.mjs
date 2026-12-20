@@ -995,6 +995,42 @@ await scenario('"Do you live here?" handed over from the estimator is reused, no
   assert.match(await extra(page, 'private_room').innerText(), /Not permitted/);
 }, { photo: (route) => mockPhoto(route) });
 
+// ---- review of the default-feasible change (codex-review-es-default-feasible) ------------------------------------------------
+await scenario('review #3/#5: a handed-over unit rides as handUnit (the scan checks it against the address) and is kept in the saved street', async (page) => {
+  await open(page, `case=happy&prefill=1&haddr=${encodeURIComponent('500 Main St, Santa Monica, CA 90401')}&hscope=unit&hunit=4&hparcel=lac-ain:9990000004`);
+  await page.getByRole('button', { name: 'Scan my property' }).click();
+  await headingIs(page, "Here's what we found");
+  const o = await page.evaluate(() => window.__scanOpts[0]);
+  assert.deepEqual([o.handUnit, o.parcel, o.scope], ['4', 'lac-ain:9990000004', 'unit']);
+  assert.equal((await calls(page)).scans[0].unit, null, 'the handed unit is not passed as the owner\'s own pick');
+  await page.locator('[data-ap="add"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-ap="add"]')?.textContent === 'Added');
+  assert.match((await calls(page)).done[0].place.address, /\bUnit 4\b/, 'the unit is in the saved street');
+});
+
+await scenario('review #6: the estimate\'s typed prices belong to the address it sent: another address is scanned without them', async (page) => {
+  await open(page, 'case=happy&prefill=1&hassume=1');
+  await page.getByRole('button', { name: 'Scan my property' }).click();
+  await headingIs(page, "Here's what we found");
+  await page.getByRole('button', { name: 'Change address' }).click();
+  await scanFor(page, '14 Elm St, Venice, CA 90291');
+  await headingIs(page, "Here's what we found");
+  const opts = await page.evaluate(() => window.__scanOpts.map((o) => o.assumptions));
+  assert.ok(opts[0]?.ov, 'the first address carries the typed rent');
+  assert.equal(opts.at(-1), null, 'another address does not');
+});
+
+await scenario('review #13: a matched parcel whose records could not be read is never shown as an exact match; the reason is shown', async (page) => {
+  for (const c of ['recordsfail', 'matchedfail']) {
+    await open(page, `case=${c}`);
+    await scanFor(page, '12 Oak St, Venice, CA 90291');
+    await page.waitForSelector('[data-ap="identity"]');
+    const t = await page.locator('[data-ap="identity"]').innerText();
+    assert.doesNotMatch(t, /matches this address exactly/, c);
+    assert.match(t, /could not be read/, c);
+  }
+});
+
 await browser.close();
 server.close();
 console.log(`\n${passed} scenario(s) passed, ${failures.length} failure(s)`);

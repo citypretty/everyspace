@@ -11,7 +11,9 @@
      &reject=1    the first "Add property" is refused with a message
      &prefill=1   an address is handed over, with two ticked ideas outside the map case
      &recog=1     a recogniseLink dep is supplied (otherwise the built-in one is used)
-     &cancel=0    no onCancel dep -->
+     &cancel=0    no onCancel dep
+     &haddr=…     the handed-over address (with &prefill=1); &hscope=whole|unit, &hunit=4, &hparcel=lac-ain:…, &hassume=1 (a typed rent)
+     case=recordsfail   the parcel matched but its records could not be read (ok:false, identity not_checked) -->
 <style>
 :root {
   --bg: #f6f8f9; --surface: #ffffff; --surface-2: #f1f5f6; --ink: #0f1720; --ink-2: #3a4652; --muted: #5b6773;
@@ -79,6 +81,7 @@ window.__next = () => { const w = waiting; waiting = null; w?.(); return !!w; };
 const pause = (ms) => (q.get('gate') ? new Promise((r) => { waiting = r; }) : new Promise((r) => setTimeout(r, ms)));
 
 async function scan(address, opts) {
+  (window.__scanOpts ??= []).push({ handUnit: opts.handUnit ?? null, parcel: opts.parcel ?? null, scope: opts.scope ?? null, assumptions: opts.assumptions ?? null });
   window.__scans.push({ address, picked: opts.picked ?? null, unit: opts.unit ?? null, ownerType: opts.ownerType ?? null, hasSignal: opts.signal instanceof AbortSignal, hasProgress: typeof opts.onProgress === 'function' });
   opts.signal?.addEventListener('abort', () => { window.__aborted = (window.__aborted ?? 0) + 1; });
   if (CASE === 'objects') { // stages that overlap and say themselves when they are done
@@ -98,6 +101,8 @@ async function scan(address, opts) {
   }
   if (CASE === 'throws') throw new Error('upstream 503 from the county service');
   if (CASE === 'none') return NOTHING();
+  if (CASE === 'recordsfail') return { ...NOTHING(), identity: { status: 'not_checked', code: 'records_unread', key: 'lac-ain:9990000009', scope: null, reason: 'The county records for this parcel could not be read just now, so it was not opened. Try again.' } };
+  if (CASE === 'matchedfail') return { ...NOTHING(), identity: { status: 'matched', code: null, key: 'lac-ain:9990000009', scope: null, reason: 'The county records for this parcel could not be read just now. Try again.' } };
   if (CASE === 'factsonly') return { ...RESULT(), ideas: [] };
   if (CASE === 'nounits' && !opts.unit && !opts.ownerType) return { ...UNITS(0), needsUnit: { units: [], unitCount: 0 } };
   if ((CASE === 'units' || CASE === 'few') && !opts.unit && !opts.ownerType) return UNITS(CASE === 'few' ? 3 : 12);
@@ -122,7 +127,9 @@ const deps = {
     storage: 'Storage', studio: 'Studio / workspace', other: 'Other' },
   ideaTypes: { entire_home: 'entire_home', adu: 'adu', private_room: 'private_room', backyard: 'backyard', pool: 'pool', workspace: 'studio', parking_spot: 'parking_spot', garage_storage: 'garage' },
   prefill: q.get('prefill') ? {
-    address: map?.MAP_ADDRESS ?? '12 Oak St, Venice, CA 90291',
+    address: q.get('haddr') ?? map?.MAP_ADDRESS ?? '12 Oak St, Venice, CA 90291',
+    parcel: q.get('hparcel'), scope: q.get('hscope'), unit: q.get('hunit'),
+    ...(q.get('hassume') ? { assumptions: { ov: { 'entire_home--30plus': { priceCents: 450000 } } } } : {}),
     tickedIdeaKeys: map ? [] : ['pool', 'adu', 'not_an_idea'],
     residence: q.get('live'),
   } : null,

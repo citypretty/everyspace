@@ -6,7 +6,7 @@
 //   - adu_present: ONLY when the county record has a second, smaller living-area record (a possible ADU or second unit). Tagged
 //     'estimated' with a low confidence: the record never says "ADU", so the owner is asked to confirm. An owner's answer always wins.
 
-import { sourced } from './provenance.js';
+import { sourced, unavailable } from './provenance.js';
 import { setAttribute } from './profile.js';
 import { PARCEL_SERVICE, jurisdictionOf } from './property-identity.js';
 
@@ -104,4 +104,30 @@ export function withIdentity(profile, property, now) {
     p = setAttribute(p, k, v);
   }
   return p;
+}
+
+/**
+ * One unit in a building whose record is the whole building (no record of its own): the record's home size, bedrooms and bathrooms are
+ * the building's totals, never the unit's, so they become "not known" until the owner gives theirs (defect D6). Used by the estimator
+ * page and the Host Console's quick scan alike (review of the default-feasible change, finding 1). Owner-confirmed values stay.
+ * Pure: returns a new profile, or the same one when nothing applies.
+ * @param {any} profile the merged profile (owner answers on top)
+ * @param {any} baseAttrs the looked-up attributes (before owner answers)
+ */
+export function unitOfBuildingRecord(profile, baseAttrs) {
+  const has = (/** @type {any} */ x) => x && x.tag !== 'unavailable' && x.value !== null && x.value !== undefined;
+  const at = profile?.attributes ?? {}, bt = baseAttrs ?? {};
+  // a unit's OWN record (a condominium unit parcel: the record names the unit) holds the unit's figures: kept
+  if (has(bt.unit_label) && bt.unit_label.tag !== 'owner-confirmed') return profile;
+  const n = [at.units, bt.units, at.complex_unit_count].map((x) => (has(x) && x.tag !== 'owner-confirmed' ? Number(x.value) : null)).find((x) => x !== null && x >= 2) ?? null;
+  const recType = has(bt.property_type) ? bt.property_type.value : null;
+  if (n === null && recType !== 'multi_family') return profile;
+  let out = profile;
+  for (const k of ['living_area_sqft', 'bedrooms', 'bathrooms']) {
+    const a = out.attributes[k];
+    if (has(a) && a.tag !== 'owner-confirmed') {
+      out = { ...out, attributes: { ...out.attributes, [k]: unavailable(`The record is for the whole ${n ? `${n}-unit ` : ''}building (${Number(a.value).toLocaleString('en-US')} in all), not your unit: type your unit's own number.`, a.source) } };
+    }
+  }
+  return out;
 }

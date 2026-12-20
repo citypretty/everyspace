@@ -31,7 +31,7 @@ import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js
 import { priceInputs } from '../core/price-inputs.js';
 import { buildSummary, cityPrettyLink, encodeSummary, ownChoiceForScope, scopeOf } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
-import { agreedRulesFrom } from '../core/identity-profile.js';
+import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -218,19 +218,7 @@ function recompute() {
   S.profile = S.base ? mergeProfile(S.base, S.extra, S.owner, nowIso()) : null;
   // One unit in a building whose record is the whole building (always, not only behind the feasibility switch; defect D6) (no record of its own). The record's home
   // size, bedrooms and bathrooms are the building's totals, never the unit's: they are shown as not known until the owner gives theirs.
-  if (S.profile && viewNow().view === 'condo') {
-    const at = S.profile.attributes, bt = S.base.attributes;
-    // the record is the building's when the lookup found a multi-family parcel or two or more homes on it (not a condominium unit record)
-    const n = [at.units, bt.units, at.complex_unit_count].map((x) => (hasValue(x) && x.tag !== 'owner-confirmed' ? Number(x.value) : null)).find((x) => x !== null && x >= 2) ?? null;
-    const recType = hasValue(bt.property_type) ? bt.property_type.value : null;
-    if (n !== null || recType === 'multi_family') {
-      for (const k of ['living_area_sqft', 'bedrooms', 'bathrooms']) {
-        const a = at[k];
-        // replaced outright (not added to the history, where the measured record would win again)
-        if (hasValue(a) && a.tag !== 'owner-confirmed') S.profile = { ...S.profile, attributes: { ...S.profile.attributes, [k]: unavailableValue(`The record is for the whole ${n ? `${n}-unit ` : ''}building (${Number(a.value).toLocaleString('en-US')} in all), not your unit: type your unit's own number.`, a.source) } };
-      }
-    }
-  }
+  if (S.profile && viewNow().view === 'condo') S.profile = unitOfBuildingRecord(S.profile, S.base.attributes); // core/identity-profile.js
   // the outlines the lookup measured (lot, buildings, street side, zones), for the satellite view; not an attribute, so it rides alongside
   if (S.profile && S.geometry) S.profile.geometry = S.geometry;
 }
@@ -285,7 +273,7 @@ async function lookup(extra = {}) {
   const stayOld = Boolean(extra.parcelApn) || (extra.confirmMatchedAddress && S.path === 'fallback');
   // what the owner said about the unit, the building and the roof rides on the lookup; the unit typed in the address is read out of it
   const typed = parseUnit(S.address);
-  const queryOpts = queryOptions({ ...lookupAnswers(typed.unit) });
+  let queryOpts = queryOptions({ ...lookupAnswers(typed.unit) });
   // 1. Which property is this? The shared identity rule (core/property-identity.js): exactly one assessor parcel at the address (or the parcel
   // number handed over or picked), else the owner chooses, else the page says why. Never another city, never a default. "I own the whole
   // building" for a condominium complex keeps the address path below (the complex has no single parcel).
@@ -306,7 +294,10 @@ async function lookup(extra = {}) {
     if (id.status === 'matched' && wanted && id.property?.parcelId !== wanted) id = { ...id, status: 'needs_confirmation', code: 'inputs_disagree', reason: `The parcel opened (${id.property?.parcelId}) is not the parcel number given (${wanted}). Which property did you mean?`, candidates: [], candidateCount: 0, property: null };
     S.identity = id;
     if (id.status === 'matched') resolved = id.property;
-    else if (queryOpts.ownsWholeBuilding && (id.code === 'several_units' || id.code === 'unit_not_found')) { /* the whole complex: below */ }
+    else if ((queryOpts.ownsWholeBuilding || (S.handScope === 'whole' && !S.ownerType)) && (id.code === 'several_units' || id.code === 'unit_not_found')) {
+      // the whole complex: below. A link that said scope=whole is the owner's answer, not asked again
+      if (!queryOpts.ownsWholeBuilding) { S.wholeBuilding = true; S.linkScopeApplied = true; queryOpts = queryOptions({ ...lookupAnswers(typed.unit) }); }
+    }
     // the county parcel service did not answer at all: the earlier lookup runs instead, which never accepts another city silently either
     // (core/place-check.js) and asks before any different address (docs/HANDOFF.md); it is said on the page that the parcel was not confirmed
     else if (id.code === 'service_error' && !pick) { S.identity = { ...id, fellBack: true }; }
@@ -423,6 +414,7 @@ function acceptOk(out, run, extra, render = true) {
   // a reopen link said what the owner controls: applied once, only where the question is asked (a parcel with 2+ homes)
   const sc = S.handScope; S.handScope = null;
   if (sc && scopeNeeded()) {
+    S.linkScopeApplied = true;
     if (sc === 'unit' && S.handUnit) S.unit = S.handUnit;
     S.handUnit = null;
     // "whole" on a house with its second home keeps the house, as the page's own button does (review #16)
@@ -529,7 +521,7 @@ els.form.addEventListener('submit', (ev) => {
   resetSession(); S.address = q; S.picked = getPickedLocation(q); S.pickedDiff = getPickedDifference(q); S.run++;
   // a handed-over parcel number belongs to the address it came with: it is used for that first lookup only
   S.handParcel = S.nextParcel && q === S.nextAddress ? S.nextParcel : null; S.nextParcel = null;
-  S.linkScope = q === S.nextAddress && S.nextScope ? { scope: S.nextScope, unit: S.nextUnit ?? null } : null;
+  S.linkScopeApplied = false; S.linkScope = q === S.nextAddress && S.nextScope ? { scope: S.nextScope, unit: S.nextUnit ?? null } : null;
   S.handScope = q === S.nextAddress ? S.nextScope ?? null : null; S.handUnit = S.handScope === 'unit' ? S.nextUnit ?? null : null; S.nextScope = null; S.nextUnit = null;
   renderAll();
   lookup();
@@ -1633,7 +1625,9 @@ function hostHandoffHtml(view) {
   // the property key from the shared identity and the ownership scope, so the Host Console opens the same parcel for the same owner
   const key = S.identity?.status === 'matched' ? S.identity.property?.key ?? null : null;
   const scope = scopeOf(view.view ?? null);
-  const unit = scope === 'unit' ? (S.unit ?? S.identity?.property?.unit ?? null) : null;
+  // the unit: answered, from the identity, from the record, or typed in the address (review #5)
+  const ul = S.profile?.attributes?.unit_label;
+  const unit = scope === 'unit' ? (S.unit ?? S.identity?.property?.unit ?? (hasValue(ul) ? String(ul.value) : null) ?? parseUnit(S.address ?? '').unit ?? null) : null;
   const idPart = `${key ? `&parcel=${encodeURIComponent(key)}` : ''}${scope ? `&scope=${scope}` : ''}${unit ? `&unit=${encodeURIComponent(String(unit))}` : ''}${feasFlag ? `&feas=${feasFlag}` : ''}`;
   const href = `../host/#add=1&address=${encodeURIComponent(address)}${idPart}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
@@ -1682,6 +1676,14 @@ function scopeHtml() {
 
 function renderEarn() {
   if (!(S.phase === 'results' && S.profile)) { showProperty(false); return; }
+  // the link's scope (scope=whole|unit) answers this question once, even when the homes on the parcel became known only after the
+  // property opened (coordinator check: a 4-unit building link with scope=whole was asked again)
+  if (scopeNeeded() && S.linkScope && !S.linkScopeApplied) {
+    S.linkScopeApplied = true;
+    if (S.linkScope.scope === 'unit' && S.linkScope.unit) S.unit = S.linkScope.unit;
+    chooseOwn(ownChoiceForScope(S.linkScope.scope, S.profile) ?? 'multi_family', S.focusId);
+    return;
+  }
   if (scopeNeeded()) { els.earn.innerHTML = scopeHtml(); return; }
   let view;
   try { view = compute(); } catch (e) {

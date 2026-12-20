@@ -409,3 +409,58 @@ test('quick scan: a building with several homes never shows "entire home"; the r
   assert.equal(r.identity.status, 'not_checked', 'the parcel layer did not answer here: said, not assumed');
   assert.equal(r.identity.scope, 'whole');
 });
+
+// ---- review of the default-feasible change (codex-review-es-default-feasible), fictional fixtures ----------------------------------
+test('review #1: scope=unit from the estimator is applied: one unit of a building record never shows the building totals as the unit', async () => {
+  identityLayer = layerFrom(['synthetic-assessor-apartments.json']);
+  try {
+    const r = await scanProperty(BLDG, { fetch: world('building'), now: NOW, parcel: 'lac-ain:9993000000', scope: 'unit' });
+    assert.equal(r.ok, true);
+    assert.equal(r.identity.scope, 'unit');
+    assert.equal(r.type, 'condo', 'one unit, as the estimator shows it');
+    const f = (k) => r.facts.find((x) => x.key === k);
+    assert.ok(!f('living_area_sqft') || f('living_area_sqft').value !== 7200, 'the building total 7,200 sq ft is not the unit');
+    assert.ok(!f('bedrooms') || f('bedrooms').value !== 12, 'the building total 12 bedrooms is not the unit');
+  } finally { identityLayer = null; }
+});
+
+test('review #2: the identity service down never opens a property in another city, nor another parcel than the one handed over', async () => {
+  // the county locator (fixture) knows the Los Angeles house; the owner typed Santa Ana
+  const r = await scanProperty('4321 Example Ave, Santa Ana, CA', { fetch: world('sfr'), now: NOW });
+  assert.equal(r.ok, false, 'nothing is opened');
+  assert.equal(r.identity.status, 'not_checked');
+  assert.match(r.identity.reason ?? '', /Santa Ana|not an address in/i);
+  // a parcel number handed over that the fallback cannot confirm: not opened either
+  const p = await scanProperty(SFR, { fetch: world('sfr'), now: NOW, parcel: 'lac-ain:9991111111' });
+  assert.equal(p.ok, false);
+  assert.match(p.identity.reason ?? '', /9991111111/);
+});
+
+test('review #3: a handed-over unit that differs from the unit typed asks; it never replaces the typed unit', async () => {
+  identityLayer = layerFrom(['synthetic-assessor-condo-complex.json']);
+  try {
+    const r = await scanProperty('7700 Sample Ct Unit 2, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW, parcel: 'lac-ain:9990000000', scope: 'unit', handUnit: '1' });
+    assert.notEqual(r.identity.status, 'matched');
+    assert.equal(r.ok === true && r.needsUnit === null, false, 'not opened as an exact match');
+  } finally { identityLayer = null; }
+});
+
+test('review #13: the records of a matched parcel cannot be read: not shown as an exact match, the reason goes back', async () => {
+  identityLayer = layerFrom(['synthetic-assessor-sfr.json']);
+  const base = world('sfr');
+  // the identity answers; every other county request (the records read) times out
+  const f = async (url, init) => { const d = decodeURIComponent(String(url)); if (/outFields=AIN,APN,SitusHouseNo/.test(d)) return base(url, init); if (/lacounty\.gov/.test(d)) throw new Error('timeout'); return base(url, init); };
+  try {
+    const r = await scanProperty(SFR, { fetch: f, now: NOW });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.identity.status, 'matched', 'a failed records read is not an exact match');
+    assert.match(r.identity.reason ?? '', /could not be read/);
+  } finally { identityLayer = null; }
+});
+
+test('review #15: "prices sourced" is true only when a listed price was actually used, not when the table merely loaded', async () => {
+  const { summarizeScanProfile: sum } = await import('../../estimate/quick-scan.js');
+  const r = await scanProperty(SFR, { fetch: world('sfr'), now: NOW });
+  const empty = sum(r.profile, { type: r.type, now: NOW, asking: { short: {}, monthly: {} } });
+  assert.equal(empty.income.pricesSourced, false, 'empty price tables: nothing sourced');
+});

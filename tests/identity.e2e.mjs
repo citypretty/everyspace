@@ -264,6 +264,37 @@ await scenario('county service down (item 5): says the service did not answer, n
   rec.external.length = 0;
 });
 
+// ---- review of the default-feasible change (codex-review-es-default-feasible) + the coordinator's scope=whole check ----------------
+await scenario('scope=whole in a link is not asked again: a 2-home parcel opens as the whole property', async (page) => {
+  await page.goto(at('55 Hill Rd, Los Angeles, CA 90002', '?parcel=lac-ain%3A9990004001&scope=whole'));
+  await settled(page);
+  assert.equal(await page.locator('#own input:checked').count(), 1, 'what the owner owns is already chosen');
+  await page.click('#next-earn');
+  await page.waitForSelector('#earn-headline, #scope-ask');
+  assert.equal(await page.locator('#scope-ask').count(), 0, 'no "whole property or one unit?" question');
+});
+
+await scenario('scope=whole in a link on a complex of unit parcels: no "which unit?" question', async (page, rec) => {
+  await page.goto(at('7700 Sample Ct, Los Angeles, CA 90003', '?scope=whole'));
+  await page.waitForSelector('#facts, #unit-filter, #id-none, #not-found, #service-down', { timeout: 20000 });
+  await page.waitForFunction(() => document.getElementById('progress')?.hidden, null, { timeout: 20000 });
+  assert.equal(await page.locator('#unit-filter').count(), 0, 'the unit list is not asked');
+  assert.equal(await page.locator('#own-building:checked').count(), 1, 'the whole building is the answer');
+  rec.external.length = 0; // the whole-complex lookup goes on to the county locator, which this suite does not answer
+});
+
+await scenario('review #5: one unit typed on a 2-home parcel: the Host Console link carries the unit', async (page) => {
+  await page.goto(at('55 Hill Rd Unit 2, Los Angeles, CA 90002'));
+  await settled(page);
+  await page.click('#next-earn');
+  await page.waitForSelector('#earn-headline, #scope-ask');
+  if (await page.locator('#scope-unit').count()) { await page.click('#scope-unit'); await page.waitForSelector('#earn-headline'); }
+  const href = await page.getAttribute('#add-to-host', 'href');
+  const q = new URLSearchParams(href.split('#')[1]);
+  assert.equal(q.get('scope'), 'unit');
+  assert.equal(q.get('unit'), '2', `the unit rides along (${href.slice(0, 160)})`);
+});
+
 await browser.close();
 server.close();
 console.log(`\n${passed} passed, ${failures.length} failed`);

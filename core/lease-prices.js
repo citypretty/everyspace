@@ -8,6 +8,7 @@
 
 import { HUD_FMR_LA } from './data/hud-fmr-la.js';
 import { isHouseWithAdu, mainHomeBedrooms } from './feasibility.js';
+import { inLaCountyParcel } from './price-coverage.js';
 
 /** Confidence Everyspace gives an area-level FMR used as one home's rent (a planning judgement, stated as such). */
 export const FMR_CONFIDENCE = 0.2;
@@ -29,7 +30,10 @@ export function leaseBedrooms(o, profile, { view = null } = {}) {
   const units = num(at.units);
   const b = at.bedrooms;
   if (num(b) === null) return null;
-  if (view === 'condo' || o.categoryKey === 'apartment_unit') return b.tag === 'owner-confirmed' ? { beds: /** @type {number} */ (num(b)), from: 'you said (your unit)' } : null;
+  // one apartment: only the owner's own unit's bedrooms, said by the owner for THEIR unit (the condo / one-unit view). A building total,
+  // even one the owner confirmed, is never one apartment's (review #10); no per-unit bedroom count is on file for a whole building.
+  if (o.categoryKey === 'apartment_unit') return view === 'condo' && b.tag === 'owner-confirmed' ? { beds: /** @type {number} */ (num(b)), from: 'you said (your unit)' } : null;
+  if (view === 'condo') return b.tag === 'owner-confirmed' ? { beds: /** @type {number} */ (num(b)), from: 'you said (your unit)' } : null;
   if (units !== null && units >= 2) {
     // a house with its ADU: the main home's bedrooms are the total less the ADU's (both from the record); any other 2+ home lot: none
     const mh = isHouseWithAdu(profile) ? mainHomeBedrooms(profile) : null;
@@ -44,6 +48,7 @@ export function leaseBedrooms(o, profile, { view = null } = {}) {
  */
 export function leasePrice(o, profile, now, ctx = {}) {
   if (!o || o.stay !== 'lease' || o.unit !== 'month' || !WHOLE_HOME.has(o.categoryKey)) return null;
+  if (!inLaCountyParcel(profile)) return null; // the row is Los Angeles County's: nowhere else, and not when the place is unknown (review #9)
   const lb = leaseBedrooms(o, profile, ctx);
   if (!lb || !Number.isInteger(lb.beds) || lb.beds < 0) return null;
   const dollars = /** @type {Record<number, number>} */ (HUD_FMR_LA.monthlyDollars)[lb.beds];

@@ -7,6 +7,8 @@
 //   garage_storage  Public Storage 2025 Form 10-K, Los Angeles same-store market (SEC EDGAR; reuse permitted). USED, by the square foot.
 //   everything else no reusable local price source found: the planning default stays and is labelled so.
 
+import { inLaCountyParcel } from './price-coverage.js';
+
 /** Public Storage, 2025 Form 10-K, "Same Store Facilities Operating Trends by Market", Los Angeles row (read on sec.gov 2026-12-19). */
 export const PUBLIC_STORAGE_LA_2025 = Object.freeze({
   source: 'Public Storage, Form 10-K for 2025 (SEC EDGAR), Same Store Facilities Operating Trends by Market, Los Angeles',
@@ -33,6 +35,7 @@ export function commercialPrice(o, profile, now, ctx = {}) {
   if (!o || o.categoryKey !== 'garage_storage' || (o.unit !== 'month' && o.unit !== 'week')) return null;
   const per = o.unit === 'week' ? 12 / 52 : 1; // a month of rent spread over 52/12 weeks
   if (ctx.view === 'condo') return null; // one unit in a building: no garage of its own on file
+  if (!inLaCountyParcel(profile)) return null; // Los Angeles figures: only for a verified Los Angeles County parcel (review #9)
   const at = profile?.attributes ?? {};
   const area = num(at.garage_area_sqft);
   if (!area) return null; // no area, no price: never a guessed size

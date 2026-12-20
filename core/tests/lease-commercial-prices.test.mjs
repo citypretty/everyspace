@@ -7,7 +7,10 @@ import { commercialPrice, PUBLIC_STORAGE_LA_2025, PRICE_SOURCE_STATUS } from '..
 import { identityAttributes } from '../identity-profile.js';
 
 const A = (v, tag = 'measured') => ({ value: v, tag, source: 'test', confidence: 0.9 });
-const prof = (attrs) => ({ attributes: attrs, history: {} });
+// every profile here is a parcel in Los Angeles County unless a test says otherwise (review #9: the LA figures apply only there)
+const LA_PARCEL = { jurisdiction: A({ country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County', city: 'Los Angeles' }), parcel_id: A('9990-001-001') };
+const prof = (attrs) => ({ attributes: { ...LA_PARCEL, ...attrs }, history: {} });
+const bare = (attrs) => ({ attributes: attrs, history: {} });
 const lease = (categoryKey) => ({ categoryKey, stay: 'lease', unit: 'month' });
 const NOW = '2026-12-19T00:00:00Z';
 
@@ -105,4 +108,31 @@ test('identity: the lot area is the resolver\'s stored outline area; not set for
   const base = { key: 'lac-ain:9990001003', parcelId: '9990001003', jurisdiction: { city: 'Los Angeles' }, characteristics: { lotAreaSqft: { value: 7330 }, secondDwelling: { value: null } } };
   assert.equal(identityAttributes(base, NOW).lot_area_sqft.value, 7330);
   assert.equal(identityAttributes({ ...base, unit: '4' }, NOW).lot_area_sqft, undefined);
+});
+
+// ---- outside review findings #9 and #10: written to fail before the fix -----------------------------------------------------------------
+
+test('#9 the Los Angeles HUD rent and storage comparison are never used outside a Los Angeles County parcel', () => {
+  const portland = { jurisdiction: A({ country: 'US', state: 'OR', countyFips: '41051', county: 'Multnomah County', city: 'Portland' }), parcel_id: A('R123456') };
+  const attrs = { bedrooms: A(2), units: A(1), garage_area_sqft: A(200, 'owner-confirmed') };
+  assert.equal(leasePrice(lease('entire_home'), bare({ ...portland, ...attrs }), NOW), null);
+  assert.equal(commercialPrice({ categoryKey: 'garage_storage', unit: 'week' }, bare({ ...portland, ...attrs }), NOW), null);
+  // no jurisdiction at all: unavailable
+  assert.equal(leasePrice(lease('entire_home'), bare(attrs), NOW), null);
+  assert.equal(commercialPrice({ categoryKey: 'garage_storage', unit: 'month' }, bare(attrs), NOW), null);
+  // in the county but no parcel on file (an address typed by hand): unavailable
+  assert.equal(leasePrice(lease('entire_home'), bare({ jurisdiction: LA_PARCEL.jurisdiction, ...attrs }), NOW), null);
+  // a verified LA County parcel: available
+  assert.ok(leasePrice(lease('entire_home'), prof(attrs), NOW));
+  assert.ok(commercialPrice({ categoryKey: 'garage_storage', unit: 'month' }, prof(attrs), NOW));
+});
+
+test('#10 bedrooms of a whole building are never priced as one apartment\'s', () => {
+  // a duplex, the owner confirmed 4 bedrooms IN THE BUILDING; they own the whole building (no unit view)
+  const duplex = prof({ units: A(2), property_type: A('multi_family'), bedrooms: A(4, 'owner-confirmed') });
+  assert.equal(leasePrice(lease('apartment_unit'), duplex, NOW), null);
+  assert.equal(leasePrice(lease('apartment_unit'), duplex, NOW, { view: 'building' }), null);
+  assert.equal(leaseBedrooms(lease('apartment_unit'), duplex, { view: 'building' }), null);
+  // one unit the owner holds (view condo): their own bedrooms are that unit's
+  assert.equal(leasePrice(lease('apartment_unit'), duplex, NOW, { view: 'condo' }).priceCents.value, HUD_FMR_LA.monthlyDollars[4] * 100);
 });

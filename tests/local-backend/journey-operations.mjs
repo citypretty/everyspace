@@ -87,6 +87,8 @@ export async function runOperations(J) {
     await dlgOpen().locator('input[name="from"]').fill('2027-06-10');
     await dlgOpen().locator('input[name="to"]').fill('2027-06-12');
     await page.waitForFunction(() => /^\s*Free\./.test(document.querySelector('#keepCheck')?.textContent ?? ''));
+    const what = (await dlgOpen().locator('[data-keep-what]').textContent()).replace(/\s+/g, ' ');
+    expect(/calendar link will show these dates as closed/.test(what) && !/Nothing is changed on other sites/.test(what), `the dialog does not say subscribed calendars close the dates: ${what}`);
     await dlgOpen().locator('input[name="note"]').fill('Family visit (fictional)');
     await dlgOpen().getByRole('button', { name: 'Keep these dates' }).click();
     await page.waitForSelector('dialog[open]', { state: 'detached' }).catch(() => {});
@@ -100,6 +102,39 @@ export async function runOperations(J) {
     const s2 = (await sql(`select status from public.reservations where id = $1`, [r[0].id]))[0].status;
     expect(s2 === 'cancelled', `status ${s2}`);
     expect(await page.locator('#keep [data-owner-hold]', { hasText: 'Jun 10' }).count() === 0, 'still listed');
+  });
+
+  await step('4e2 review 18: a space with 2 units: keeping dates says it closes both, and is refused while one unit is booked; kept dates close both', async () => {
+    const sp = await api('/rest/v1/spaces', { property_id: J.house.id, category: 'parking_spot', title: 'Two spots (fictional)', quantity: 2 });
+    expect(sp.status === 201, `space not added: ${sp.status}`);
+    const two = sp.body[0].id;
+    const booked = await api('/rest/v1/rpc/create_booking', { p_space: two, p_starts: '2027-07-01T08:00:00Z', p_ends: '2027-07-03T08:00:00Z', p_kind: 'booking', p_channel: 'direct' });
+    expect(booked.status === 200, `booking ${booked.status}`);
+    try {
+      await page.reload(); await page.waitForSelector('.tabs');
+      await tab('Calendar'); await page.locator('#calSpace').selectOption(two); await page.waitForTimeout(300);
+      await page.locator('#keep [data-act="keepdates"]').click();
+      expect(/All 2 units/.test(await dlgOpen().locator('[data-keep-what]').textContent()), 'the dialog does not say both units close');
+      await dlgOpen().locator('input[name="from"]').fill('2027-07-02');
+      await dlgOpen().locator('input[name="to"]').fill('2027-07-02');
+      await page.waitForFunction(() => /Not free|Free\./.test(document.querySelector('#keepCheck')?.textContent ?? ''));
+      const busy = await page.locator('#keepCheck').textContent();
+      expect(/Not free/.test(busy), `one unit booked, yet: ${busy}`);
+      await dlgOpen().locator('input[name="from"]').fill('2027-07-10');
+      await dlgOpen().locator('input[name="to"]').fill('2027-07-11');
+      await page.waitForFunction(() => /^\s*Free\./.test(document.querySelector('#keepCheck')?.textContent ?? ''));
+      expect(/closes all 2 units/.test(await page.locator('#keepCheck').textContent()), 'the free text does not say all units close');
+      await shot('33b-keep-two-units');
+      await dlgOpen().getByRole('button', { name: 'Keep these dates' }).click();
+      await page.locator('#keep [data-owner-hold]', { hasText: 'Jul 10' }).waitFor();
+      const c = await api('/rest/v1/rpc/availability_conflicts', { p_space: two, p_starts: '2027-07-10T08:00:00Z', p_ends: '2027-07-11T08:00:00Z' });
+      expect(c.status === 200 && c.body.length > 0, `the second unit is still bookable over kept dates: ${JSON.stringify(c.body)}`);
+      const b2 = await api('/rest/v1/rpc/create_booking', { p_space: two, p_starts: '2027-07-10T08:00:00Z', p_ends: '2027-07-11T08:00:00Z', p_kind: 'booking', p_channel: 'direct' });
+      expect(b2.status >= 400, `a booking was taken over kept dates: ${b2.status}`);
+    } finally {
+      await J.be.serviceQuery(`delete from public.spaces where id = $1`, [two]);
+      await page.reload(); await page.waitForSelector('.tabs');
+    }
   });
 
   // ---------------------------------------------------------------- Money: prices, expenses, payouts, earnings
@@ -137,7 +172,7 @@ export async function runOperations(J) {
     await dlgOpen().locator('textarea[name="csv"]').fill(`date,amount,category,place,note\n2027-01-15,23.00,supplies,${placeTitle},soap (fictional)\n2027-01-16,abc,supplies,${placeTitle},\n2027-02-02,40,repairs,${placeTitle},hinge (fictional)`);
     await page.waitForSelector('[data-csv-ready]');
     const prev = (await page.locator('#csvPreview').textContent()).replace(/\s+/g, ' ');
-    expect(/2 rows are ready/.test(prev) && /Row 3: the amount/.test(prev), prev);
+    expect(/2 rows are ready/.test(prev) && /Together \$63/.test(prev) && /Row 3: the amount/.test(prev), prev);
     await dlgOpen().getByRole('button', { name: 'Add 2 rows' }).click();
     await page.waitForTimeout(900);
     const sum = (await sql(`select count(*)::int n, sum(amount_cents)::int s from public.expenses where property_id = $1`, [J.house.id]))[0];
@@ -160,8 +195,18 @@ export async function runOperations(J) {
     await page.locator('[data-month="2027-01"]').waitFor();
     const roomTitle = (await sql(`select title from public.spaces where id = $1`, [room]))[0].title;
     await page.locator('[data-act="pastecsv"][data-kind="payouts"]').click();
-    await dlgOpen().locator('textarea[name="csv"]').fill(`date,space,site,gross,fee\n2027-01-25,${roomTitle},Vrbo,300,9`);
+    // review 12: a column called only "payout" is refused (gross or net?), and a broken quote refuses the paste
+    await dlgOpen().locator('textarea[name="csv"]').fill(`date,space,payout,gross,fee\n2027-01-25,${roomTitle},290,300,9`);
     await page.waitForSelector('[data-csv-ready]');
+    let prev = (await page.locator('#csvPreview').textContent()).replace(/\s+/g, ' ');
+    expect(/0 rows are ready/.test(prev) && /gross.*net/.test(prev), prev);
+    expect(await dlgOpen().locator('button[type=submit]').isDisabled(), 'an ambiguous paste can be added');
+    await dlgOpen().locator('textarea[name="csv"]').fill(`date,space,gross,fee\n2027-01-25,${roomTitle},"300,9`);
+    await page.waitForFunction(() => /not closed/.test(document.querySelector('#csvPreview')?.textContent ?? ''));
+    await dlgOpen().locator('textarea[name="csv"]').fill(`date,space,site,gross,fee\n2027-01-25,${roomTitle},Vrbo,300,9`);
+    await page.waitForFunction(() => /1 row is ready/.test(document.querySelector('#csvPreview')?.textContent ?? ''));
+    prev = (await page.locator('#csvPreview').textContent()).replace(/\s+/g, ' ');
+    expect(/Together \$300 gross .*\$291 net/.test(prev), prev);
     await dlgOpen().getByRole('button', { name: 'Add 1 row' }).click(); await page.waitForTimeout(900);
     const jan = page.locator('[data-month="2027-01"]');
     const net = (await jan.locator('[data-net]').textContent()).trim();
@@ -180,6 +225,30 @@ export async function runOperations(J) {
     const text = fs.readFileSync(await dl.path(), 'utf8');
     expect(/^month,space,gross/.test(text) && /2027-01,.*,800\.00,24\.00,100\.00,85\.00,591\.00/.test(text) && /Shared costs/.test(text), text.slice(0, 400));
     return dl.suggestedFilename();
+  });
+
+  await step('4i1 review 11: 2,001 expenses of $100 in one month (more than the 1,000-row server cap) all count: $200,100, nothing marked incomplete', async () => {
+    await J.be.serviceQuery(`insert into public.expenses (org_id, property_id, category, amount_cents, incurred_on, note)
+      select p.org_id, p.id, 'other', 10000, '2026-11-15', 'bulk (fictional)' from public.properties p, generate_series(1, 2001) where p.id = $1`, [J.house.id]);
+    try {
+      await page.reload(); await page.waitForSelector('.tabs');
+      await money('earnings');
+      const nov = page.locator('[data-month="2026-11"]');
+      await nov.waitFor();
+      const kpis = (await nov.locator('.money-kpis').textContent()).replace(/\s+/g, ' ');
+      expect(/Your expenses\s*\$200,100/.test(kpis), `November: ${kpis}`);
+      expect(await page.locator('[data-incomplete], [data-incomplete-month]').count() === 0, 'marked incomplete');
+      expect(await page.locator('[data-act="exportcsv"]').count() === 2, 'downloads missing');
+      await money('expenses');
+      const total = (await page.locator('[data-expense-total]').textContent()).replace(/\s+/g, ' ');
+      expect(/2,004 expenses entered, \$200,248/.test(total), total);
+      expect(await page.locator('[data-expense]').count() === 200 && await page.locator('[data-expenses-shown]').count() === 1, 'the long list is not shortened with a note');
+      await shot('36b-many-expenses');
+      return kpis.trim();
+    } finally {
+      await J.be.serviceQuery(`delete from public.expenses where note = 'bulk (fictional)'`);
+      await page.reload(); await page.waitForSelector('.tabs');
+    }
   });
 
   await step('4i2 phone 390x844: Inbox, Calendar, Money and Manager fit (no sideways scroll), the bottom bar has six 44 px tabs beside Add, every field has a label, dialogs work by keyboard, little layout shift on load', async () => {
@@ -338,6 +407,29 @@ export async function runOperations(J) {
     expect(r.status >= 400, `agent changed a permission: ${r.status}`);
     const q = await J.agentCall('/rest/v1/rpc/agent_propose', { p_action: 'send_message', p_space: room, p_payload: { text: 'hi' }, p_reason: 'agent test' });
     expect(q.status === 200 && q.body?.status === 'blocked', `send_message set to never was not blocked: ${JSON.stringify(q.body)}`);
+    // review 2: no direct writes; review 17: a malformed suggestion is refused by the database
+    const w1 = await J.agentCall('/rest/v1/pricing_rules', { space_id: room, rule_type: 'base', unit: 'night', amount_cents: 1, set_by: 'manager' });
+    const w2 = await J.agentCall('/rest/v1/communications', { space_id: room, direction: 'outbound', status: 'draft', body: 'x' });
+    expect(w1.status >= 400 && w2.status >= 400, `the agent wrote directly: ${w1.status} ${w2.status}`);
+    const h = await api('/rest/v1/pricing_rules', { space_id: room, rule_type: 'base', unit: 'night', amount_cents: 1, set_by: 'manager' });
+    expect(h.status >= 400, `the host could mark a price as the manager's: ${h.status}`);
+    const bad = await J.agentCall('/rest/v1/rpc/agent_propose', { p_action: 'price_change', p_space: room, p_payload: { new_cents: 9000, starts_on: '<img src=x onerror=alert(1)>', ends_on: '2027-01-01' }, p_reason: 'agent test' });
+    expect(bad.status >= 400, `a malformed suggestion was stored: ${bad.status}`);
+    expect((await sql(`select count(*)::int n from public.pricing_rules where amount_cents = 1`))[0].n === 0, 'a one-cent price was stored');
+  });
+
+  await step('4r2 review 17: a suggestion holding markup (put straight into the test database, past every check) is shown as text, never run', async () => {
+    const owner0 = (await sql(`select id from auth.users limit 1`))[0].id;
+    await J.be.serviceQuery(`insert into public.agent_proposals (host_id, space_id, action, payload, reason, status)
+      values ($1, $2, 'price_change', $3::jsonb, 'test (fictional)', 'pending')`, [owner0, room, JSON.stringify({ unit: 'night', old_cents: 12000, new_cents: 11000, change_pct: -8.333, starts_on: '<img src=x onerror="window.__xss=1">', ends_on: '<b>bold</b>' })]);
+    await page.reload(); await page.waitForSelector('.tabs');
+    await gotoManager();
+    await money('prices');
+    await page.waitForTimeout(600);
+    const ran = await page.evaluate(() => window.__xss === 1 || Boolean(document.querySelector('[data-ai-price] img, #ai img, [data-ai-price] b + b')));
+    expect(!ran, 'markup in a suggestion was run or drawn');
+    expect(await page.getByText('<img src=x', { exact: false }).count() >= 1, 'the payload text is not shown as text');
+    await J.be.serviceQuery(`delete from public.agent_proposals where reason = 'test (fictional)'`);
   });
 
   await step('4s the activity log lists every suggestion, decision and action, and cannot be edited', async () => {

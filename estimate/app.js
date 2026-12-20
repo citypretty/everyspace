@@ -25,12 +25,12 @@ import * as UA from './unit-adapter.js';
 import { parseUnit, unitRequest, queryOptions, viewFor, OWN_CHOICES, TYPE_OF_VIEW, CONDO_FACTS, BUILDING_FACTS, LAND_FACTS, BUILDING_TOTAL_LABELS, ROOF_TYPES, HOA_CHOICES, LINE_LABELS, quantityOf, quantityWords, perUnitYearCents } from './unit-adapter.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import { listingStatus } from '../core/listing-status.js';
-import { keptSearch, scopeFrom, switchOn } from '../core/url-switches.js';
+import { keptSearch, linkIdentity, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS, isHouseWithAdu, mainHomeBedrooms } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
-import { buildSummary, cityPrettyLink, encodeSummary } from '../core/handoff-summary.js';
-import { resolveProperty, PARCEL_SERVICE, displayAddress, parseParcel, parseTyped } from '../core/property-identity.js';
+import { buildSummary, cityPrettyLink, encodeSummary, ownChoiceForScope } from '../core/handoff-summary.js';
+import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped } from '../core/property-identity.js';
 import { agreedRulesFrom } from '../core/identity-profile.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
@@ -419,7 +419,8 @@ function acceptOk(out, run, extra, render = true) {
   if (sc && scopeNeeded()) {
     if (sc === 'unit' && S.handUnit) S.unit = S.handUnit;
     S.handUnit = null;
-    chooseOwn(sc === 'unit' ? 'condo' : 'multi_family', S.focusId);
+    // "whole" on a house with its second home keeps the house, as the page's own button does (review #16)
+    chooseOwn(ownChoiceForScope(sc, S.profile) ?? 'multi_family', S.focusId);
     return;
   }
   if (render) { S.keepStatus = true; renderAll(); }
@@ -1452,7 +1453,7 @@ function summaryHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
-  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? null : null, linkScope: S.linkScope ?? null,
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? (S.identity?.status === 'matched' ? S.identity.property?.unit ?? null : null) : null, linkScope: S.linkScope ?? null,
     netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
   const text = JSON.stringify(summary, null, 1);
   S.summaryText = text;
@@ -1651,7 +1652,7 @@ function scopeHtml() {
     <section class="card" id="scope-ask" aria-labelledby="h-scope"><h2 id="h-scope">Do you own or control the whole property, or one unit?</h2>
       <p class="stack" style="margin-top:8px">The county record shows <strong>${esc(nf.format(n))} homes</strong> on this parcel (${esc(PARCEL_CREDIT)}). What can be rented, and what it could earn, is different for the whole property and for one unit, so nothing is worked out until you say.</p>
       ${aduLot ? `<p class="small" id="scope-adu">The record reads as a house with a possible second home (${esc(nf.format(Number(at.adu_area_sqft.value)))} sq ft): not an apartment building. Confirm it on the property page.</p>` : ''}
-      <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="${aduLot ? 'single_family' : 'multi_family'}">${aduLot ? 'The whole property (the house and the second home)' : `The whole property (all ${esc(nf.format(n))} homes)`}</button>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="${esc(ownChoiceForScope('whole', S.profile))}">${aduLot ? 'The whole property (the house and the second home)' : `The whole property (all ${esc(nf.format(n))} homes)`}</button>
       <button class="btn" id="scope-unit" type="button" data-act="scope" value="condo">One unit</button></div>
       <p class="small muted" style="margin-top:8px">One unit: the building's totals (bedrooms, yard, parking) are not counted as yours; you add your own unit's facts.</p></section></div>`;
 }
@@ -2132,22 +2133,30 @@ if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
 // An address submitted on the homepage arrives in the URL fragment (#address=...) or, without JavaScript there,
 // the query (?address=...). Start the lookup once, as if the button had been pressed, then clear it from the address bar.
 (function startFromUrl() {
-  let addr = '', handParcel = null;
+  let addr = '', handParcel = null, linkError = null;
   /** @type {URLSearchParams|null} */
   let frag = null;
   try {
     frag = new URLSearchParams(location.hash.replace(/^#/, ''));
     addr = frag.get('address') || new URLSearchParams(location.search).get('address') || '';
-    // a Los Angeles County assessor parcel number handed over with the address (10 digits, dashes allowed): opened exactly, then checked
-    // also the property key the hand-off summary carries (lac-ain:<AIN>)
-    handParcel = parseParcel(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '');
-    // what the owner controls, carried by the summary's reopen link: whole property or one unit (and which unit)
-    // read strictly by core/url-switches.js (query first, else the fragment); kept in the address bar like the switches
-    const sc = scopeFrom(location.search) ?? scopeFrom(location.hash.replace(/^#/, ''));
-    S.nextScope = sc?.scope ?? null;
-    S.nextUnit = sc?.unit ? CORE_PARCEL.cleanUnit(sc.unit) : null;
+    // who the link says the property is (core/url-switches.js linkIdentity, review #16): a Los Angeles County parcel number (10 digits,
+    // dashes allowed, or the summary's property key lac-ain:<AIN>), the ownership scope and the unit, read from the query and the fragment
+    // together. A malformed, repeated or contradictory value is refused with its reason and nothing from the link is used.
+    const li = linkIdentity(location.search, location.hash);
+    linkError = li.error;
+    handParcel = li.parcel;
+    S.nextScope = li.scope;
+    S.nextUnit = li.unit ? CORE_PARCEL.cleanUnit(li.unit) : null;
   } catch { addr = ''; }
   addr = addr.trim().slice(0, MAX_ADDRESS);
+  if (linkError) {
+    // the address (if any) is put in the box, but nothing is looked up until the owner presses the button: never another property silently
+    try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
+    if (addr) els.input.value = addr;
+    announce(`${linkError} Check the link, or type the address and press the button.`, true);
+    els.input.focus();
+    return;
+  }
   if (!addr && handParcel) {
     // a parcel with no address: the parcel's own site address from the assessor record is shown and used; nothing else is assumed
     try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }

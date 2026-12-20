@@ -4,6 +4,8 @@
 // why, the legal status, the gross and net yearly ranges, the assumptions behind them, their sources and a confidence label.
 // It carries NO personal data: no name, no e-mail, no account, no listing link, no guest or host data. Pure: no I/O, no clock.
 
+import { cleanUnit } from './parcel.js';
+
 export const SUMMARY_SCHEMA = 'everyspace.property-summary/1';
 /** Longest summary a link may carry (characters of the encoded text). */
 export const MAX_SUMMARY_CHARS = 16000; // the #es= link limit both apps apply; a link carries the compact form (compactSummary)
@@ -45,8 +47,25 @@ export function reopenLink({ propertyKey, address, scope, unit = null }) {
   return `${ESTIMATOR_URL}?${q.toString()}#${new URLSearchParams({ address: String(address ?? '').slice(0, 300) }).toString()}`;
 }
 
+/**
+ * What a reopen link's scope means for this property, as the page's own scope buttons say it (review #16): 'unit' -> one unit ('condo');
+ * 'whole' -> the house with its second home ('single_family') when the record reads as a house with a possible ADU, else the whole
+ * building ('multi_family'). Null for anything else. The building's classification is never changed by the scope.
+ * @param {string|null} scope @param {any} profile
+ */
+export function ownChoiceForScope(scope, profile) {
+  if (scope === 'unit') return 'condo';
+  if (scope !== 'whole') return null;
+  const at = profile?.attributes ?? {};
+  const units = val(at.units);
+  const houseAdu = Number(units) === 2 && val(at.property_type) === 'single_family' && (val(at.adu_area_sqft) !== null || val(at.adu_present) === true);
+  return houseAdu ? 'single_family' : 'multi_family';
+}
+
 export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null, unit = null, linkScope = null }) {
   const at = profile?.attributes ?? {};
+  // the unit: what the page holds, else the label the owner typed on the property list (review #16)
+  if (ownership === 'condo' && !unit && typeof val(at.unit_label) === 'string') unit = cleanUnit(val(at.unit_label));
   const rows = new Map((ranking ?? []).map((r) => [r.id, r]));
   const byId = new Map((opps ?? []).map((o) => [o.id, o]));
   /** @type {Set<string>} */

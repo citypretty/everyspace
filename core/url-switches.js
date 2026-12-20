@@ -48,3 +48,33 @@ export function keptSearch(search) {
 export function switchOn(search, name) {
   return keptSearch(search).replace(/^\?/, '').split('&').includes(`${name}=${SWITCHES[name]}`);
 }
+
+/** A parcel number as a link may carry it: 'lac-ain:<10 digits>', or 10 digits with or without dashes -> the 10 digits; else null. @param {string} v */
+const parcelOf = (v) => { const m = /^(?:lac-ain:)?(\d{4})-?(\d{3})-?(\d{3})$/i.exec(String(v ?? '').trim()); return m ? `${m[1]}${m[2]}${m[3]}` : null; };
+
+/**
+ * Who the link says the property is, read from the query AND the fragment together (review #16): the parcel number, the ownership scope
+ * and the unit. Strict: a malformed value, the same parameter more than once (even with the same value), or the query and the fragment
+ * disagreeing is refused with a reason in `error`, and then nothing from the link is used. Never the first of several; never dropped silently.
+ * @param {string} search location.search @param {string} hash location.hash
+ * @returns {{parcel:string|null, scope:'whole'|'unit'|null, unit:string|null, error:string|null}}
+ */
+export function linkIdentity(search, hash) {
+  const none = { parcel: null, scope: null, unit: null };
+  /** @type {URLSearchParams[]} */ let parts;
+  try { parts = [new URLSearchParams(String(search ?? '').replace(/^\?/, '')), new URLSearchParams(String(hash ?? '').replace(/^#/, ''))]; } catch { return { ...none, error: 'The link could not be read.' }; }
+  const all = (/** @type {string} */ k) => parts.flatMap((p) => p.getAll(k));
+  const fail = (/** @type {string} */ why) => ({ ...none, error: why });
+  const shown = (/** @type {string} */ v) => String(v).slice(0, 40);
+  const ps = all('parcel');
+  if (ps.length > 1) return fail(`The link carries more than one parcel number (${ps.map(shown).join(', ')}), so none of them was opened.`);
+  const parcel = ps.length ? parcelOf(ps[0]) : null;
+  if (ps.length && !parcel) return fail(`The parcel number in the link (${shown(ps[0])}) is not a Los Angeles County parcel number, so nothing was opened from it.`);
+  const sc = all('scope');
+  if (sc.length > 1) return fail(`The link says more than one ownership scope (${sc.map(shown).join(', ')}), so it was not used.`);
+  if (sc.length && !SETTINGS.scope.test(sc[0])) return fail(`The ownership scope in the link (${shown(sc[0])}) is not "whole" or "unit", so it was not used.`);
+  const us = all('unit');
+  if (us.length > 1) return fail(`The link names more than one unit (${us.map(shown).join(', ')}), so it was not used.`);
+  if (us.length && (!SETTINGS.unit.test(us[0]) || sc[0] !== 'unit')) return fail(`The unit in the link (${shown(us[0])}) ${sc[0] !== 'unit' ? 'comes without scope=unit' : 'is not a unit label'}, so it was not used.`);
+  return { parcel, scope: sc.length ? /** @type {'whole'|'unit'} */ (sc[0]) : null, unit: us.length ? us[0] : null, error: null };
+}

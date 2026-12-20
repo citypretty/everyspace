@@ -257,3 +257,25 @@ test('#7 words after the street that are not part of it are refused, never dropp
   assert.equal(parseTyped('100 Sample Ave N, Los Angeles, CA 90001').ok, true);
   assert.equal(parseTyped('100 Park View Ave, Los Angeles, CA 90001').ok, true);
 });
+
+test('hand-off: an assessor-style address with no commas is read; with the parcel number it opens exactly that parcel', async () => {
+  const t = parseTyped('100 SAMPLE AVE LOS ANGELES CA 90001');
+  assert.equal(t.ok, true);
+  assert.deepEqual([t.houseNo, t.street, t.suffix, t.city, t.state, t.zip], ['100', 'SAMPLE', 'AVE', 'LOS ANGELES', 'CA', '90001']);
+  const r = await resolveProperty({ parcel: 'lac-ain:9990001001', address: '100 SAMPLE AVE LOS ANGELES CA 90001' }, deps());
+  assert.equal(r.status, 'matched');
+  assert.equal(r.property.parcelId, '9990001001');
+  const alone = await resolveProperty('100 SAMPLE AVE LOS ANGELES CA 90001', deps());
+  assert.equal(alone.status, 'matched');
+  assert.equal(alone.property.parcelId, '9990001001');
+  // the parcel's own address disagrees with the one given: asked, never opened
+  const dis = await resolveProperty({ parcel: '9990001001', address: '102 SAMPLE AVE LOS ANGELES CA 90001' }, deps());
+  assert.equal(dis.status, 'needs_confirmation');
+  // no street type: where the street ends cannot be told, so it is refused rather than guessed
+  assert.equal(parseTyped('100 SAMPLEWAY LOS ANGELES CA 90001').ok, false);
+  // an address that cannot be read next to a valid parcel number: the parcel is offered, not opened
+  const un = await resolveProperty({ parcel: '9990001001', address: '100 SAMPLEWAY LOS ANGELES CA 90001' }, deps());
+  assert.equal(un.status, 'needs_confirmation');
+  assert.equal(un.candidates.length, 1);
+  assert.equal(un.candidates[0].parcelId, '9990001001');
+});

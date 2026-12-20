@@ -67,6 +67,28 @@ export function parseParcel(v) {
 export const propertyKey = (ain) => `lac-ain:${ain}`;
 
 /**
+ * An address written the way the county writes a site address, with no commas ("3636 EXAMPLE AVE LOS ANGELES CA 90066"): split into
+ * the street (up to its street type) and the place after it. Only when the line has no comma, ends with a state code or a ZIP, and the
+ * street has a recognised street type, so the boundary between street and city is known; otherwise null (the caller asks for a comma).
+ * @param {string} line
+ * @returns {string[]|null}
+ */
+function assessorStyle(line) {
+  if (line.includes(',')) return null;
+  const t = upper(line).replace(/[.#]/g, ' ').split(/\s+/).filter(Boolean);
+  let end = t.length;
+  if (/^\d{5}(?:-\d{4})?$/.test(t[end - 1] ?? '')) end--;
+  const hasState = end > 0 && (STATES.has(t[end - 1]) || t[end - 1] === 'CALIFORNIA');
+  if (!hasState && end === t.length) return null; // neither a ZIP nor a state at the end: not this shape
+  const p = parseStreet(line);
+  if (!p || !p.suffix) return null;
+  const used = 1 + (p.dir ? 1 : 0) + p.core.length + 1;
+  const place = t.slice(used);
+  if (!place.length) return null;
+  return [t.slice(0, used).join(' '), place.join(' ')];
+}
+
+/**
  * Split typed text into validated parts. Never builds SQL.
  * @param {string} address
  */
@@ -76,7 +98,11 @@ export function parseTyped(address) {
   if (!t) return bad('empty address');
   if (t.length > 200) return bad('address too long');
   const u = stripUnit(t);
-  const parts = u.address.split(',').map((s) => s.trim()).filter(Boolean);
+  const parts = assessorStyle(u.address) ?? u.address.split(',').map((s) => s.trim()).filter(Boolean);
+  // a line with no comma that ends with a state or ZIP but has no street type: where the street ends cannot be told, so it is asked
+  if (parts.length === 1 && /\b(?:[A-Z]{2}|CALIFORNIA)(?:\s+\d{5}(?:-\d{4})?)?$|\b\d{5}(?:-\d{4})?$/i.test(parts[0]) && !parseStreet(parts[0])?.suffix) {
+    return bad('where the street name ends could not be told; put a comma before the city');
+  }
   const p = parseStreet(parts[0]);
   if (!p) return bad('the address has no house number');
   if (!/^\d{1,6}$/.test(p.num)) return bad('house numbers with letters or fractions are not supported');
@@ -273,6 +299,15 @@ export async function resolveProperty(input, deps = {}) {
       if (pt.lng < b.w || pt.lng > b.e || pt.lat < b.s || pt.lat > b.n) return out('outside_coverage', 'outside_coverage', 'The point is outside Los Angeles County, the only county covered today.');
     }
     const typed = q.address ? parseTyped(q.address) : null;
+    if (typed && !typed.ok && parcel) {
+      // a parcel number with an address that cannot be read: the parcel is shown, but it is not opened until the visitor says it is theirs
+      const r = await byAin(parcel, 'open the parcel number given');
+      if (!r.ok) return out('not_found', 'service_error', `The county parcel service did not answer (${r.reason}). Nothing is assumed.`);
+      const f = rows(r.json)[0];
+      if (!f) return out('not_found', 'no_such_parcel', `No Los Angeles County parcel has the number ${parcel}.`);
+      return out('needs_confirmation', 'inputs_disagree', `The address given could not be read (${typed.why}), so it could not be checked against the parcel number ${parcel}, which is at ${siteAddressOf(f.attributes)}. Is this your property?`,
+        { candidates: [candidate(f.attributes, ['given as parcel number', 'address not read'])], candidateCount: 1 });
+    }
     if (typed && !typed.ok) return out('not_found', 'bad_query', `The address could not be read: ${typed.why}.`);
     const T = typed && typed.ok ? typed : null;
     if (T && T.state && T.state !== 'CA') return out('outside_coverage', 'outside_coverage', `The address is in ${T.state}; only Los Angeles County is covered today.`);

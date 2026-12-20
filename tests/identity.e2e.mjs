@@ -218,6 +218,22 @@ await scenario('hand-off reopen: the summary\'s link opens exactly the same parc
   assert.deepEqual(again.ownershipScopeFromLink, { scope: 'unit', unit: '2' });
 });
 
+await scenario('City Pretty link: parcel key, scope=whole and an assessor-style address with no commas open exactly that parcel, no question', async (page, rec) => {
+  // the exact shape City Pretty sends: ?feasible=1&parcel=lac-ain%3A<AIN>&scope=whole#address=<SITE ADDRESS AS ON THE RECORD>
+  await page.goto(`${ORIGIN}/estimate/?feasible=1&parcel=lac-ain%3A9990001001&scope=whole#address=${encodeURIComponent('100 SAMPLE AVE LOS ANGELES CA 90001')}`);
+  await settled(page);
+  assert.equal(await page.locator('#identity-step, #unit-step').count(), 0, 'no question');
+  assert.match(await page.locator('#identity-line').innerText(), /key lac-ain:9990001001/);
+  assert.ok(rec.identity.some((u) => u.includes('9990001001')), 'the parcel number was used for the lookup');
+  await toEarn(page);
+  const s = await summary(page);
+  assert.equal(s.propertyKey, 'lac-ain:9990001001');
+  // the same link with the parcel's address replaced by another parcel's: asked, never opened
+  await page.goto(`${ORIGIN}/estimate/?parcel=lac-ain%3A9990001001&scope=whole#address=${encodeURIComponent('104 SAMPLE AVE LOS ANGELES CA 90001')}`);
+  await page.waitForSelector('#identity-step');
+  assert.equal(await page.locator('#facts').count(), 0);
+});
+
 await scenario('a malformed or repeated parcel in a link is refused with its reason, and nothing is looked up (#16)', async (page, rec) => {
   await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '?feasible=1&parcel=lac-ain:123'));
   await page.waitForFunction(() => /parcel number in the link/.test(document.getElementById('status')?.textContent ?? ''));

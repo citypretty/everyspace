@@ -32,7 +32,7 @@ import { sourcedPrice } from '../core/sourced-prices.js';
 import { leasePrice } from '../core/lease-prices.js';
 import { commercialPrice } from '../core/commercial-prices.js';
 import { buildSummary, encodeSummary } from '../core/handoff-summary.js';
-import { resolveProperty, PARCEL_SERVICE, displayAddress } from '../core/property-identity.js';
+import { resolveProperty, PARCEL_SERVICE, displayAddress, parseParcel, parseTyped } from '../core/property-identity.js';
 const PARCEL_CREDIT = PARCEL_SERVICE.credit;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -299,9 +299,10 @@ async function lookup(extra = {}) {
     // the county parcel service did not answer at all: the earlier lookup runs instead, which never accepts another city silently either
     // (core/place-check.js) and asks before any different address (docs/HANDOFF.md); it is said on the page that the parcel was not confirmed
     else if (id.code === 'service_error' && !pick) { S.identity = { ...id, fellBack: true }; }
-    // outside Los Angeles County the parcel layer has nothing to say: the nationwide lookup answers (it names its own county and says
-    // which local rules are not on file); nothing from Los Angeles is applied
-    else if (id.status === 'outside_coverage' && !pick) { S.identity = { ...id, fellBack: 'outside' }; }
+    // another STATE: the nationwide lookup answers (its own geocoder, never the LA County locator; it names its county and says local
+    // rules are not on file). A California address outside Los Angeles County stops here with the reason: the LA County locator would
+    // otherwise find a same-named street inside the county (the baseline's Santa Ana defect)
+    else if (id.status === 'outside_coverage' && !pick && otherState(typed.base)) { S.identity = { ...id, fellBack: 'outside' }; }
     else {
       S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy'); progress.done();
       S.base = null; S.extra = {}; recompute();
@@ -394,6 +395,14 @@ function acceptOk(out, run, extra, render = true) {
   announce('Here is your property. Type over anything that is not right.');
   S.focusId = extra.focusId ?? 'h-profile';
   follow(run, out.pending ?? []);
+  // a reopen link said what the owner controls: applied once, only where the question is asked (a parcel with 2+ homes)
+  const sc = S.handScope; S.handScope = null;
+  if (sc && scopeNeeded()) {
+    if (sc === 'unit' && S.handUnit) S.unit = S.handUnit;
+    S.handUnit = null;
+    chooseOwn(sc === 'unit' ? 'condo' : 'multi_family', S.focusId);
+    return;
+  }
   if (render) { S.keepStatus = true; renderAll(); }
 }
 
@@ -494,6 +503,7 @@ els.form.addEventListener('submit', (ev) => {
   resetSession(); S.address = q; S.picked = getPickedLocation(q); S.run++;
   // a handed-over parcel number belongs to the address it came with: it is used for that first lookup only
   S.handParcel = S.nextParcel && q === S.nextAddress ? S.nextParcel : null; S.nextParcel = null;
+  S.handScope = q === S.nextAddress ? S.nextScope ?? null : null; S.handUnit = S.handScope === 'unit' ? S.nextUnit ?? null : null; S.nextScope = null; S.nextUnit = null;
   renderAll();
   lookup();
 });
@@ -876,6 +886,8 @@ function ownHtml() {
 }
 
 /** Which parcel this is and why, from the shared identity: the rules city, and any note (a community name, a unit that is not its own parcel, a possible ADU). */
+/** The two-letter state typed, when it is not California; null otherwise. @param {string} text */
+function otherState(text) { const t = parseTyped(String(text ?? '')); return t.ok && t.state && t.state !== 'CA' ? t.state : null; }
 function identityLineHtml() {
   const id = S.identity;
   if (id?.fellBack === true && !S.notFound) return '<p class="small muted" id="identity-line" data-identity="unconfirmed">The county parcel service did not answer, so this parcel was found by the older address search and is not confirmed against the assessor record. Check the address and parcel number.</p>';
@@ -1372,7 +1384,7 @@ const PRICE_KIND = { listed: 'median listed asking price, Inside Airbnb; not ear
 function feasRowHtml(a, cards, view) {
   const conflicts = a.conflicts.length ? `Cannot run with: ${esc(a.conflicts.map((c) => c.label).join(', '))}` : '<span class="muted">No conflict on file</span>';
   const pr = a.figure?.priceRange ?? null;
-  const rangeWords = !pr ? '' : pr.loCents === null ? `Price uncertainty: the source publishes one figure, not a spread (${esc(PRICE_KIND[pr.kind] ?? pr.kind)}).`
+  const rangeWords = !pr ? '' : pr.loCents === null ? `Price uncertainty: the source publishes one figure, not a spread (${esc(PRICE_KIND[pr.kind] ?? pr.kind)}).${pr.grossAtPrice ? ` At exactly that figure the gross is ${money(pr.grossAtPrice)} a year; the wider range above is the estimator's own planning spread, not the source's.` : ''}`
     : `Price uncertainty: ${esc(pr.rangeLabel ?? 'middle half of listed asking prices')} ${money(pr.loCents)} to ${money(pr.hiCents)} a ${esc(pr.unit)}, so gross about ${money(pr.grossAtLowPrice)} to ${money(pr.grossAtHighPrice)} a year.`;
   const prHtml = pr ? `<div class="sourced-price" data-sourced-price="${esc(a.id)}" data-price-kind="${esc(pr.kind ?? 'listed')}"><div>${rangeWords}</div>
     <details><summary>How the price was made</summary><ul class="plain">${pr.adjustments.map((t) => `<li>${esc(t)}</li>`).join('')}${pr.caveats.map((t) => `<li class="muted">${esc(t)}</li>`).join('')}</ul></details></div>` : '';
@@ -1417,12 +1429,13 @@ function summaryHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
-  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null,
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? null : null,
     netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
   const text = JSON.stringify(summary, null, 1);
   S.summaryText = text;
   return dKey('feas-summary', 'Summary for other apps (JSON, no personal data)', `<p class="small muted">The same figures as above, in the shape documented in docs/HANDOFF.md, for City Pretty or any other app. It holds the address, the parcel number and the options; nothing about you.</p>
     <p><button class="btn sm" type="button" data-act="copy-summary" id="copy-summary">Copy the summary</button> <span class="small muted" id="copy-summary-status" role="status"></span></p>
+    ${summary.reopenLink ? `<p class="small">Link that reopens exactly this parcel${summary.ownershipScope ? ` (${summary.ownershipScope === 'unit' ? 'one unit' : 'the whole property'})` : ''}: <a id="reopen-link" href="${esc(summary.reopenLink)}">${esc(summary.reopenLink)}</a></p>` : ''}
     <pre class="tiny" id="feas-summary-json" data-encoded-length="${encodeSummary(summary).length}" style="max-height:320px;overflow:auto;white-space:pre-wrap">${esc(text)}</pre>`, false, 'panel');
 }
 /** Demand evidence from the listed-prices table (only when that switch is on too): a count of similar listings and their review activity, never occupancy. */
@@ -2069,10 +2082,26 @@ if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
     frag = new URLSearchParams(location.hash.replace(/^#/, ''));
     addr = frag.get('address') || new URLSearchParams(location.search).get('address') || '';
     // a Los Angeles County assessor parcel number handed over with the address (10 digits, dashes allowed): opened exactly, then checked
-    const pa = String(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '').replace(/-/g, '').trim();
-    handParcel = /^\d{10}$/.test(pa) ? pa : null;
+    // also the property key the hand-off summary carries (lac-ain:<AIN>)
+    handParcel = parseParcel(frag.get('parcel') || new URLSearchParams(location.search).get('parcel') || '');
+    // what the owner controls, carried by the summary's reopen link: whole property or one unit (and which unit)
+    const sc = String(frag.get('scope') || new URLSearchParams(location.search).get('scope') || '').toLowerCase();
+    S.nextScope = sc === 'whole' || sc === 'unit' ? sc : null;
+    const un = CORE_PARCEL.cleanUnit(frag.get('unit') || new URLSearchParams(location.search).get('unit') || '');
+    S.nextUnit = S.nextScope === 'unit' && un ? un : null;
   } catch { addr = ''; }
   addr = addr.trim().slice(0, MAX_ADDRESS);
+  if (!addr && handParcel) {
+    // a parcel with no address: the parcel's own site address from the assessor record is shown and used; nothing else is assumed
+    try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
+    resolveProperty({ parcel: handParcel }, { fetch: lookupFetch, now: nowIso(), timeoutMs: 8000 }).then((id) => {
+      if (id.status !== 'matched') { announce(`${id.reason}`, true); els.input.focus(); return; }
+      const a = displayAddress(id.property);
+      els.input.value = a; S.nextParcel = handParcel; S.nextAddress = a;
+      els.form.requestSubmit();
+    }, () => announce('The parcel could not be opened just now. Type the address instead.', true));
+    return;
+  }
   if (!addr) return;
   // the address is read once and cleared; only the page switches stay (core/url-switches.js): never a number, never the address
   try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }

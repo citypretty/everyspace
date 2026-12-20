@@ -281,7 +281,10 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
         adjustments: sourced.adjustments, caveats: sourced.caveats, ...(sourced.rangeLabel ? { rangeLabel: sourced.rangeLabel } : {}) };
       figure.priceRange = sourced.range
         ? { ...base, ...sourced.range, grossAtLowPrice: Math.round(figure.grossLo * k(sourced.range.loCents)), grossAtHighPrice: Math.round(figure.grossHi * k(sourced.range.hiCents)) }
-        : { ...base, loCents: null, hiCents: null, unit: o.unit, grossAtLowPrice: null, grossAtHighPrice: null };
+        : { ...base, loCents: null, hiCents: null, unit: o.unit, grossAtLowPrice: null, grossAtHighPrice: null,
+          // the gross at exactly the source's figure (baseline scenario); the conservative-optimistic spread around it is the estimator's
+          // own planning spread (docs/revenue-method.md), not the source's
+          grossAtPrice: sc?.baseline?.grossCentsPerYear ?? null };
     }
     const reasons = [];
     if (legal.status !== 'allowed') reasons.push(legal.status === 'not_allowed' ? `Not allowed: ${legal.text}` : `Rules not on file: ${legal.text}`);

@@ -82,7 +82,7 @@ Field rules:
 ### Passing it in a link
 
 `encodeSummary(summary)` gives URL-safe text (base64url of the UTF-8 JSON); `decodeSummary(text)` reads it back strictly (wrong schema, not
-JSON or over 16,000 characters gives `null`). Suggested shape for the receiving app: `https://<receiving app>/…#es=<encoded summary>`.
+JSON or over 40,000 characters gives `null`). Suggested shape for the receiving app: `https://<receiving app>/…#es=<encoded summary>`.
 Put it in the fragment (`#`), never the query (`?`), so it is not sent to any server. City Pretty does not read it yet.
 
 ## 3. The feasibility switch (`?feasible=1`)

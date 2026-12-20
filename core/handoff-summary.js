@@ -6,7 +6,7 @@
 
 export const SUMMARY_SCHEMA = 'everyspace.property-summary/1';
 /** Longest summary a link may carry (characters of the encoded text). */
-export const MAX_SUMMARY_CHARS = 16000;
+export const MAX_SUMMARY_CHARS = 40000; // raised from 16,000 when every option began carrying its price basis and price source (a URL fragment, not sent to a server)
 
 /** @param {any} a */
 const val = (a) => (a && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined ? a.value : null);
@@ -29,7 +29,23 @@ function priceBasisOf(a) {
  * @param {{profile:any, address:string, residence:'yes'|'no', feasibility:any, ranking:any[], opps:any[], now:string, netLo?:number|null, netHi?:number|null,
  *   grossLo?:number|null, grossHi?:number|null}} input
  */
-export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null }) {
+/** Where the estimator lives; the summary's reopen link points here. */
+export const ESTIMATOR_URL = 'https://citypretty.github.io/everyspace/estimate/';
+/** 'whole' (the owner controls the whole property) or 'unit' (one home in it), from what the owner said they own; null when not said. */
+export const scopeOf = (/** @type {string|null} */ ownership) => (ownership === 'condo' ? 'unit' : ownership === 'house' || ownership === 'building' || ownership === 'land' ? 'whole' : null);
+
+/**
+ * A link that reopens the estimator on exactly this parcel with the same scope: the property key in the query, the address in the
+ * fragment (never sent to a server). Null without a Los Angeles County property key.
+ * @param {{propertyKey:string|null, address:string, scope:string|null, unit?:string|null}} p
+ */
+export function reopenLink({ propertyKey, address, scope, unit = null }) {
+  if (!propertyKey || !/^lac-ain:\d{10}$/.test(propertyKey)) return null;
+  const q = new URLSearchParams({ feasible: '1', parcel: propertyKey, ...(scope ? { scope } : {}), ...(scope === 'unit' && unit ? { unit: String(unit) } : {}) });
+  return `${ESTIMATOR_URL}?${q.toString()}#${new URLSearchParams({ address: String(address ?? '').slice(0, 300) }).toString()}`;
+}
+
+export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null, unit = null }) {
   const at = profile?.attributes ?? {};
   const rows = new Map((ranking ?? []).map((r) => [r.id, r]));
   const byId = new Map((opps ?? []).map((o) => [o.id, o]));
@@ -71,6 +87,13 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
     generatedAt: now,
     address: String(address ?? '').slice(0, 300),
     parcelId: val(at.apn) ?? val(at.parcel_id) ?? null,
+    // the shared property identity key (lac-ain:<AIN>) when the assessor record matched; null otherwise
+    propertyKey: typeof val(at.property_key) === 'string' ? val(at.property_key) : null,
+    // the local rules the estimator applied: from the assessor record's city, not the mailing city
+    rulesPlace: val(at.jurisdiction) ? { city: val(at.jurisdiction).city ?? null, unincorporated: Boolean(val(at.jurisdiction).unincorporated), county: val(at.jurisdiction).county ?? null } : null,
+    ownershipScope: scopeOf(ownership),
+    unit: ownership === 'condo' && unit ? String(unit) : null,
+    reopenLink: reopenLink({ propertyKey: typeof val(at.property_key) === 'string' ? val(at.property_key) : null, address: String(address ?? ''), scope: scopeOf(ownership), unit: ownership === 'condo' ? unit : null }),
     property: {
       useType: fact(at.property_type), units: fact(at.units), bedrooms: fact(at.bedrooms), livingAreaSqft: fact(at.living_area_sqft), lotAreaSqft: fact(at.lot_area_sqft),
       backYardSqft: fact(at.usable_back_yard_sqft) ?? fact(at.back_yard_sqft), drivewaySqft: fact(at.driveway_area_sqft), garage: fact(at.garage_present), pool: fact(at.pool_present),

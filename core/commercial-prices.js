@@ -30,16 +30,17 @@ const num = (a) => (a && a.tag !== 'unavailable' && typeof a.value === 'number' 
  * @returns {null|{priceCents:any, range:{loCents:number, hiCents:number, unit:string}, rangeLabel:string, adjustments:string[], caveats:string[], level:'area', kind:'commercial', sourceUrl:string}}
  */
 export function commercialPrice(o, profile, now, ctx = {}) {
-  if (!o || o.categoryKey !== 'garage_storage' || o.unit !== 'month') return null;
+  if (!o || o.categoryKey !== 'garage_storage' || (o.unit !== 'month' && o.unit !== 'week')) return null;
+  const per = o.unit === 'week' ? 12 / 52 : 1; // a month of rent spread over 52/12 weeks
   if (ctx.view === 'condo') return null; // one unit in a building: no garage of its own on file
   const at = profile?.attributes ?? {};
   const area = num(at.garage_area_sqft);
   if (!area) return null; // no area, no price: never a guessed size
   const S = PUBLIC_STORAGE_LA_2025;
   const sqft = Math.round(area.value);
-  const hi = (S.realizedRentPerOccupiedSqftYear / 12) * sqft, lo = (S.realizedRentPerAvailableSqftYear / 12) * sqft;
+  const hi = (S.realizedRentPerOccupiedSqftYear / 12) * sqft * per, lo = (S.realizedRentPerAvailableSqftYear / 12) * sqft * per;
   const adjustments = [
-    `Price: Public Storage's realized rent in its Los Angeles market in 2025, $${S.realizedRentPerOccupiedSqftYear} a year per occupied sq ft ($${(S.realizedRentPerOccupiedSqftYear / 12).toFixed(2)} a month), times the garage area ${sqft.toLocaleString('en-US')} sq ft (${area.tag === 'owner-confirmed' ? 'you said' : 'from the outlines'}).`,
+    `Price: Public Storage's realized rent in its Los Angeles market in 2025, $${S.realizedRentPerOccupiedSqftYear} a year per occupied sq ft ($${(S.realizedRentPerOccupiedSqftYear / 12).toFixed(2)} a month), times the garage area ${sqft.toLocaleString('en-US')} sq ft (${area.tag === 'owner-confirmed' ? 'you said' : 'from the outlines'})${o.unit === 'week' ? ', as a weekly price (a month is 52/12 weeks)' : ''}.`,
     'Assumption: the whole garage floor is offered for storage. Change the price if only part of it is.',
     'No discount for a residential garage (access hours, security, climate control, no on-site staff) is taken off: no sourced figure for it exists here. A home garage would likely rent for less than a managed facility; by how much is not known.',
     `Range: from the same filing, $${S.realizedRentPerAvailableSqftYear} a year per available sq ft (which counts empty space, ${Math.round(S.averageOccupancy * 1000) / 10}% average occupancy) to $${S.realizedRentPerOccupiedSqftYear} per occupied sq ft.`,
@@ -47,7 +48,7 @@ export function commercialPrice(o, profile, now, ctx = {}) {
   return {
     priceCents: { value: Math.round(hi * 100), unit: 'cents', tag: 'estimated', confidence: COMMERCIAL_CONFIDENCE, source: `${S.source} (commercial comparison)`, sourceUrl: S.sourceUrl, retrievedAt: now,
       method: adjustments.join(' '), note: 'A commercial self-storage comparison, not residential earnings.' },
-    range: { loCents: Math.round(lo * 100), hiCents: Math.round(hi * 100), unit: 'month' },
+    range: { loCents: Math.round(lo * 100), hiCents: Math.round(hi * 100), unit: o.unit },
     rangeLabel: 'realized self-storage rent per available to per occupied sq ft (Public Storage, Los Angeles, 2025)',
     adjustments,
     caveats: ['Commercial comparison: what a large self-storage operator collected across 217 Los Angeles facilities, not what a home garage earns.', 'How often it would be rented stays an assumption.'],

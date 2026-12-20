@@ -63,3 +63,9 @@ test('identity attributes: rules city, hidden key, possible ADU only from a seco
   assert.equal(b.jurisdiction.value.unincorporated, true);
   assert.equal(b.adu_present, undefined);
 });
+
+test('garage storage by the week: the monthly figure spread over 52/12 weeks', () => {
+  const p = commercialPrice({ categoryKey: 'garage_storage', unit: 'week' }, prof({ garage_area_sqft: A(100, 'owner-confirmed') }), NOW);
+  assert.equal(p.priceCents.value, Math.round(PUBLIC_STORAGE_LA_2025.realizedRentPerOccupiedSqftYear / 12 * 100 * 12 / 52 * 100));
+  assert.equal(p.range.unit, 'week');
+});

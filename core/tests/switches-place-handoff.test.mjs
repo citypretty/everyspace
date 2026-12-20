@@ -100,3 +100,23 @@ test('summary carries no personal data and survives the link encoding', () => {
   assert.equal(decodeSummary(encodeSummary({ schema: 'other', options: [] })), null);
   assert.equal(decodeSummary('A'.repeat(MAX_SUMMARY_CHARS + 1)), null);
 });
+
+test('hand-off: property key, ownership scope, reopen link and each option\'s price basis', async () => {
+  const { reopenLink, scopeOf } = await import('../handoff-summary.js');
+  const withKey = { attributes: { ...HOUSE.attributes, property_key: { ...SV('lac-ain:9990001001'), hidden: true } }, history: {} };
+  const v = legalIncomeView(withKey, { now: NOW, view: 'house', feasibility: {} });
+  const s = buildSummary({ profile: withKey, address: '1 Test St, Los Angeles, CA 90066', residence: 'yes', feasibility: v.main.feasibility, ranking: v.main.ranking, opps: v.main.opps, now: NOW, ownership: 'house' });
+  assert.equal(s.propertyKey, 'lac-ain:9990001001');
+  assert.equal(s.ownershipScope, 'whole');
+  assert.deepEqual(s.rulesPlace, { city: 'Los Angeles', unincorporated: false, county: 'Los Angeles County' });
+  const u = new URL(s.reopenLink);
+  assert.equal(u.searchParams.get('parcel'), 'lac-ain:9990001001');
+  assert.equal(u.searchParams.get('scope'), 'whole');
+  assert.equal(new URLSearchParams(u.hash.slice(1)).get('address'), '1 Test St, Los Angeles, CA 90066');
+  for (const o of s.options) if (o.assumptions.some((x) => x.key === 'priceCents')) assert.ok(['default assumption', 'listed asking price', 'area rent', 'commercial comparison', 'owner'].includes(o.priceBasis), o.id);
+  assert.equal(scopeOf('condo'), 'unit');
+  assert.equal(scopeOf(null), null);
+  assert.equal(reopenLink({ propertyKey: null, address: 'x', scope: null }), null);
+  assert.equal(new URL(reopenLink({ propertyKey: 'lac-ain:9990001002', address: '2 Test St', scope: 'unit', unit: '4' })).searchParams.get('unit'), '4');
+  assert.equal(buildSummary({ profile: HOUSE, address: 'x', residence: 'yes', feasibility: v.main.feasibility, ranking: [], opps: [], now: NOW }).reopenLink, null);
+});

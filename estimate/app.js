@@ -1739,6 +1739,8 @@ const TITLE_PROPERTY = document.title;
 // community guidelines): ?listed=insideairbnb turns it on, and then only if the aggregate file is present. A listed price is not earnings;
 // occupancy is not known and stays the owner's own assumption. Options a verified rule does not allow get nothing here.
 const listedPricesOn = () => switchOn(location.search, 'listed');
+// The Inside Airbnb attribution is added to the page only when its derived statistics are in use (opt-in, file present); the default page never carries it.
+if (listedPricesOn()) { const a = document.getElementById('attribution'); if (a) a.append(' Listed Airbnb prices and amenity comparisons: summaries made by Everyspace from Inside Airbnb data (insideairbnb.com/get-the-data), licensed CC BY 4.0 (creativecommons.org/licenses/by/4.0); Inside Airbnb does not endorse them.'); }
 
 // ---- phones: the long secondary sections start folded (baseline rerun item 6: the earnings page was about 23,000 px tall at 390 px) ----
 // The headline, the realistic net, the options in it, the notice and the hand-off stay open. Each folded section keeps its heading as
@@ -1832,7 +1834,7 @@ async function fillAskingPrices(view) {
 const WORTH_KIND = { house: 'house', single_family: 'house', condo: 'unit' }; // the owner's words and the lookup's
 async function fillWorthAdding(view) {
   const slot = $('#worth-adding', els.earn);
-  if (!slot || S.path !== 'county') return;
+  if (!slot || !listedPricesOn() || S.path !== 'county') return; // derived Inside Airbnb statistics: private-testing opt-in only (docs/listed-prices-private-testing.md)
   const at = S.profile?.attributes ?? {};
   const type = S.ownerType ?? (hasValue(at.property_type) ? at.property_type.value : null);
   const kind = WORTH_KIND[type];

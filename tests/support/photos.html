@@ -38,10 +38,10 @@ const classify = async (images) => {
 };
 const store = createPhotoStore({ spaces: () => spaces, classify });
 window.__store = store;
-// ?compare=1: a stand-in for the page's comparable-listing figures, built with the real card code and the real table
+// ?compare=1: a stand-in for the page's comparable-listing figures, built with the real card code and the invented fixture table
 let compare;
 if (q.get('compare') === '1') {
-  const [V, D, T] = await Promise.all([import('../../core/value-cards.js'), import('../../core/data/feature-values-la.js'), import('../../core/photo-tags.js')]);
+  const [V, D, T] = await Promise.all([import('../../core/value-cards.js'), import('../../core/tests/fixtures/feature-values-fictional.js'), import('../../core/photo-tags.js')]);
   compare = (photos) => {
     const seen = T.featuresSeen(photos);
     const r = V.valueCards({ kind: 'house', bedrooms: 2, lat: 33.99, lng: -118.46, has: seen }, D.FEATURE_VALUES_LA);

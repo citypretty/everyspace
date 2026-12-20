@@ -11,9 +11,9 @@ import { legalIncomeView } from '../legal-income.js';
 import { priceInputs } from '../price-inputs.js';
 import { askingInputs, loadAskingLib } from '../asking-inputs.js';
 /** the fictional table (core/tests/fixtures/asking-prices-fictional.js): the real aggregates are not in the repository */
-const FICTIONAL = './tests/fixtures/asking-prices-fictional.js';
+const FICTIONAL = './tests/fixtures/asking-prices-fictional.js', FICTIONAL_CENTRES = './tests/fixtures/feature-values-fictional.js';
 /** a scan with listed asking prices opted in, from the fictional table (the default scan has them OFF: see the tests at the end of this file) */
-const scanListed = (address, deps = {}) => scanProperty(address, { listedPrices: true, askingSource: FICTIONAL, ...deps });
+const scanListed = (address, deps = {}) => scanProperty(address, { listedPrices: true, askingSource: FICTIONAL, centresSource: FICTIONAL_CENTRES, ...deps });
 /** The estimator's default (feasibility) selection, with the listed asking prices when given. */
 const feasOpts = (profile, view, asking = null) => ({ assumptions: {}, demand: {}, ...priceInputs({ profile, now: NOW, view, asking }) });
 
@@ -62,7 +62,7 @@ async function direct(address, kind, queryOpts, answers = {}) {
   const profile = await settleProfile(c);
   const outlines = await c.pending.find((part) => part.part === 'buildings').promise;
   const view = answers.view ?? null;
-  const asking = answers.asking === false ? null : askingInputs(profile, { view }, await loadAskingLib(FICTIONAL)).asking;
+  const asking = answers.asking === false ? null : askingInputs(profile, { view }, await loadAskingLib(FICTIONAL, FICTIONAL_CENTRES)).asking;
   const L = legalIncomeView(profile, { now: NOW, view, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '', feasibility: feasOpts(profile, view, asking) });
   return { profile, geometry: outlines.geometry, L };
 }
@@ -108,7 +108,7 @@ test('a scan returns the settled profile and the measured geometry for the photo
   const { profile, geometry } = await direct(SFR, 'sfr');
   assert.ok(geometry.parcel && geometry.buildings.length, 'the lookup supplied outlines');
   // the listed asking prices the scan found ride with the profile (the same rule as the estimator page: core/asking-inputs.js)
-  assert.deepEqual(r.profile, { ...profile, geometry, asking: askingInputs(profile, { view: 'house' }, await loadAskingLib(FICTIONAL)).asking });
+  assert.deepEqual(r.profile, { ...profile, geometry, asking: askingInputs(profile, { view: 'house' }, await loadAskingLib(FICTIONAL, FICTIONAL_CENTRES)).asking });
   assert.deepEqual(summarizeScanProfile(r.profile, { type: r.type, now: NOW }), { profile: r.profile, facts: r.facts, ideas: r.ideas, income: r.income });
 });
 

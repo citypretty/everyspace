@@ -55,7 +55,7 @@ test('the table shape (fictional fixture; the real file is not published): no li
 });
 
 import { askingFor } from '../asking-prices.js';
-import { FEATURE_VALUES_LA } from '../data/feature-values-la.js';
+import { FEATURE_VALUES_LA } from './fixtures/feature-values-fictional.js';
 import { distanceM } from '../geometry.js';
 const centres = FEATURE_VALUES_LA.neighbourhoods;
 test('askingFor: accommodation only, listed-price label, area fallback, no figure outside LA', () => {

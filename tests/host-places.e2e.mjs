@@ -135,6 +135,9 @@ function startServer() {
   return new Promise((resolve) => {
     const server = http.createServer((req, res) => {
       let rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/everyspace(?=\/|$)/, '');
+      // the real amenity table is not in the repository: a page opened with ?listed=insideairbnb (private testing) gets the INVENTED one at its path
+      if (rel === '/core/data/asking-prices-la.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js'), 'utf8').replace("'./feature-values-fictional.js'", "'./feature-values-la.js'")); }
+      if (rel === '/core/data/feature-values-la.js') { res.writeHead(200, { 'content-type': 'text/javascript' }); return res.end(fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/feature-values-fictional.js'), 'utf8').replace("'../../airbnb-amenities.js'", "'../airbnb-amenities.js'")); }
       let f = path.join(ROOT, rel);
       if (f.startsWith(ROOT) && fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
       if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
@@ -892,7 +895,7 @@ try {
     const tagCalls = [];
     b.fn['photo-tag'] = async (body) => { tagCalls.push(body); return { body: { tags: body.images.map((i) => ({ id: i.id, label: 'pool', confidence: 0.95, caption: 'A pool with a wide deck' })), model: 'm', usage: { input_tokens: 1, output_tokens: 1 } } }; };
     const { context, page } = await open(b);
-    await page.goto(PAGE); await page.waitForSelector('.tabs');
+    await page.goto(`${PAGE}?listed=insideairbnb`); await page.waitForSelector('.tabs'); // opt in: the amenity comparison is private-testing only
     await page.evaluate(() => { window.EVERYSPACE_FLAGS.connectAfter = true; }); // the page's default: sites are connected after the property is added
     await goPlaces(page); await page.waitForSelector('[data-add-slot] .ap input[name=address]');
     await page.locator('[data-add-slot] input[name=address]').fill(`${CORBIN}, Los Angeles, CA 91356`);

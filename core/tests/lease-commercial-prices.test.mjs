@@ -141,8 +141,8 @@ test('#10 bedrooms of a whole building are never priced as one apartment\'s', ()
 
 test('review #7: the short-stay ADU price uses the ADU\'s own bedrooms; a house with no second home never lends its own', async () => {
   const { askingInputs, loadAskingLib } = await import('../asking-inputs.js');
-  const FICTIONAL = './tests/fixtures/asking-prices-fictional.js'; // the real aggregates are not in the repository
-  const lib = await loadAskingLib(FICTIONAL);
+  const FICTIONAL = './tests/fixtures/asking-prices-fictional.js', FICTIONAL_CENTRES = './tests/fixtures/feature-values-fictional.js'; // the real aggregates are not in the repository
+  const lib = await loadAskingLib(FICTIONAL, FICTIONAL_CENTRES);
   const at = { location: A({ lat: lib.centres.Hollywood.lat, lng: lib.centres.Hollywood.lng }) };
   const withAdu = prof({ ...at, property_type: A('single_family', 'estimated'), units: A(2), bedrooms: A(5), adu_present: A(true, 'estimated'), adu_bedrooms: A(2, 'estimated') });
   const a = askingInputs(withAdu, { view: 'house' }, lib).asking.short.adu;

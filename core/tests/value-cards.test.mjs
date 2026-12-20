@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { valueCards, cardText, notClearText, nearestNeighbourhoodRate, covers, subjectFor, CAVEAT, HEADING, MAX_NEIGHBOURHOOD_KM, MIN_NEIGHBOURHOOD_LISTINGS } from '../value-cards.js';
-import { FEATURE_VALUES_LA } from '../data/feature-values-la.js';
+import { FEATURE_VALUES_LA } from './fixtures/feature-values-fictional.js'; // invented numbers; the real table is not in the repository
+// the real table exists only in a private local checkout: the tests that pin its published figures run there and are skipped everywhere else
+const REAL = await import('../data/feature-values-la.js').then((m) => m.FEATURE_VALUES_LA, () => null);
 import { NO_FIGURE_FOR_UNITS, PLACEBO_KEYS } from '../airbnb-amenities.js';
 import { PHOTO_FEATURE_IDS } from '../photo-tags.js';
 
@@ -113,10 +115,11 @@ test('inputs are not changed and the answer is the same every time', () => {
 
 // ---------------------------------------------------------------- the real table (core/data/feature-values-la.js)
 
-test('the real table: true percentages, widened ranges, one figure per band, nothing for units that is the building\'s', () => {
+test('the table shape (invented fixture): true percentages, widened ranges, one figure per band, nothing for units that is the building\'s', () => {
   const D = FEATURE_VALUES_LA;
   assert.equal(D.priceKind, 'asking'); assert.equal(D.licence, 'CC BY 4.0'); assert.match(D.snapshot, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(D.listingsUsed >= 20000);
+  assert.ok(D.fictional === true, 'this is the invented fixture');
   for (const kind of ['house', 'unit']) {
     assert.equal(D.kinds[kind].features, undefined, 'no figure pooled over sizes');
     assert.equal(D.kinds[kind].baselines.all, undefined, 'no rate for the whole area');
@@ -140,17 +143,17 @@ test('the real table: true percentages, widened ranges, one figure per band, not
   assert.doesNotMatch(JSON.stringify(D), /"id"|listing_url|host_/, 'nothing that identifies a listing');
 });
 
-test('the real table, checked against an independent recalculation in Python (2026-09-14 file)', () => {
-  const h3 = FEATURE_VALUES_LA.kinds.house.bands['3'];
-  if (FEATURE_VALUES_LA.snapshot !== '2026-09-14') return; // these are the figures of that snapshot only
+test('the real table (private, local only), checked against an independent recalculation in Python (2026-09-14 file)', { skip: !REAL }, () => {
+  const h3 = REAL.kinds.house.bands['3'];
+  if (REAL.snapshot !== '2026-09-14') return; // these are the figures of that snapshot only
   assert.equal(h3.listings, 3993); assert.equal(h3.noise, 0.0285);
   assert.deepEqual([h3.features.private_pool.logCoefficient.estimate, h3.features.private_pool.logCoefficient.se], [0.2173, 0.0218]);
   assert.deepEqual(h3.features.private_pool.share, { estimate: 0.2427, low: 0.1583, high: 0.3332 });
   assert.deepEqual([h3.features.hot_tub.logCoefficient.estimate, h3.features.hot_tub.clear], [0.0625, false]);
-  assert.deepEqual([FEATURE_VALUES_LA.kinds.unit.bands['0-2'].noise, FEATURE_VALUES_LA.kinds.unit.bands['0-2'].features.fire_pit.logCoefficient.estimate], [0.0625, 0.0796]);
+  assert.deepEqual([REAL.kinds.unit.bands['0-2'].noise, REAL.kinds.unit.bands['0-2'].features.fire_pit.logCoefficient.estimate], [0.0625, 0.0796]);
 });
 
-test('a real address: a 3-bedroom house in Venice gets a pool card with a Venice rate, and no hot tub card', () => {
+test('an address in an invented table: a 3-bedroom house in Venice gets a pool card with a Venice rate, and no hot tub card', () => {
   const r = valueCards({ kind: 'house', bedrooms: 3, lat: 33.99, lng: -118.46 }, FEATURE_VALUES_LA);
   assert.equal(r.ok, true);
   assert.equal(r.rate?.from, 'neighbourhood'); assert.ok(r.rate.distanceKm <= 5 && r.rate.comparables >= 10);
@@ -202,10 +205,10 @@ test('subjectFor: the whole home uses the lookup\'s facts; a guest house is a sm
   assert.equal(subjectFor(spaces, { ...about, type: 'condo' }, 'h').kind, 'unit');
 });
 
-test('a real guest house in Culver City: small homes with a hot tub ask clearly more, and nothing is said in dollars', () => {
+test('a guest house in Culver City (invented table): small homes with a hot tub ask clearly more, and nothing is said in dollars', () => {
   const subject = subjectFor([{ id: 'g', category: 'adu' }], { type: 'house', bedrooms: 3, lat: 34.002, lng: -118.396 });
   const r = valueCards({ ...subject, has: [] }, FEATURE_VALUES_LA);
   assert.equal(r.ok, true); assert.equal(r.band, '0-2'); assert.equal(r.rate, null);
-  assert.deepEqual(r.cards.map((c) => c.key), ['hot_tub', 'private_pool', 'sauna']);
+  assert.deepEqual(r.cards.map((c) => c.key), ['private_pool', 'hot_tub', 'sauna']);
   for (const c of r.cards) { assert.equal(c.perNight, null); assert.match(cardText(r, c).headline, /^Small homes like yours with /); }
 });

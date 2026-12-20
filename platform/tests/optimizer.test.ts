@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import * as fn from '../supabase/functions/optimizer/index.ts';
 import * as O from '../supabase/functions/_shared/optimizer.ts';
 import { valueCards } from '../../core/value-cards.js';
-import { FEATURE_VALUES_LA } from '../../core/data/feature-values-la.js';
+// @ts-ignore: invented test table (the real one is not in the repository)
+import { FEATURE_VALUES_LA } from '../../core/tests/fixtures/feature-values-fictional.js';
 
 const NOW = new Date('2026-11-30T18:00:00.000Z');
 const AUTH = 'Bearer host-jwt-abc';
@@ -62,7 +63,7 @@ test('a full run: the tool gives the numbers, the proposal carries those numbers
   assert.equal(hot.numbers.perYear, null, 'and no yearly figure without the host\'s own booked nights');
   assert.equal(hot.numbers.rate, null); assert.equal(hot.numbers.band, '3');
   assert.doesNotMatch(JSON.stringify(out), /nights a year|modelled/i);
-  assert.equal(hot.numbers.source.snapshot, '2026-09-14');
+  assert.equal(hot.numbers.source.snapshot, '2000-01-01', 'from the invented test table');
   assert.equal(hot.target.propertyId, REAL_PLACE);
   assert.equal(out.proposals[0].target.spaceId, REAL_SPACE);
   assert.equal(out.proposals[0].target.site, 'airbnb');
@@ -262,4 +263,12 @@ test('readFacts drops anything odd instead of trusting it', () => {
   assert.deepEqual(O.readFacts({ 'not-an-id': { kind: 'house', bedrooms: 3 } }), {});
   assert.equal((O.validateBody({ facts: 5 }) as { ok: false; message: string }).message, 'facts must be an object of places.');
   assert.deepEqual(O.validateBody({ focus: 'pool' }), { ok: true, focus: 'pool', facts: {} });
+});
+
+test('production build holds no amenity comparison table: value_of_amenity is "not available", never a number', async () => {
+  (globalThis as any).Deno = { env: { get: () => undefined } };
+  let r;
+  try { r = await fn.productionDeps().valueCards({ kind: 'house', bedrooms: 3, has: [] } as never); } finally { delete (globalThis as any).Deno; }
+  assert.equal((r as { ok: boolean }).ok, false);
+  assert.match(String((r as { reason?: string }).reason), /not available in this build/);
 });

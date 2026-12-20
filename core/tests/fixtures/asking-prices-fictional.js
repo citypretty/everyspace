@@ -2,7 +2,7 @@
 // they are not Inside Airbnb data and say nothing about any real listing or price. Every neighbourhood the repo knows gets cells for
 // entire homes (0 to 5+ bedrooms), private rooms (1 bedroom) and guesthouses (0 to 2 bedrooms) and the area-wide '*' cell has them too;
 // the second table is the 30+ night market, shaped the same way with lower numbers.
-import { FEATURE_VALUES_LA } from '../../data/feature-values-la.js';
+import { FEATURE_VALUES_LA } from './feature-values-fictional.js';
 
 const names = Object.keys(FEATURE_VALUES_LA.neighbourhoods).sort();
 /** @param {number} i @param {number} beds @param {number} base @param {number} step */

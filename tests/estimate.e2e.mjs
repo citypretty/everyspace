@@ -82,16 +82,17 @@ const usd0 = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD'
 
 // ---- static server --------------------------------------------------------------------------------------------------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
-// The real aggregate file (Inside Airbnb listed asking prices) is not in the repository. A scenario that tests the opt-in turns this on, and
+// The real aggregate files (Inside Airbnb listed asking prices and amenity comparisons) are not in the repository. A scenario that tests the opt-in turns this on, and
 // the server then answers that one path with the FICTIONAL fixture; otherwise the path is a 404, as in a published build.
 let serveFictionalAsking = false;
-const FICTIONAL_ASKING = path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js');
+const FICTIONAL_ASKING = path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js'), FICTIONAL_FEATURES = path.join(ROOT, 'core/tests/fixtures/feature-values-fictional.js');
 const requestedPaths = [];
 const server = http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
   requestedPaths.push(p);
-  if (p === '/core/data/asking-prices-la.js' && serveFictionalAsking) { // as if placed at that path: its import of the neighbourhood centres is rewritten to this folder
-    res.writeHead(200, { 'content-type': MIME['.js'] }); res.end(fs.readFileSync(FICTIONAL_ASKING, 'utf8').replace("'../../data/feature-values-la.js'", "'./feature-values-la.js'")); return;
+  const placed = { '/core/data/asking-prices-la.js': FICTIONAL_ASKING, '/core/data/feature-values-la.js': FICTIONAL_FEATURES }[p];
+  if (placed && serveFictionalAsking) { // as if placed at that path (a private-testing copy): the invented files, with the import between them pointed at the placed name
+    res.writeHead(200, { 'content-type': MIME['.js'] }); res.end(fs.readFileSync(placed, 'utf8').replace("'./feature-values-fictional.js'", "'./feature-values-la.js'").replace("'../../airbnb-amenities.js'", "'../airbnb-amenities.js'")); return;
   }
   let file = path.join(ROOT, p);
   if (!file.startsWith(ROOT)) { res.writeHead(403); res.end(); return; }
@@ -927,8 +928,9 @@ const noNominatim = (rec) => assert.equal(rec.mocked.some((u) => u.includes('nom
 const countyFetch = async (u, init) => { const a = answer(String(u)); if (!a) throw new Error(`unmocked ${u}`); return json(a.body, a.status); };
 async function countyPage(page) { await page.goto(URL_PAGE); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page); }
 
-await scenario('what comparable listings ask: a Los Angeles County house with bedrooms gets percentages, dollars only from a nearby neighbourhood, and no yearly figure', withCounty({}, async (page, rec) => {
-  await countyPage(page);
+await scenario('what comparable listings ask (private opt-in, invented table): a Los Angeles County house with bedrooms gets percentages, dollars only from a nearby neighbourhood, and no yearly figure', withCounty({}, async (page, rec) => {
+  serveFictionalAsking = true;
+  await page.goto(`${ORIGIN}/estimate/?feasible=0&listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
   const before = rec.mocked.length;
   await toEarn(page);
   await page.waitForSelector('#worth-adding:not([hidden])');
@@ -939,7 +941,7 @@ await scenario('what comparable listings ask: a Los Angeles County house with be
   const items = await card.locator('.worth-item').evaluateAll((els) => els.map((e) => ({ key: e.dataset.feature, headline: e.querySelector('[data-worth-headline]').textContent, dollars: e.querySelector('[data-worth-dollars]')?.textContent ?? null })));
   assert.ok(items.length >= 1 && items.length <= 5, JSON.stringify(items));
   assert.equal(items[0].key, 'private_pool', 'the largest clear difference comes first');
-  for (const it of items) assert.match(it.headline, /^Houses like yours with an? [a-z ]+ ask about \d+% more a night \(roughly (under 1|\d+)% to \d+%\)\.$/);
+  for (const it of items) assert.match(it.headline, /^Houses like yours with an? [A-Za-z ]+ ask about \d+% more a night \(roughly (under 1|\d+)% to \d+%\)\.$/);
   assert.ok(!items.some((it) => it.key === 'hot_tub'), 'among 3-bedroom houses a hot tub shows no clear difference, so it has no card');
   assert.match(await card.locator('[data-worth-notclear]').innerText(), /^No clear difference in asking rates: .*hot tub/);
   // dollars only where a neighbourhood near the address lends a rate; the two must agree on every card
@@ -950,7 +952,7 @@ await scenario('what comparable listings ask: a Los Angeles County house with be
   assert.match(text, /It is not proof that adding one would earn this/);
   assert.match(text, /leaves out what the amenity costs to buy, install and run/);
   assert.match(text, /asking prices, not what guests paid/);
-  assert.match(text, /Inside Airbnb, Los Angeles, \d{4}-\d{2}-\d{2} \(CC BY 4\.0\)/);
+  assert.match(text, /(Inside Airbnb|Fictional test fixture), Los Angeles, \d{4}-\d{2}-\d{2} \(CC BY 4\.0\)/);
   assert.equal(await card.locator('a[href="https://insideairbnb.com/get-the-data/"]').count(), 1);
   assert.equal(rec.mocked.length, before, 'showing it asks no service for anything');
 }));
@@ -971,10 +973,10 @@ async function shoot(page, tag) {
 await scenario('listed asking prices: switch OFF (?listed=0) shows nothing and asks nothing', withCounty({}, async (page, rec) => {
   await countyPage(page);
   await toEarn(page);
-  await page.waitForSelector('#worth-adding:not([hidden])');
+  await settled(page);
   assert.equal(await page.locator('#asking-prices').isHidden(), true);
-  assert.doesNotMatch(await text(page, 'main'), /Inside Airbnb asking|Listed asking price/);
-  await shoot(page, 'off');
+  assert.equal(await page.locator('#worth-adding').isHidden(), true, 'the amenity card is part of the same private opt-in');
+  assert.doesNotMatch(await text(page, 'main'), /Inside Airbnb|Listed asking price/);
 }));
 
 await scenario('listed asking prices: switch ON shows a labelled listed price for accommodation only, with attribution, no earnings claim, occupancy as an assumption', withCounty({}, async (page, rec) => {
@@ -1008,10 +1010,12 @@ await scenario('listed asking prices: the DEFAULT page (no switches) asks for no
   await page.goto(`${ORIGIN}/estimate/`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
   await toEarn(page);
   await page.waitForSelector('#earn-headline'); await settled(page);
-  assert.deepEqual(requestedPaths.filter((x) => /asking-prices/.test(x)), [], 'the aggregate file is never requested');
+  assert.deepEqual(requestedPaths.filter((x) => /asking-prices|feature-values/.test(x)), [], 'neither aggregate file is ever requested');
   assert.equal(await page.locator('#asking-prices').isHidden(), true);
-  const earn = await page.evaluate(() => { const c = document.querySelector('main')?.cloneNode(true); c?.querySelector('#worth-adding')?.remove(); return c?.innerText ?? ''; });
-  assert.doesNotMatch(earn, /listed asking price|Inside Airbnb|Listed asking prices/i, 'no listed-price wording or attribution outside the separate amenity card');
+  assert.equal(await page.locator('#worth-adding').isHidden(), true, 'no "What comparable listings ask" card');
+  const all = await page.evaluate(() => document.body.textContent);
+  assert.doesNotMatch(all, /Inside Airbnb|insideairbnb|listed asking price|What comparable listings ask/i, 'no Inside Airbnb text anywhere on the page, footer included');
+  const earn = await page.evaluate(() => document.querySelector('main')?.innerText ?? '');
   assert.match(earn, /default assumption|planning default/i, 'prices are the page\'s own labelled defaults');
   assert.equal(await page.locator('[data-price-kind="listed"]').count(), 0);
 }));

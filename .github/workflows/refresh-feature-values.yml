@@ -1,11 +1,11 @@
+# SWITCHED OFF (2026-12-20): the monthly schedule is removed and the table (core/data/feature-values-la.js) is no longer in the repository (git-ignored),
+# pending Inside Airbnb's answer on publishing derived statistics (docs/listed-prices-private-testing.md). Run by hand only, and never commit its output.
 # Once a month, look for a newer Inside Airbnb Los Angeles snapshot. If there is one, rebuild the comparable-listing figures
 # (core/data/feature-values-la.js), run their tests, and open a pull request with a before/after summary for a person to review.
 # It never pushes to main. If the rebuilt figures look wrong the script fails and nothing is proposed (scripts/refresh-feature-values.mjs).
 name: Refresh comparable-listing figures
 
 on:
-  schedule:
-    - cron: '17 9 1 * *'
   workflow_dispatch:
     inputs:
       snapshot:

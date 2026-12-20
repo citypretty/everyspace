@@ -60,12 +60,13 @@ export function askingKey(profile, view) {
  * The aggregate file is not part of the published build (docs/listed-prices-private-testing.md): when it is absent, or is not the table
  * this code expects, the answer is null and the caller says "listed prices are not available in this build". Never throws.
  * @param {string} [source] module to read the tables from (default: the private aggregate file)
+ * @param {string} [centresSource] module with the neighbourhood middles the tables are matched by (default: the private feature-values file; both files must be present)
  * @returns {Promise<null | {askingFor:Function, table:any, monthly:any, centres:any, distanceM:Function}>}
  */
-export async function loadAskingLib(source = './data/asking-prices-la.js') { // `source`: tests pass a fictional fixture
-  let d;
-  try { d = await import(source); } catch { return null; }
-  if (!d?.ASKING_PRICES_LA?.cells) return null;
-  const [m, f, g] = await Promise.all([import('./asking-prices.js'), import('./data/feature-values-la.js'), import('./geometry.js')]);
+export async function loadAskingLib(source = './data/asking-prices-la.js', centresSource = './data/feature-values-la.js') { // the sources: tests pass fictional fixtures
+  let d, f;
+  try { [d, f] = await Promise.all([import(source), import(centresSource)]); } catch { return null; }
+  if (!d?.ASKING_PRICES_LA?.cells || !f?.FEATURE_VALUES_LA?.neighbourhoods) return null;
+  const [m, g] = await Promise.all([import('./asking-prices.js'), import('./geometry.js')]);
   return { askingFor: m.askingFor, table: d.ASKING_PRICES_LA, monthly: d.ASKING_PRICES_LA_MONTHLY ?? null, centres: f.FEATURE_VALUES_LA.neighbourhoods, distanceM: g.distanceM };
 }

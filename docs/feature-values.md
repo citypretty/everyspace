@@ -1,5 +1,7 @@
 # What comparable listings ask: method, limits, refresh
 
+**Status (2026-12-20): not published.** The table this describes is not in the repository and nothing shows it by default (private testing only: `docs/listed-prices-private-testing.md`). The findings below describe the table as built and are kept as a record.
+
 Written 2026-11-30. Code: `core/airbnb-amenities.js` (the method), `scripts/build-feature-values.mjs` (builds the table), `core/data/feature-values-la.js` (the table, generated), `core/value-cards.js` (the cards and their words), `scripts/refresh-feature-values.mjs` and `.github/workflows/refresh-feature-values.yml` (the refresh).
 
 ## What a card says, and what it does not

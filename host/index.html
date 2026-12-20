@@ -636,7 +636,7 @@ let modsLoading = null;
 // aggregate file, which is not part of the published build (docs/listed-prices-private-testing.md). Off: the file is never requested.
 const LISTED_PRICES = (() => { try { const q = new URLSearchParams(location.search).getAll('listed'); return q.length === 1 && q[0] === 'insideairbnb'; } catch { return false; } })();
 function loadMods() {
-  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', '../core/data/feature-values-la.js',
+  modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', LISTED_PRICES ? '../core/data/feature-values-la.js' : null,
     '../core/owner-ops.js', ...(LISTED_PRICES ? ['../core/asking-prices.js', '../core/data/asking-prices-la.js'] : [null, null]), '../core/geometry.js'].map((u) => (u ? import(u).catch(() => null) : null)))
     .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo, ready: true }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;

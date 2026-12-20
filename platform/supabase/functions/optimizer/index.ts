@@ -14,12 +14,9 @@
 // the service role is never used.
 //
 // Logging: status codes, step and proposal counts, token counts. Never a title, a reason, a photo or the key.
-// The comparison code and its table are the site's own files under core/. They are loaded when the function starts, so a function
-// that starts has them: if they were missing it would not start at all, and nothing could be invented in their place.
-// @ts-ignore: plain JavaScript modules shared with the page
-import { valueCards as coreValueCards } from '../../../../core/value-cards.js';
-// @ts-ignore: generated data
-import { FEATURE_VALUES_LA } from '../../../../core/data/feature-values-la.js';
+// Amenity price comparisons come from statistics derived from Inside Airbnb data. Those are NOT published while Inside Airbnb is asked whether
+// that is allowed (docs/listed-prices-private-testing.md), so this function holds no table: the default valueCards answers "not available",
+// the assistant is told so by the tool, and no amenity proposal with a number is ever made. Nothing is invented in its place.
 import { CORS, preflight } from '../_shared/cors.ts';
 import type { HostData } from '../_shared/assistant.ts';
 import {
@@ -185,7 +182,7 @@ export function productionDeps(): OptimizerDeps {
       // No position, rate or booked nights are passed yet, so a proposal carries a percentage only: the page must not show dollars it was not given.
       return { kind, bedrooms: beds, has: pick('pool_present') === true ? ['private_pool'] : [] };
     },
-    async valueCards(subject) { return coreValueCards(subject, FEATURE_VALUES_LA); },
+    async valueCards() { return { ok: false, reason: 'amenity price comparisons are not available in this build; do not propose an amenity with a number' } as ValueResult; },
   };
 }
 

@@ -67,7 +67,8 @@ const failures = [];
 let passed = 0;
 // The real aggregate file (Inside Airbnb listed asking prices) is not in the repository: a scenario that opts in serves the INVENTED fixture at that
 // path ({ asking: true }); otherwise the path is a 404, as in a published build. Every request for it is recorded.
-const FICTIONAL_ASKING = fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js'), 'utf8').replace("'../../data/feature-values-la.js'", "'./feature-values-la.js'");
+const FICTIONAL_ASKING = fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/asking-prices-fictional.js'), 'utf8').replace("'./feature-values-fictional.js'", "'./feature-values-la.js'");
+const FICTIONAL_FEATURES = fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/feature-values-fictional.js'), 'utf8').replace("'../../airbnb-amenities.js'", "'../airbnb-amenities.js'");
 async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, asking = false } = {}) {
   const ctx = await browser.newContext({ viewport });
   const page = await ctx.newPage();
@@ -79,7 +80,11 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, ask
     const url = route.request().url();
     if (url.startsWith(ORIGIN)) {
       const u = new URL(url);
-      if (/asking-prices/.test(u.pathname)) { rec.askingRequests.push(u.pathname); if (asking && u.pathname === '/core/data/asking-prices-la.js') return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: FICTIONAL_ASKING }); }
+      if (/asking-prices|feature-values/.test(u.pathname)) {
+        rec.askingRequests.push(u.pathname);
+        if (asking && u.pathname === '/core/data/asking-prices-la.js') return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: FICTIONAL_ASKING });
+        if (asking && u.pathname === '/core/data/feature-values-la.js') return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: FICTIONAL_FEATURES });
+      }
       if (STUBS[u.pathname] && !u.search) return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: STUBS[u.pathname] });
       return route.continue();
     }
@@ -167,8 +172,9 @@ await scenario('default page: no request for the aggregate file, no Inside Airbn
   assert.deepEqual(rec.askingRequests, [], 'the aggregate file is never requested by the default page');
   assert.equal(await page.locator('[data-sourced-input="price"]').count(), 0);
   assert.equal(await page.locator('#asking-prices:not([hidden])').count(), 0);
-  const t = await page.evaluate(() => { const c = document.querySelector('main')?.cloneNode(true); c?.querySelector('#worth-adding')?.remove(); return c?.innerText ?? ''; });
-  assert.doesNotMatch(t, /Inside Airbnb|listed asking price/i);
+  assert.equal(await page.locator('#worth-adding:not([hidden])').count(), 0, 'no amenity comparison card');
+  assert.doesNotMatch(await page.evaluate(() => document.body.textContent), /Inside Airbnb|insideairbnb|listed asking price|What comparable listings ask/i, 'no Inside Airbnb text anywhere, footer included');
+  const t = await page.evaluate(() => document.querySelector('main')?.innerText ?? '');
   assert.match(t, /default assumption/i);
   const json = JSON.parse(await page.locator('#feas-summary-json').textContent());
   assert.doesNotMatch(JSON.stringify(json), /Inside Airbnb|listed asking price/i, 'the hand-off summary names no listed prices either');

@@ -31,6 +31,17 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./estimate/app.css">
 <link rel="stylesheet" href="./home.css">
+<!-- Every module behind the address box, so they download together, not one import level at a time. Kept equal to the real import graph by tests/st-fixes.e2e.mjs. -->
+<link rel="modulepreload" href="./estimate/address-suggest.js">
+<link rel="modulepreload" href="./estimate/unit-adapter.js">
+<link rel="modulepreload" href="./core/property-identity.js">
+<link rel="modulepreload" href="./core/parcel.js">
+<link rel="modulepreload" href="./core/provenance.js">
+<link rel="modulepreload" href="./core/profile.js">
+<link rel="modulepreload" href="./core/geometry.js">
+<link rel="modulepreload" href="./core/data/parcel-services.js">
+<link rel="modulepreload" href="./core/providers/util.js">
+<link rel="modulepreload" href="./core/providers/la-assessor.js">
 </head>
 <body class="home">
 <svg class="home-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">

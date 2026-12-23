@@ -7,8 +7,6 @@
 <meta name="description" content="Run every rental site from one place, with no double bookings.">
 <script src="./auth-urls.js"></script>
 <script>window.__esSession = window.EverySpaceAuthUrls ? window.EverySpaceAuthUrls.takeSession(location, history) : null; // before anything else loads</script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="./google-signin.js"></script>
 <style>
 :root {
   --bg: #f6f8f9; --surface: #ffffff; --surface-2: #f1f5f6; --ink: #0f1720; --ink-2: #3a4652; --muted: #5b6773;
@@ -476,6 +474,9 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 </div>
 <dialog id="dlg"></dialog>
 
+<!-- Here and not in <head>, so the loading screen shows before they arrive. No defer: the script below uses both at once. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="./google-signin.js"></script>
 <script>
 'use strict';
 // ------------------------------------------------------------------ connection (public values; access is enforced by row-level security)

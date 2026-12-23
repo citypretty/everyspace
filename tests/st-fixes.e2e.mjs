@@ -171,6 +171,25 @@ try {
     await back(page); check(await page.locator('.tabs').count() === 0 && await page.locator('#authForm').count() === 1, 'ST-04: after signing out, Back shows no console');
     await context.close();
   });
+
+  // Speed fixes 1 and 2 of docs/speed.md.
+  await step('speed, home preloads', async () => {
+    const STATIC = /^\s*(?:import|export)\s[^'"]*?from\s*['"](\.[^'"]+)['"]|^\s*import\s*['"](\.[^'"]+)['"]/gm; const home = path.join(ROOT, 'index.html'); const graph = new Set();
+    const walk = (f) => { if (graph.has(f)) return; graph.add(f); for (const m of fs.readFileSync(f, 'utf8').matchAll(STATIC)) walk(path.join(path.dirname(f), m[1] ?? m[2])); };
+    walk(home); graph.delete(home);
+    const listed = [...fs.readFileSync(home, 'utf8').matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map((m) => path.join(ROOT, m[1]));
+    const names = (a) => a.map((f) => path.relative(ROOT, f)).sort().join(' ');
+    check(graph.size > 0 && names(listed) === names([...graph]), `speed: the home page preloads exactly the ${graph.size} modules behind the address box`);
+  });
+  await step('speed, console paints first', async () => {
+    const { context, page } = await open(); let release; const gate = new Promise((r) => { release = r; });
+    await page.route(/supabase\.min\.js$/, async (r) => { await gate; await r.fallback(); });
+    await page.goto(HOST, { waitUntil: 'commit' });
+    const painted = await page.waitForFunction(() => performance.getEntriesByName('first-contentful-paint').length > 0, null, { timeout: 5000 }).then(() => true, () => false);
+    check(painted && await page.locator('.auth-status').count() === 1, 'speed: the console paints its loading screen while the sign-in library is still on its way');
+    release(); await page.waitForSelector('#authForm'); check(true, 'speed: the sign-in form appears once the library has arrived');
+    await context.close();
+  });
 } finally { await browser.close(); server.closeAllConnections(); server.close(); }
 if (failures.length) { console.error(`\n${failures.length} failed`); process.exit(1); }
 console.log('\nall passed');

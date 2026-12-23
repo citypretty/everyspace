@@ -1,0 +1,900 @@
+{
+  "version": 1,
+  "last_checked": "2026-12-23",
+  "note": "Public access is not a licence. commercial_reuse is \"yes\" only where a licence or terms text was read. cors values: docs/property-data.md, docs/neighborhood-data.md and header checks on 2026-12-23.",
+  "sources": [
+    {
+      "id": "la-county-assessor",
+      "name": "LA County Assessor parcels",
+      "owner": "County of Los Angeles",
+      "endpoint": "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0",
+      "query_example": "https://public.gis.lacounty.gov/public/rest/services/LACounty_Cache/LACounty_Parcel/MapServer/0/query?where=SitusHouseNo%3D'200'&outFields=AIN&returnGeometry=false&resultRecordCount=1&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "AIN",
+          "type": "string"
+        },
+        {
+          "name": "SitusHouseNo",
+          "type": "string"
+        },
+        {
+          "name": "SitusStreet",
+          "type": "string"
+        },
+        {
+          "name": "SitusZIP",
+          "type": "string"
+        },
+        {
+          "name": "UseCode",
+          "type": "string"
+        },
+        {
+          "name": "SQFTmain1",
+          "type": "number"
+        },
+        {
+          "name": "Units1",
+          "type": "number"
+        },
+        {
+          "name": "Bedrooms1",
+          "type": "number"
+        },
+        {
+          "name": "YearBuilt1",
+          "type": "string"
+        }
+      ],
+      "geometry_type": "polygon",
+      "coverage": "Los Angeles County",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "unclear",
+      "license_url": "https://egis-lacounty.hub.arcgis.com/pages/terms-of-use",
+      "commercial_reuse": "unclear",
+      "attribution_text": "County of Los Angeles, Office of the Assessor",
+      "cors": "reflects the request origin",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "maxRecordCount 1000. Holds assessment roll values: do not request them. No licence text on the service (copyrightText empty). The eGIS Terms of Use name the County data portal and its ArcGIS Online site; whether they cover this County-hosted server is not confirmed.",
+      "used_by": "core/providers/la-assessor.js"
+    },
+    {
+      "id": "la-cams-address",
+      "name": "LA County CAMS locator",
+      "owner": "County of Los Angeles",
+      "endpoint": "https://public.gis.lacounty.gov/public/rest/services/CAMS_Locator/GeocodeServer",
+      "query_example": "https://public.gis.lacounty.gov/public/rest/services/CAMS_Locator/GeocodeServer/findAddressCandidates?Single%20Line%20Input=200%20N%20Spring%20St&maxLocations=1&f=json",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "point",
+      "coverage": "Los Angeles County",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "unclear",
+      "license_url": "https://egis-lacounty.hub.arcgis.com/pages/terms-of-use",
+      "commercial_reuse": "unclear",
+      "attribution_text": "County of Los Angeles CAMS",
+      "cors": "reflects the request origin",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Geocoder, not a FeatureServer. No licence text on the service (copyrightText empty). The eGIS Terms of Use name the County data portal and its ArcGIS Online site; whether they cover this County-hosted server is not confirmed.",
+      "used_by": "core/providers/la-cams-address.js"
+    },
+    {
+      "id": "lariac-buildings",
+      "name": "LARIAC building outlines 2020",
+      "owner": "County of Los Angeles",
+      "endpoint": "https://public.gis.lacounty.gov/public/rest/services/LACounty_Dynamic/LARIAC_Buildings_2020/MapServer/0",
+      "query_example": "https://public.gis.lacounty.gov/public/rest/services/LACounty_Dynamic/LARIAC_Buildings_2020/MapServer/0/query?where=1%3D1&outFields=BLD_ID,HEIGHT&resultRecordCount=1&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "BLD_ID",
+          "type": "string"
+        },
+        {
+          "name": "HEIGHT",
+          "type": "number"
+        },
+        {
+          "name": "AREA",
+          "type": "number"
+        }
+      ],
+      "geometry_type": "polygon",
+      "coverage": "Los Angeles County",
+      "update_frequency": "static (flight programme)",
+      "latest_data_date": null,
+      "license": "unclear",
+      "license_url": "https://egis-lacounty.hub.arcgis.com/pages/terms-of-use",
+      "commercial_reuse": "unclear",
+      "attribution_text": "LARIAC, County of Los Angeles",
+      "cors": "reflects the request origin",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "maxRecordCount 1000. Imagery 2008-2020. No licence text on the service (copyrightText empty). The eGIS Terms of Use name the County data portal and its ArcGIS Online site; whether they cover this County-hosted server is not confirmed.",
+      "used_by": "core/providers/lariac-buildings.js"
+    },
+    {
+      "id": "census-geocoder",
+      "name": "US Census Geocoder",
+      "owner": "U.S. Census Bureau",
+      "endpoint": "https://geocoding.geo.census.gov/geocoder",
+      "query_example": "https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=200+N+Spring+St,+Los+Angeles,+CA&benchmark=Public_AR_Current&format=json",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "point",
+      "coverage": "United States",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "unclear (no geocoder terms page read)",
+      "license_url": null,
+      "commercial_reuse": "unclear",
+      "attribution_text": "Source: U.S. Census Bureau",
+      "cors": "none",
+      "browser_ok": false,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Server side only. Point interpolated along the street; can return the wrong street direction.",
+      "used_by": "core/providers/census-address.js, core/parcel.js"
+    },
+    {
+      "id": "census-tigerweb-county",
+      "name": "Census TIGERweb State_County",
+      "owner": "U.S. Census Bureau",
+      "endpoint": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1",
+      "query_example": "https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/State_County/MapServer/1/query?geometry=-118.243,34.054&geometryType=esriGeometryPoint&inSR=4326&outFields=STATE,COUNTY,NAME&returnGeometry=false&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "STATE",
+          "type": "string"
+        },
+        {
+          "name": "COUNTY",
+          "type": "string"
+        },
+        {
+          "name": "NAME",
+          "type": "string"
+        },
+        {
+          "name": "GEOID",
+          "type": "string"
+        }
+      ],
+      "geometry_type": "polygon",
+      "coverage": "United States",
+      "update_frequency": "yearly vintage",
+      "latest_data_date": "2026-01-01",
+      "license": "U.S. government work (17 U.S.C. 105); citation requested",
+      "license_url": "https://www.census.gov/programs-surveys/geography/technical-documentation/complete-technical-documentation/tiger-geodatabase-file.html",
+      "commercial_reuse": "yes",
+      "attribution_text": "Source: U.S. Census Bureau",
+      "cors": "reflects the request origin",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "high",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "maxRecordCount 100000. The public-domain wording was read from a mirror of the TIGER/Line disclaimer, not census.gov itself.",
+      "used_by": "core/providers/county-lookup.js"
+    },
+    {
+      "id": "census-acs",
+      "name": "Census Data API, American Community Survey",
+      "owner": "U.S. Census Bureau",
+      "endpoint": "https://api.census.gov/data",
+      "query_example": "https://api.census.gov/data/2023/acs/acs5?get=NAME,B25064_001E&for=county:037&in=state:06&key=YOUR_KEY",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "none",
+      "coverage": "United States",
+      "update_frequency": "yearly",
+      "latest_data_date": null,
+      "license": "Census Bureau API Terms of Service",
+      "license_url": "https://www.census.gov/data/developers/about/terms-of-service.html",
+      "commercial_reuse": "unclear",
+      "attribution_text": "This product uses the Census Bureau Data API but is not endorsed or certified by the Census Bureau.",
+      "cors": "*",
+      "browser_ok": false,
+      "rate_limit": "limits exist, numbers not published",
+      "reliability": "unverified",
+      "status": "requires_key",
+      "last_checked": "2026-12-23",
+      "limits": "A request without a key answers \"Missing Key\". Terms do not say whether commercial use is allowed; no identifying of people or households.",
+      "used_by": "core/datakit/adapters/census.js (no provider yet)"
+    },
+    {
+      "id": "fcc-census-area",
+      "name": "FCC Census Area API",
+      "owner": "Federal Communications Commission",
+      "endpoint": "https://geo.fcc.gov/api/census/area",
+      "query_example": "https://geo.fcc.gov/api/census/area?lat=34.0537&lon=-118.2427&format=json",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "none",
+      "coverage": "United States",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "unclear (FCC API Terms of Service; page refused our fetch with 403)",
+      "license_url": "https://www.fcc.gov/general/api-terms-service",
+      "commercial_reuse": "unclear",
+      "attribution_text": "Source: FCC",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "high",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Census 2020 blocks.",
+      "used_by": "core/providers/county-lookup.js"
+    },
+    {
+      "id": "county-parcel-registry",
+      "name": "County and state parcel services (131 entries)",
+      "owner": "each county or state",
+      "endpoint": "core/data/parcel-services.js",
+      "query_example": "see core/data/parcel-services.js",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "polygon",
+      "coverage": "US except Los Angeles County, partial",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "unclear (each publisher sets its own; none verified)",
+      "license_url": null,
+      "commercial_reuse": "unclear",
+      "attribution_text": "Name the publishing county or state",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "not published",
+      "reliability": "unverified",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Only the LA service is CORS-verified. Check each service terms before storing or reusing.",
+      "used_by": "core/providers/parcel-registry.js"
+    },
+    {
+      "id": "photon",
+      "name": "Photon address search",
+      "owner": "komoot (OpenStreetMap data)",
+      "endpoint": "https://photon.komoot.io/api/",
+      "query_example": "https://photon.komoot.io/api/?q=200+spring+street+los+angeles&limit=1",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "point",
+      "coverage": "worldwide (we keep US only)",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "Data ODbL; public server has no written terms",
+      "license_url": "https://github.com/komoot/photon",
+      "commercial_reuse": "unclear",
+      "attribution_text": "© OpenStreetMap contributors",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "\"very occasional searches\"; heavier use: self-host",
+      "reliability": "low",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "No availability promise. The data is ODbL (share-alike); commercial use of the public server is not addressed.",
+      "used_by": "core/providers/photon-address.js"
+    },
+    {
+      "id": "nominatim",
+      "name": "Nominatim geocoder (OSMF)",
+      "owner": "OpenStreetMap Foundation",
+      "endpoint": "https://nominatim.openstreetmap.org/search",
+      "query_example": "https://nominatim.openstreetmap.org/search?q=200+N+Spring+St&format=json&limit=1",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "point",
+      "coverage": "worldwide",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "ODbL",
+      "license_url": "https://operations.osmfoundation.org/policies/nominatim/",
+      "commercial_reuse": "yes",
+      "attribution_text": "© OpenStreetMap contributors",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "absolute maximum 1 request per second for the whole application",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Share-alike. Identify the app; cache results; no autocomplete; access can be withdrawn.",
+      "used_by": "core/parcel.js (server geocoder fallback)"
+    },
+    {
+      "id": "overpass",
+      "name": "Overpass API (OpenStreetMap)",
+      "owner": "Overpass API operators",
+      "endpoint": "https://overpass-api.de/api/interpreter",
+      "query_example": "https://overpass-api.de/api/interpreter?data=[out:json];node(34.053,-118.244,34.054,-118.243);out%201;",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "mixed",
+      "coverage": "worldwide",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "ODbL",
+      "license_url": "https://www.openstreetmap.org/copyright",
+      "commercial_reuse": "yes",
+      "attribution_text": "© OpenStreetMap contributors",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "under about 10,000 requests and 1 GB a day",
+      "reliability": "low",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Share-alike. Apps for non-mappers should not depend on the public instances.",
+      "used_by": "core/parcel.js"
+    },
+    {
+      "id": "overture-buildings",
+      "name": "Overture Maps buildings",
+      "owner": "Overture Maps Foundation",
+      "endpoint": "https://stac.overturemaps.org/catalog.json",
+      "query_example": "https://stac.overturemaps.org/catalog.json",
+      "method": "GET with HTTP range (PMTiles)",
+      "fields": [],
+      "geometry_type": "polygon",
+      "coverage": "worldwide",
+      "update_frequency": "monthly releases",
+      "latest_data_date": null,
+      "license": "ODbL",
+      "license_url": "https://docs.overturemaps.org/attribution/",
+      "commercial_reuse": "yes",
+      "attribution_text": "© OpenStreetMap contributors, Overture Maps Foundation (also Esri Community Maps, Microsoft, Google Open Buildings)",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Share-alike database. Check the attribution page for the full contributor list.",
+      "used_by": "core/providers/overture-buildings.js"
+    },
+    {
+      "id": "overture-roads",
+      "name": "Overture Maps road centrelines",
+      "owner": "Overture Maps Foundation",
+      "endpoint": "https://stac.overturemaps.org/catalog.json",
+      "query_example": "https://stac.overturemaps.org/catalog.json",
+      "method": "GET with HTTP range (PMTiles)",
+      "fields": [],
+      "geometry_type": "line",
+      "coverage": "worldwide",
+      "update_frequency": "monthly releases",
+      "latest_data_date": null,
+      "license": "ODbL",
+      "license_url": "https://docs.overturemaps.org/attribution/",
+      "commercial_reuse": "yes",
+      "attribution_text": "© OpenStreetMap contributors, TomTom, Overture Maps Foundation",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Share-alike database. Check the attribution page for the full contributor list.",
+      "used_by": "core/providers/overture-roads.js"
+    },
+    {
+      "id": "naip-planetary",
+      "name": "USDA NAIP on Microsoft Planetary Computer",
+      "owner": "USDA (hosted by Microsoft)",
+      "endpoint": "https://planetarycomputer.microsoft.com/api/stac/v1/collections/naip",
+      "query_example": "https://planetarycomputer.microsoft.com/api/stac/v1/search?collections=naip&bbox=-118.244,34.053,-118.243,34.054&limit=1",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "raster",
+      "coverage": "United States",
+      "update_frequency": "every 2-3 years per state",
+      "latest_data_date": "2025-12-31",
+      "license": "unclear (data.gov: US public domain; this host tags the collection \"proprietary\")",
+      "license_url": "https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery",
+      "commercial_reuse": "unclear",
+      "attribution_text": "USDA National Agriculture Imagery Program",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Confirm the licence conflict before redistributing images.",
+      "used_by": "core/providers/naip-aerial.js"
+    },
+    {
+      "id": "usgs-naipplus",
+      "name": "USGS NAIP Plus image service",
+      "owner": "USGS, The National Map",
+      "endpoint": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer",
+      "query_example": "https://imagery.nationalmap.gov/arcgis/rest/services/USGSNAIPPlus/ImageServer?f=json",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "raster",
+      "coverage": "United States",
+      "update_frequency": "unknown",
+      "latest_data_date": "2025-03-12",
+      "license": "unclear (mixes NAIP with state-contributed imagery; no terms read)",
+      "license_url": null,
+      "commercial_reuse": "unclear",
+      "attribution_text": "USGS, USDA, The National Map: Orthoimagery",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "not published",
+      "reliability": "unverified",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Fallback for NAIP. Flight date unknown.",
+      "used_by": "core/providers/naip-aerial.js"
+    },
+    {
+      "id": "la-county-str",
+      "name": "TTC Short-Term Rental registrations",
+      "owner": "County of Los Angeles",
+      "endpoint": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/TTC_Short-Term_Rental/FeatureServer/0",
+      "query_example": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/TTC_Short-Term_Rental/FeatureServer/0/query?where=1%3D1&outFields=Property_Address,Expiration_Date&resultRecordCount=1&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "Property_Address",
+          "type": "string"
+        },
+        {
+          "name": "Approval_Date",
+          "type": "string"
+        },
+        {
+          "name": "Expiration_Date",
+          "type": "string"
+        }
+      ],
+      "geometry_type": "none",
+      "coverage": "unincorporated LA County",
+      "update_frequency": "irregular",
+      "latest_data_date": "2026-04-01",
+      "license": "LA County eGIS Terms of Use: copy, publish, adapt, commercial use",
+      "license_url": "https://egis-lacounty.hub.arcgis.com/pages/terms-of-use",
+      "commercial_reuse": "yes",
+      "attribution_text": "County of Los Angeles",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "low",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "No coordinates. The table holds names and phone numbers: never request them. Some dates are malformed.",
+      "used_by": "core/providers/la-county-str.js"
+    },
+    {
+      "id": "la-county-solar-permits",
+      "name": "EPIC-LA case history (solar permits)",
+      "owner": "County of Los Angeles",
+      "endpoint": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/EPIC-LA_Case_History_view/FeatureServer/0",
+      "query_example": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/EPIC-LA_Case_History_view/FeatureServer/0/query?where=MODULENAME%3D'PermitManagement'&outFields=CASENUMBER,APPLY_DATE&resultRecordCount=1&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "CASENUMBER",
+          "type": "string"
+        },
+        {
+          "name": "MODULENAME",
+          "type": "string"
+        },
+        {
+          "name": "DESCRIPTION",
+          "type": "string"
+        },
+        {
+          "name": "STATUS",
+          "type": "string"
+        },
+        {
+          "name": "MAIN_AIN",
+          "type": "string"
+        },
+        {
+          "name": "APPLY_DATE",
+          "type": "date"
+        }
+      ],
+      "geometry_type": "point",
+      "coverage": "unincorporated LA County",
+      "update_frequency": "each business day",
+      "latest_data_date": "2026-12-23",
+      "license": "LA County eGIS Terms of Use: copy, publish, adapt, commercial use",
+      "license_url": "https://egis-lacounty.hub.arcgis.com/pages/terms-of-use",
+      "commercial_reuse": "yes",
+      "attribution_text": "County of Los Angeles",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "maxRecordCount 2000. No solar flag; filtered by words in the description.",
+      "used_by": "core/providers/la-county-solar-permits.js"
+    },
+    {
+      "id": "la-county-parking-lots",
+      "name": "Parking lots 2014 (LARIAC)",
+      "owner": "County of Los Angeles",
+      "endpoint": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Parking_Lots_(2014)_from_LARIAC/FeatureServer/0",
+      "query_example": "https://services.arcgis.com/RmCCgQtiZLDCtblq/arcgis/rest/services/Parking_Lots_(2014)_from_LARIAC/FeatureServer/0/query?where=1%3D1&outFields=AIN&resultRecordCount=1&returnGeometry=false&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "AIN",
+          "type": "string"
+        },
+        {
+          "name": "UseType",
+          "type": "string"
+        },
+        {
+          "name": "UseDescrip",
+          "type": "string"
+        },
+        {
+          "name": "Shape__Area",
+          "type": "number"
+        }
+      ],
+      "geometry_type": "polygon",
+      "coverage": "Los Angeles County",
+      "update_frequency": "static",
+      "latest_data_date": "2023-07-24",
+      "license": "LA County eGIS Terms of Use: copy, publish, adapt, commercial use",
+      "license_url": "https://egis-lacounty.hub.arcgis.com/pages/terms-of-use",
+      "commercial_reuse": "yes",
+      "attribution_text": "County of Los Angeles",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Imagery from 2014. Shape__Area is Web Mercator m2.",
+      "used_by": "core/providers/la-county-parking-lots.js"
+    },
+    {
+      "id": "la-city-solar-permits",
+      "name": "LADBS electrical permits 2020-present (solar)",
+      "owner": "City of Los Angeles",
+      "endpoint": "https://data.lacity.org/resource/ysqd-apz7.json",
+      "query_example": "https://data.lacity.org/resource/ysqd-apz7.json?$limit=1",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "permit_nbr",
+          "type": "string"
+        },
+        {
+          "name": "apn",
+          "type": "string"
+        },
+        {
+          "name": "primary_address",
+          "type": "string"
+        },
+        {
+          "name": "solar",
+          "type": "string"
+        },
+        {
+          "name": "issue_date",
+          "type": "date"
+        },
+        {
+          "name": "lat",
+          "type": "number"
+        },
+        {
+          "name": "lon",
+          "type": "number"
+        }
+      ],
+      "geometry_type": "point",
+      "coverage": "City of Los Angeles",
+      "update_frequency": "weekly",
+      "latest_data_date": "2026-12-21",
+      "license": "CC BY 4.0",
+      "license_url": "https://data.lacity.org/stories/s/Terms-of-Use/5w74-h9p6",
+      "commercial_reuse": "yes",
+      "attribution_text": "Los Angeles Department of Building and Safety, CC BY 4.0",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "throttled without an app token; numbers not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "2020 onwards only.",
+      "used_by": "core/providers/la-city-solar-permits.js"
+    },
+    {
+      "id": "la-city-metered-parking",
+      "name": "LADOT metered parking inventory",
+      "owner": "City of Los Angeles",
+      "endpoint": "https://data.lacity.org/resource/s49e-q6j2.json",
+      "query_example": "https://data.lacity.org/resource/s49e-q6j2.json?$limit=1",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "spaceid",
+          "type": "string"
+        },
+        {
+          "name": "blockface",
+          "type": "string"
+        },
+        {
+          "name": "metertype",
+          "type": "string"
+        },
+        {
+          "name": "ratetype",
+          "type": "string"
+        },
+        {
+          "name": "raterange",
+          "type": "string"
+        },
+        {
+          "name": "timelimit",
+          "type": "string"
+        }
+      ],
+      "geometry_type": "point",
+      "coverage": "City of Los Angeles",
+      "update_frequency": "operational",
+      "latest_data_date": "2026-12-22",
+      "license": "Public Domain",
+      "license_url": "https://data.lacity.org/stories/s/Terms-of-Use/5w74-h9p6",
+      "commercial_reuse": "yes",
+      "attribution_text": "LADOT Parking Meters Division",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "throttled without an app token; numbers not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Metered curb spaces only.",
+      "used_by": "core/providers/la-city-metered-parking.js"
+    },
+    {
+      "id": "la-city-parking-businesses",
+      "name": "Active businesses (parking, NAICS 812930)",
+      "owner": "City of Los Angeles",
+      "endpoint": "https://data.lacity.org/resource/6rrh-rzua.json",
+      "query_example": "https://data.lacity.org/resource/6rrh-rzua.json?$limit=1",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "location_account",
+          "type": "string"
+        },
+        {
+          "name": "street_address",
+          "type": "string"
+        },
+        {
+          "name": "zip_code",
+          "type": "string"
+        },
+        {
+          "name": "naics",
+          "type": "string"
+        }
+      ],
+      "geometry_type": "point",
+      "coverage": "City of Los Angeles",
+      "update_frequency": "monthly",
+      "latest_data_date": "2026-12-16",
+      "license": "CC0 1.0",
+      "license_url": "https://data.lacity.org/stories/s/Terms-of-Use/5w74-h9p6",
+      "commercial_reuse": "yes",
+      "attribution_text": "City of Los Angeles, Office of Finance",
+      "cors": "*",
+      "browser_ok": true,
+      "rate_limit": "throttled without an app token; numbers not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Registrations, not parking capacity. Names and mailing addresses may be personal: do not request them.",
+      "used_by": "core/providers/la-city-parking-businesses.js"
+    },
+    {
+      "id": "la-city-parking-lots",
+      "name": "LADOT city-owned parking lots",
+      "owner": "City of Los Angeles",
+      "endpoint": "https://maps.lacity.org/lahub/rest/services/LADOT/MapServer/2",
+      "query_example": "https://maps.lacity.org/lahub/rest/services/LADOT/MapServer/2/query?where=1%3D1&outFields=LotName,Spaces&resultRecordCount=1&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "LotName",
+          "type": "string"
+        },
+        {
+          "name": "Address",
+          "type": "string"
+        },
+        {
+          "name": "Spaces",
+          "type": "string"
+        },
+        {
+          "name": "Status",
+          "type": "string"
+        },
+        {
+          "name": "Lat",
+          "type": "number"
+        },
+        {
+          "name": "Lon",
+          "type": "number"
+        }
+      ],
+      "geometry_type": "point",
+      "coverage": "City of Los Angeles municipal lots",
+      "update_frequency": "rare",
+      "latest_data_date": null,
+      "license": "unclear (copyrightText empty)",
+      "license_url": "https://data.lacity.org/stories/s/Terms-of-Use/5w74-h9p6",
+      "commercial_reuse": "unclear",
+      "attribution_text": "City of Los Angeles, LADOT",
+      "cors": "reflects the request origin",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "medium",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Spaces is text and can be \"--\".",
+      "used_by": "core/providers/la-city-parking-lots.js"
+    },
+    {
+      "id": "caltrans-park-and-ride",
+      "name": "Caltrans Park and Ride lots",
+      "owner": "Caltrans",
+      "endpoint": "https://caltrans-gis.dot.ca.gov/arcgis/rest/services/CHhighway/Park_and_Ride/FeatureServer/0",
+      "query_example": "https://caltrans-gis.dot.ca.gov/arcgis/rest/services/CHhighway/Park_and_Ride/FeatureServer/0/query?where=COUNTY%3D'LA'&outFields=ADDRESS,F__OF_SPACES&resultRecordCount=1&f=json",
+      "method": "GET",
+      "fields": [
+        {
+          "name": "COUNTY",
+          "type": "string"
+        },
+        {
+          "name": "ADDRESS",
+          "type": "string"
+        },
+        {
+          "name": "CITY",
+          "type": "string"
+        },
+        {
+          "name": "F__OF_SPACES",
+          "type": "number"
+        },
+        {
+          "name": "Latitude",
+          "type": "number"
+        },
+        {
+          "name": "Longitude",
+          "type": "number"
+        }
+      ],
+      "geometry_type": "point",
+      "coverage": "California",
+      "update_frequency": "periodic",
+      "latest_data_date": "2026-11-25",
+      "license": "CC BY",
+      "license_url": "https://data.ca.gov/dataset/park-and-ride",
+      "commercial_reuse": "yes",
+      "attribution_text": "California Department of Transportation, CC BY",
+      "cors": "reflects the request origin",
+      "browser_ok": true,
+      "rate_limit": "not published",
+      "reliability": "high",
+      "status": "active",
+      "last_checked": "2026-12-23",
+      "limits": "Commuter lots only. maxRecordCount 2000.",
+      "used_by": "core/providers/caltrans-park-and-ride.js"
+    },
+    {
+      "id": "rentcast",
+      "name": "RentCast property API",
+      "owner": "RentCast",
+      "endpoint": "https://api.rentcast.io/v1/properties",
+      "query_example": "https://api.rentcast.io/v1/properties?address=... (X-Api-Key header)",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "none",
+      "coverage": "United States",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "unclear (full terms page not found)",
+      "license_url": "https://developers.rentcast.io",
+      "commercial_reuse": "unclear",
+      "attribution_text": "none required per developer docs",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "20 requests per second (developer docs)",
+      "reliability": "unverified",
+      "status": "requires_key",
+      "last_checked": "2026-12-23",
+      "limits": "Paid key. Field names in the provider are unverified. Docs summaries suggest broad reuse; read the terms before relying on it.",
+      "used_by": "core/providers/rentcast.js"
+    },
+    {
+      "id": "google-solar",
+      "name": "Google Solar API",
+      "owner": "Google",
+      "endpoint": "https://solar.googleapis.com/v1/buildingInsights",
+      "query_example": "https://solar.googleapis.com/v1/buildingInsights:findClosest?location.latitude=..&location.longitude=..&key=YOUR_KEY",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "none",
+      "coverage": "partial",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "Google Maps Platform terms (proprietary)",
+      "license_url": "https://developers.google.com/maps/documentation/solar/policies",
+      "commercial_reuse": "no",
+      "attribution_text": "Source: Includes solar data from Google",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "not published",
+      "reliability": "unverified",
+      "status": "requires_key",
+      "last_checked": "2026-12-23",
+      "limits": "Caching only as the Service Specific Terms allow; no derived datasets or redistribution.",
+      "used_by": "core/providers/google-solar.js"
+    },
+    {
+      "id": "google-places",
+      "name": "Google Places API",
+      "owner": "Google",
+      "endpoint": "https://places.googleapis.com/v1/places",
+      "query_example": "(browser library with a referrer-restricted key)",
+      "method": "GET",
+      "fields": [],
+      "geometry_type": "none",
+      "coverage": "worldwide",
+      "update_frequency": "unknown",
+      "latest_data_date": null,
+      "license": "Google Maps Platform terms (proprietary)",
+      "license_url": "https://developers.google.com/maps/documentation/places/web-service/policies",
+      "commercial_reuse": "no",
+      "attribution_text": "Google Maps",
+      "cors": "unverified",
+      "browser_ok": false,
+      "rate_limit": "not published",
+      "reliability": "unverified",
+      "status": "requires_key",
+      "last_checked": "2026-12-23",
+      "limits": "Do not store content (place IDs excepted; lat/lon up to 30 days).",
+      "used_by": "core/providers/google-places.js (normaliser only)"
+    }
+  ]
+}

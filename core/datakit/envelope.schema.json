@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cp-contract/1.0",
+  "title": "Evidence envelope cp-contract/1.0",
+  "type": "object",
+  "required": [
+    "contract",
+    "result",
+    "status",
+    "scope",
+    "generated_at",
+    "data_as_of",
+    "sources",
+    "assumptions",
+    "confidence",
+    "uncertainty",
+    "missing_inputs",
+    "warnings",
+    "calculation_version",
+    "error",
+    "next_actions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "const": "cp-contract/1.0"
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "value",
+        "unit",
+        "currency"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "value": {},
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[A-Z]{3}$"
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "verified",
+        "estimated",
+        "assumed",
+        "owner_provided",
+        "unavailable",
+        "unsupported",
+        "requires_authorization"
+      ]
+    },
+    "scope": {
+      "type": "object",
+      "required": [
+        "description",
+        "bbox"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "bbox": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      }
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "data_as_of": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "url",
+          "license",
+          "fetched_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "assumptions": {
+      "type": "array"
+    },
+    "confidence": {
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "uncertainty": {
+      "type": "object",
+      "required": [
+        "low",
+        "high",
+        "method"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "low": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "high": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "method": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "missing_inputs": {
+      "type": "array"
+    },
+    "warnings": {
+      "type": "array"
+    },
+    "calculation_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "error": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "required": [
+            "code",
+            "message",
+            "retryable"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "retryable": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "next_actions": {
+      "type": "array"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "unavailable",
+              "unsupported",
+              "requires_authorization"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "properties": {
+              "value": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "result": {
+            "properties": {
+              "value": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "verified"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "sources": {
+            "minItems": 1,
+            "items": {
+              "properties": {
+                "fetched_at": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "assumptions": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ]
+}

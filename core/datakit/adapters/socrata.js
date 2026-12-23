@@ -1,6 +1,6 @@
 // @ts-check
 // Socrata SODA 2.1: $limit/$offset/$where, within_circle. Note: Socrata leaves empty values out of a row.
-import { provenanceOf, note, result } from './common.js';
+import { provenanceOf, note, result, pageSizeOf } from './common.js';
 
 /** `within_circle(column, lat, lon, metres)`; numbers only, column name checked. */
 export function withinCircle(/** @type {string} */ column, /** @type {{lat:number,lon:number}} */ p, /** @type {number} */ radiusM) {
@@ -15,7 +15,8 @@ export function withinCircle(/** @type {string} */ column, /** @type {{lat:numbe
  *   pageSize?:number, maxRows?:number, appToken?:string, ttlMs?:number}} q `url` is ".../resource/xxxx-xxxx.json".
  */
 export async function querySocrata(client, q) {
-  const { source, pageSize = 1000, maxRows = 5000 } = q;
+  const { source, maxRows = 5000 } = q;
+  const pageSize = pageSizeOf(q.pageSize, 1000);
   const url = String(q.url ?? source?.endpoint ?? '');
   const provenance = provenanceOf(source, url);
   const where = [q.where, q.circle ? withinCircle(q.circle.column, q.circle, q.circle.radiusM) : null].filter(Boolean).map((w) => `(${w})`).join(' AND ') || undefined;

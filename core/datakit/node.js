@@ -26,4 +26,4 @@ export function diskCache(dir = CACHE_DIR) {
 }
 
 /** @param {Parameters<typeof createClient>[0]} [opts] */
-export const createNodeClient = (opts = {}) => createClient({ cache: diskCache(), userAgent: 'datakit-client', ...opts });
+export const createNodeClient = (opts = {}) => createClient({ cache: diskCache(), userAgent: 'EverySpace-datakit', ...opts });

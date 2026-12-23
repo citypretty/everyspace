@@ -1,6 +1,6 @@
 // @ts-check
 // ArcGIS REST FeatureServer/MapServer layer query, paged with resultOffset while exceededTransferLimit is set.
-import { provenanceOf, note, result } from './common.js';
+import { provenanceOf, note, result, pageSizeOf } from './common.js';
 
 /** ArcGIS reports most errors as HTTP 200 with an `error` object. */
 export function arcgisError(/** @type {any} */ j) {
@@ -17,7 +17,8 @@ export function arcgisError(/** @type {any} */ j) {
  *   params?:Record<string,string>, ttlMs?:number}} q `layerUrl` is the layer (".../FeatureServer/0"), with or without "/query".
  */
 export async function queryArcgis(client, q) {
-  const { source, format = 'json', returnGeometry = false, pageSize = 1000, maxRows = 5000 } = q;
+  const { source, format = 'json', returnGeometry = false, maxRows = 5000 } = q;
+  const pageSize = pageSizeOf(q.pageSize, 1000);
   const base = String(q.layerUrl ?? source?.endpoint ?? '').replace(/\/query\/?$/, '').replace(/\/$/, '');
   const provenance = provenanceOf(source, base);
   const outFields = Array.isArray(q.outFields) ? q.outFields : null;

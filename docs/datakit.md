@@ -1,7 +1,7 @@
 # Data fetching kit (`core/datakit/`)
 
-One client for every public data source: rate limit per host, retries with backoff and jitter (429, 5xx, network,
-timeout), cache with `fetched_at`, ETag / Last-Modified revalidation, a failed-sources list, adapters (ArcGIS, Socrata,
+One client for every public data source: rate limit per host, retries with backoff and jitter (408, 429, 500, 502-504,
+network, timeout), cache with `fetched_at`, ETag / Last-Modified revalidation, a failed-sources list, adapters (ArcGIS, Socrata,
 CKAN, Census), clean-up helpers and the `cp-contract/1.0` evidence envelope. Zero dependencies. It sits next to
 `core/providers/`; no provider uses it yet.
 
@@ -28,12 +28,17 @@ console.log(answer, client.failedSources());
 
 - Nothing throws. A failed call gives `ok:false` with `error {code, message, retryable}`; adapters keep the rows read so far.
 - `truncated:true` means more rows exist. Do not count or total a truncated result (see the example).
-- Envelope: missing value = `null` + `unavailable`. A default is `assumed`. `verified` is only set by the caller, needs a
-  fetched source and no assumptions. Schema: `core/datakit/envelope.schema.json`; check with `validateEnvelope()`.
+- `pageSize` must be a number of 1 or more; anything else means the adapter's default.
+- Envelope: missing value = `null` + `unavailable`. A default is `assumed`. `verified` is only set by the caller and needs
+  fetched sources and no assumptions; otherwise `envelope()` downgrades it to `assumed` and adds a warning. Schema: `core/datakit/envelope.schema.json`; check with `validateEnvelope()`.
 - `provenance.data_as_of` is the registry's `latest_data_date` (Socrata: the response's Last-Modified). It can be old.
 - Node cache: `.cache/es-datakit/` (ignores itself for git), 24 h by default (`ttlMs`). It stores whole responses, so
   never request columns holding names, phones or e-mails.
+  Old files are never deleted and response size is not limited: delete the folder to reclaim space.
 - Keys: pass them per call. Query-param keys stay out of cache keys, returned URLs and messages.
+  So a cached answer is served whatever key is passed, even a revoked one, until it expires. For data that depends on the
+  key, pass `cache: null`.
+- Nominatim's policy asks for an identifying User-Agent. The Node client sends `EverySpace-datakit` (`userAgent` to change).
 - `where` strings go to the server as written: validate user input, then quote it with `sqlString()`.
 - Census Geocoder has no CORS header (Node only). The Census Data API needs a key (`requires_authorization` without one).
 

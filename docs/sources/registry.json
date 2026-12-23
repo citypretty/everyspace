@@ -183,7 +183,7 @@
       "update_frequency": "yearly vintage",
       "latest_data_date": "2026-01-01",
       "license": "U.S. government work (17 U.S.C. 105); citation requested",
-      "license_url": "https://www.census.gov/programs-surveys/geography/technical-documentation/complete-technical-documentation/tiger-geodatabase-file.html",
+      "license_url": "https://apache.googlesource.com/sedona/+/refs/tags/sedona-1.5.2-rc3/licenses/LICENSE-us-census-bureau",
       "commercial_reuse": "yes",
       "attribution_text": "Source: U.S. Census Bureau",
       "cors": "reflects the request origin",
@@ -192,7 +192,7 @@
       "reliability": "high",
       "status": "active",
       "last_checked": "2026-12-23",
-      "limits": "maxRecordCount 100000. The public-domain wording was read from a mirror of the TIGER/Line disclaimer, not census.gov itself.",
+      "limits": "maxRecordCount 100000. license_url is a mirror (Apache Sedona) of the TIGER/Line disclaimer, where the reuse wording was read; it was not read on census.gov itself.",
       "used_by": "core/providers/county-lookup.js"
     },
     {

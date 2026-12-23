@@ -5,6 +5,10 @@ import { detectDrift } from '../drift.js';
 /** SQL/SoQL string literal (quotes doubled). Validate the input too: this only stops it from closing the literal. */
 export const sqlString = (/** @type {string} */ v) => `'${String(v).replace(/'/g, "''")}'`;
 
+/** Rows per request: anything but a whole number of 1 or more (0, -1, NaN, text) means the default, so paging always moves. */
+export const pageSizeOf = (/** @type {unknown} */ v, /** @type {number} */ fallback) =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 1 ? Math.floor(v) : fallback;
+
 /** A registry row (or just {endpoint}) as the source of a call. @param {any} source @param {string} fallbackUrl */
 export function provenanceOf(source, fallbackUrl) {
   let host = 'unknown';

@@ -1,5 +1,5 @@
 // @ts-check
-// The one HTTP client of the data kit: per-host token bucket, retries (429, 5xx, network, timeout) with backoff and jitter,
+// The one HTTP client of the data kit: per-host token bucket, retries (408, 429, 500, 502-504, network, timeout) with backoff and jitter,
 // timeouts, cache with fetched_at, conditional requests (ETag / Last-Modified), and a failed-sources list. Never throws.
 // Browser-safe (no node: imports). Node's on-disk cache lives in ./node.js.
 // Secrets passed as query params (key, token, ...) are sent but never kept in cache keys, URLs returned, or messages.
@@ -102,7 +102,7 @@ export function createClient(opts = {}) {
       if (!res.ok) {
         const s = res.status;
         const code = s === 401 || s === 403 ? 'auth' : s === 404 ? 'not_found' : s === 429 ? 'rate_limited' : s >= 500 ? 'server_error' : 'http_error';
-        return { res, error: { code, message: `HTTP ${s}`, retryable: s === 429 || s >= 500, status: s } };
+        return { res, error: { code, message: `HTTP ${s}`, retryable: [408, 429, 500, 502, 503, 504].includes(s), status: s } };
       }
       const body = await res.text();
       if (as === 'text') return { status: res.status, res, data: body };

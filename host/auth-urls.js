@@ -10,7 +10,9 @@
   var PRODUCTION_HOSTS = ['citypretty.github.io', 'everyspace-theta.vercel.app', 'www.milessilverman.com'];
   // loc: a Location-like object { hostname, origin, protocol, host, pathname }.
   function siteBase(loc) {
-    if (PRODUCTION_HOSTS.indexOf(loc.hostname) !== -1) return CANONICAL_BASE;
+    return PRODUCTION_HOSTS.indexOf(loc.hostname) !== -1 ? CANONICAL_BASE : ownBase(loc);
+  }
+  function ownBase(loc) {
     var origin = loc.origin && loc.origin !== 'null' ? loc.origin : loc.protocol + '//' + loc.host;
     var m = /^(.*?\/)host\//.exec(loc.pathname); // the site root is the folder that holds host/
     return origin + (m ? m[1] : '/');
@@ -19,5 +21,9 @@
     var base = siteBase(loc);
     return { base: base, console: base + 'host/', reset: base + 'host/reset/' };
   }
-  root.EverySpaceAuthUrls = { CANONICAL_BASE: CANONICAL_BASE, PRODUCTION_HOSTS: PRODUCTION_HOSTS, siteBase: siteBase, authUrls: authUrls };
+  // Where Google sends the host back: the console on the SAME copy of the site they pressed the button on, never the canonical one.
+  // An email link opens a new page anyway, but here the host is mid-visit, and this tab holds the place they were about to add.
+  // Each production host's address must be on the allowed list (docs/google-signin-setup.md).
+  function oauthReturn(loc) { return ownBase(loc) + 'host/'; }
+  root.EverySpaceAuthUrls = { CANONICAL_BASE: CANONICAL_BASE, PRODUCTION_HOSTS: PRODUCTION_HOSTS, siteBase: siteBase, authUrls: authUrls, oauthReturn: oauthReturn };
 })(typeof window !== 'undefined' ? window : globalThis);

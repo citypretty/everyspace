@@ -7,6 +7,7 @@
 <meta name="description" content="Run every rental site from one place, with no double bookings.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="./auth-urls.js"></script>
+<script src="./google-signin.js"></script>
 <style>
 :root {
   --bg: #f6f8f9; --surface: #ffffff; --surface-2: #f1f5f6; --ink: #0f1720; --ink-2: #3a4652; --muted: #5b6773;
@@ -173,6 +174,13 @@ input:focus, select:focus, .btn:focus-visible, .tabs button:focus-visible, a:foc
 .auth .f { font-size: .875rem; }
 .auth input { min-height: 44px; font-size: 1rem; }
 .auth .btn.primary { min-height: 44px; }
+/* Google's button: its colours are Google's, the same in light and dark (host/google-signin.js) */
+.gbtn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #747775; border-radius: 10px; background: #fff; color: #1f1f1f; font: 500 14px/20px 'Google Sans', Roboto, var(--font); cursor: pointer; }
+.gbtn:hover { background: #f7f8f8; }
+.gbtn[disabled] { opacity: .55; cursor: progress; }
+.gbtn svg { width: 20px; height: 20px; flex: none; }
+.or { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--muted); font-size: .875rem; }
+.or::before, .or::after { content: ''; flex: 1; border-top: 1px solid var(--line); }
 .auth-status { margin: 0; text-align: center; }
 .hero-note {
   display: grid;
@@ -487,6 +495,7 @@ const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY
 const pageUrl = () => (location.origin && location.origin !== 'null' ? location.origin + location.pathname : location.href.split(/[?#]/)[0]);
 // Email links go to the canonical site (host/auth-urls.js): account confirmations to the console, password resets to host/reset/.
 const AUTH_URLS = window.EverySpaceAuthUrls ? window.EverySpaceAuthUrls.authUrls(location) : { console: pageUrl(), reset: pageUrl() };
+const GOOGLE = window.EverySpaceGoogle?.enabled() ? window.EverySpaceGoogle : null; // "Continue with Google", OFF by default: the switch is in host/google-signin.js
 const feedUrl = (token) => `${SUPABASE_URL}/functions/v1/calendar-feed/${token}.ics`;
 
 // ------------------------------------------------------------------ catalog
@@ -912,7 +921,7 @@ function authView() {
     <div class="card">
       ${waiting}<h1>${up ? 'Create your host account' : 'Sign in'}</h1>
       <p class="muted small" style="margin:6px 0 18px">Run Airbnb, Vrbo and every other site from one place, with no double bookings.</p>
-      <form id="authForm" class="stack" novalidate>
+      ${GOOGLE?.html() ?? ''}<form id="authForm" class="stack" novalidate>
         ${up ? '<label class="f">Your name<input type="text" name="name" autocomplete="name" required></label>' : ''}
         <label class="f">Email<input type="email" name="email" autocomplete="email" required></label>
         <label class="f">Password<input type="password" name="password" autocomplete="${up ? 'new-password' : 'current-password'}" ${up ? 'minlength="8"' : ''} required></label>
@@ -2534,6 +2543,14 @@ document.addEventListener('click', async (e) => {
   FOCUS.trigger = t;
   queueMicrotask(() => { if (FOCUS.trigger === t) FOCUS.trigger = null; });
   if (a === 'authmode') { e.preventDefault(); S.authMode = t.dataset.mode || (S.authMode === 'signup' ? 'signin' : 'signup'); notify(null); render(); }
+  else if (a === 'google' && GOOGLE) {
+    if (t.disabled) return;
+    const msg = $('#authMsg'); t.disabled = true; msg.textContent = ''; notify(null);
+    addEventListener('pageshow', () => { t.disabled = false; }, { once: true }); // the Back button can bring this page back as it was left
+    await import('../core/site-counts.js').then((m) => m.parkSource()).catch(() => {}); // Google may be making a new account
+    const problem = await GOOGLE.go(sb, { url: SUPABASE_URL, key: ANON_KEY, offline: OFFLINE, redirectTo: window.EverySpaceAuthUrls?.oauthReturn(location) ?? pageUrl() });
+    if (problem) { t.disabled = false; msg.style.color = 'var(--bad)'; msg.textContent = problem; }
+  }
   else if (a === 'signout') {
     e.preventDefault(); S.signingOut = true;
     try { const { error } = await sb.auth.signOut(); if (error) await sb.auth.signOut({ scope: 'local' }); } catch { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); }
@@ -2749,7 +2766,7 @@ document.addEventListener('submit', async (e) => {
     btn.disabled = true; msg.textContent = ''; notify(null);
     const authText = (err) => /confirm/i.test(err.message) ? 'Please confirm your email first (check your inbox), then sign in.'
       : /failed to fetch|networkerror|load failed|retryable/i.test(err.message) || err.name === 'AuthRetryableFetchError' ? OFFLINE
-      : /invalid login/i.test(err.message) ? 'That email and password don\'t match. Check them and try again, or use “Forgot your password?”.'
+      : /invalid login/i.test(err.message) ? 'That email and password don\'t match. Check them and try again, or use “Forgot your password?”.' + (GOOGLE ? ' If you joined with Google, press “Continue with Google”.' : '')
       : /rate limit|too many|only request this once/i.test(err.message) ? 'Too many tries. Wait a minute and try again.' : err.message;
     try {
       if (f.id === 'authForm') {
@@ -2757,7 +2774,7 @@ document.addEventListener('submit', async (e) => {
           const { data, error } = await sb.auth.signUp({ email, password: val('password'), options: { data: { full_name: val('name').trim() }, emailRedirectTo: AUTH_URLS.console } });
           if (error) throw error;
           import('../core/site-counts.js').then((m) => { if (m.parkSource() && S.user) sendSource(); }).catch(() => {});
-          if (!data.session) { S.authMode = 'signin'; notify('Check your email to confirm your account, then sign in here.', true); showAuth(); }
+          if (!data.session) { S.authMode = 'signin'; notify('Check your email to confirm your account, then sign in here.' + (GOOGLE ? ' No email? You may already have an account: try “Continue with Google”.' : ''), true); showAuth(); }
         } else {
           const { error } = await sb.auth.signInWithPassword({ email, password: val('password') });
           if (error) throw error;
@@ -2925,6 +2942,8 @@ function start() {
   // A one-time note left by host/reset/ ("Password saved") or by a confirmation link.
   try { const flash = sessionStorage.getItem('everyspace-auth-flash'); if (flash) { sessionStorage.removeItem('everyspace-auth-flash'); toast(flash.slice(0, 120), false, true); } } catch { /* storage off */ }
   // A link from an email can come back with an error in the address (expired or already used): say so instead of a bare sign-in form.
+  const googleProblem = GOOGLE?.problemOnReturn(); // also takes its error out of the address, so the email wording below is skipped
+  if (googleProblem) notify(googleProblem);
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('error_code') || hp.get('error')) notify(/expired|invalid/i.test(`${hp.get('error_code')} ${hp.get('error_description')}`) ? 'That email link has expired or was already used. Request a new one below.' : "That email link couldn't be used. Try again.");
   if (hp.get('error_code') === 'otp_expired') S.authMode = 'reset';

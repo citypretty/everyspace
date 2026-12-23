@@ -2,10 +2,11 @@
 -- FIRST turn the hook off in the dashboard (Authentication > Hooks). While the hook is on and its function is gone,
 -- every sign-up fails.
 -- Removes the guard, its lists and its triggers. Accounts, places, spaces and photos are not touched.
+set lock_timeout = '3s'; -- dropping triggers on auth.users makes sign-ins wait: give up rather than hold them up
 do $$
 begin
-  if to_regclass('cron.job') is not null then -- the hourly cleanup from supabase/cron/signup_guard.sql
-    perform cron.unschedule(jobid) from cron.job where jobname = 'signup-guard-forget-addresses';
+  if to_regclass('cron.job') is not null then -- the jobs from supabase/cron/signup_guard.sql
+    perform cron.unschedule(jobid) from cron.job where jobname in ('signup-guard-forget-addresses', 'signup-guard-new-salt');
   end if;
 end $$;
 drop function if exists public.signup_activity();
@@ -18,3 +19,5 @@ begin
     delete from supabase_migrations.schema_migrations where version = '20261223010000';
   end if;
 end $$;
+
+reset lock_timeout;

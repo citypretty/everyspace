@@ -8,22 +8,33 @@
 -- Everything lives in the schema signup_guard, which the API does not expose. One function is in public, for the
 -- admin page: signup_activity(), service role only.
 
+-- Creating a trigger on auth.users makes sign-ins wait for a moment. Give up after 3 seconds rather than hold them up.
+set lock_timeout = '3s';
+
 create schema if not exists signup_guard;
 revoke all on schema signup_guard from public;
 
 -- ---------------------------------------------------------------- settings
--- One row. Change a number with: update signup_guard.settings set ip_per_day = 30;  (null = no limit)
+-- One row. Change a number with: update signup_guard.settings set ip_per_day = 60;  (null = no limit)
 create table if not exists signup_guard.settings (
   id boolean primary key default true check (id),
   guard_on boolean not null default true,          -- false: the hook lets everyone through
-  ip_per_hour int default 5 check (ip_per_hour > 0),
-  ip_per_day int default 20 check (ip_per_day > 0),
-  unconfirmed_hold interval not null default '24 hours', -- an account that never confirmed its email stops holding it after this
+  ip_per_hour int default 30 check (ip_per_hour > 0),
+  ip_per_day int default 100 check (ip_per_day > 0),
   spike_min int not null default 10,               -- a spike needs at least this many sign-ups in the last hour...
   spike_factor numeric not null default 3,         -- ...and more than this many times the usual hour
   ip_salt text not null default replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')
 );
 insert into signup_guard.settings default values on conflict (id) do nothing;
+
+-- ---------------------------------------------------------------- when the guard itself breaks
+-- Time, place and error code only: no email, no address. Shown as guard_errors in signup_activity().
+create table if not exists signup_guard.errors (
+  at timestamptz not null default now(),
+  source text not null,
+  code text not null
+);
+create index if not exists errors_time on signup_guard.errors (at);
 
 -- ---------------------------------------------------------------- email cleaning
 -- Same rules as functions/_shared/email-normalize.ts; both are tested with the same examples.
@@ -40,23 +51,32 @@ language sql immutable parallel safe set search_path = '' as $$
 $$;
 
 -- ---------------------------------------------------------------- who holds which cleaned email
--- No foreign key to auth.users: the hook runs just before that row exists. A row whose user does not exist is a
--- reservation; it lapses after a minute (the sign-up failed after the check).
+-- One row per account. held_since is set once the account is real: its email is confirmed, or it has a place (a booking
+-- always belongs to a place). While it is null the account holds nothing, so signing up with someone else's address and
+-- never confirming cannot keep that person out. Not UNIQUE on purpose: a late confirmation is never blocked, because
+-- that would lock a person out; the extra account is listed by duplicate_accounts() instead.
 create table if not exists signup_guard.account_emails (
   user_id uuid primary key,
   normalized_email text not null,
-  claimed_at timestamptz not null default now()
+  held_since timestamptz
 );
-create unique index if not exists account_emails_one_person on signup_guard.account_emails (normalized_email);
+create index if not exists account_emails_email on signup_guard.account_emails (normalized_email);
 
--- Accepted sign-ups per internet address. Only a salted hash is kept, for 48 hours.
--- Old rows go at the next sign-up, and every hour once supabase/cron/signup_guard.sql has been run.
+-- Sign-up attempts per internet address. Only salted hashes are kept, for 48 hours.
+--   pending  the guard said yes, the account does not exist yet. Counts for 15 seconds only (so a burst cannot slip
+--            past), then no more: a confirmation email that failed to send costs the visitor nothing.
+--   created  the account exists. Written in the same transaction as the account, so it disappears if that fails.
+--   refused  the guard said no. Counts, so guessing which emails have an account slows down.
 create table if not exists signup_guard.ip_signups (
+  id bigint generated always as identity primary key,
   ip_hash text not null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  outcome text not null default 'pending' check (outcome in ('pending', 'created', 'refused')),
+  match_hash text -- finds the attempt again when its account is created; emptied then
 );
 create index if not exists ip_signups_hash_time on signup_guard.ip_signups (ip_hash, created_at);
 create index if not exists ip_signups_time on signup_guard.ip_signups (created_at);
+create index if not exists ip_signups_match on signup_guard.ip_signups (match_hash) where outcome = 'pending';
 
 create table if not exists signup_guard.disposable_domains (domain text primary key check (domain = lower(domain)));
 
@@ -72,101 +92,137 @@ exception when others then
   return null;
 end $$;
 
+-- By email, because a Google sign-up reaches the hook with a temporary id; by id when there is no email.
+create or replace function signup_guard.hash_match(p_email text, p_id text, p_salt text) returns text
+language sql immutable set search_path = '' as $$
+  select encode(sha256(convert_to(p_salt || coalesce(nullif(lower(p_email), ''), p_id), 'UTF8')), 'hex')
+$$;
+
 -- ---------------------------------------------------------------- the hook
+-- One answer for every refusal (known email, throwaway email, too many tries), so the words and the code never say
+-- which one it was. A hook can only allow or refuse, so it cannot copy the "check your inbox" answer Supabase gives for
+-- an exact repeat; see "Good to know" in the doc for what still leaks.
+create or replace function signup_guard.refuse() returns jsonb
+language sql immutable set search_path = '' as $$
+  select jsonb_build_object('error', jsonb_build_object('http_code', 403, 'message',
+    'We could not create an account. If you already have one, sign in or reset your password with the exact email you first used. Otherwise, try another email, or try again in a few hours.'))
+$$;
+
 -- Supabase Auth calls this as supabase_auth_admin just before it creates a user: email, Google and invited accounts.
 -- {} lets the sign-up through; {"error": {...}} refuses it and shows the message. Runs with the caller's own rights
--- (not SECURITY DEFINER), as Supabase advises. If the guard itself breaks, the sign-up goes through with a warning
--- in the database log: a broken guard must not lock out real people.
+-- (not SECURITY DEFINER), as Supabase advises. FAIL-OPEN: if the guard itself breaks, the sign-up goes through, with a
+-- warning in the database log and a row in signup_guard.errors. A broken guard must not lock out real people.
+--
+-- The per-address limit is BEST EFFORT. Auth takes metadata.ip_address from the first entry of X-Forwarded-For, which a
+-- client may be able to forge. Never the only protection: see "Can the internet address be trusted?" in the doc.
 create or replace function signup_guard.before_user_created(event jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare
   s signup_guard.settings;
-  held signup_guard.account_emails;
   v_user uuid;
   v_email text;
   v_domain text;
   v_ip text;
   v_hour int;
   v_day int;
-  v_exists boolean;
-  v_confirmed timestamptz;
-  v_created timestamptz;
 begin
-  select * into s from signup_guard.settings;
-  if not found or not s.guard_on then return '{}'::jsonb; end if;
+  select * into strict s from signup_guard.settings; -- a missing row is a broken guard, and is recorded as one
+  if not s.guard_on then return '{}'::jsonb; end if;
   v_user := (event #>> '{user,id}')::uuid;
   v_email := signup_guard.normalize_email(event #>> '{user,email}');
   v_domain := split_part(v_email, '@', 2);
 
-  if exists (select 1 from signup_guard.disposable_domains d
-             where v_domain = d.domain or right(v_domain, length(d.domain) + 1) = '.' || d.domain) then
-    return signup_guard.refuse(403, 'Please use your everyday email address. Temporary email addresses do not work here.');
-  end if;
-
-  delete from signup_guard.ip_signups where created_at < now() - interval '48 hours';
+  delete from signup_guard.ip_signups
+    where created_at < now() - interval '48 hours' or (outcome = 'pending' and created_at < now() - interval '1 hour');
   v_ip := signup_guard.hash_ip(event #>> '{metadata,ip_address}', s.ip_salt);
   if v_ip is not null then
     perform pg_advisory_xact_lock(hashtextextended('signup_guard:' || v_ip, 0)); -- two at once cannot both take the last place
     select count(*) filter (where created_at > now() - interval '1 hour'), count(*) into v_hour, v_day
-      from signup_guard.ip_signups where ip_hash = v_ip and created_at > now() - interval '24 hours';
-    if v_hour >= s.ip_per_hour or v_day >= s.ip_per_day then
-      return signup_guard.refuse(429, 'Too many new accounts from this connection. Please try again later.');
-    end if;
+      from signup_guard.ip_signups
+      where ip_hash = v_ip and created_at > now() - interval '24 hours'
+        and (outcome <> 'pending' or created_at > now() - interval '15 seconds');
+    -- Before the email checks, so a blocked address learns nothing. Not counted again, so trying does not extend the wait.
+    if v_hour >= s.ip_per_hour or v_day >= s.ip_per_day then return signup_guard.refuse(); end if;
   end if;
 
-  if v_email is not null then -- phone and guest accounts have no email
-    insert into signup_guard.account_emails (user_id, normalized_email) values (v_user, v_email) on conflict do nothing;
-    if not found then
-      select * into held from signup_guard.account_emails where normalized_email = v_email for update;
-      if found and held.user_id <> v_user then
-        select u.email_confirmed_at, u.created_at into v_confirmed, v_created from auth.users u where u.id = held.user_id;
-        v_exists := found;
-        if not v_exists and held.claimed_at > now() - interval '1 minute' then
-          return signup_guard.refuse(429, 'This sign-up is already in progress. Please try again in a minute.');
-        elsif v_exists and (v_confirmed is not null or v_created > now() - s.unconfirmed_hold) then
-          return signup_guard.refuse(409, 'You already have an account. Sign in instead.');
-        end if;
-        -- Left over from a sign-up that failed, or from someone who never confirmed the address: hand it over.
-        update signup_guard.account_emails set user_id = v_user, claimed_at = now() where normalized_email = v_email;
-      end if;
-    end if;
+  if exists (select 1 from signup_guard.disposable_domains d
+             where v_domain = d.domain or right(v_domain, length(d.domain) + 1) = '.' || d.domain)
+     or exists (select 1 from signup_guard.account_emails a
+                where a.normalized_email = v_email and a.held_since is not null and a.user_id is distinct from v_user) then
+    if v_ip is not null then insert into signup_guard.ip_signups (ip_hash, outcome) values (v_ip, 'refused'); end if;
+    return signup_guard.refuse();
   end if;
 
-  if v_ip is not null then insert into signup_guard.ip_signups (ip_hash) values (v_ip); end if;
+  if v_ip is not null then
+    insert into signup_guard.ip_signups (ip_hash, match_hash)
+      values (v_ip, signup_guard.hash_match(event #>> '{user,email}', v_user::text, s.ip_salt));
+  end if;
   return '{}'::jsonb;
 exception when others then
   raise warning 'signup_guard: check skipped (SQLSTATE %)', sqlstate;
+  begin
+    insert into signup_guard.errors (source, code) values ('check', sqlstate);
+  exception when others then null;
+  end;
   return '{}'::jsonb;
 end $$;
 
-create or replace function signup_guard.refuse(p_code int, p_message text) returns jsonb
-language sql immutable set search_path = '' as $$
-  select jsonb_build_object('error', jsonb_build_object('http_code', p_code, 'message', p_message))
-$$;
-
 -- ---------------------------------------------------------------- keep the list true
--- Google sign-ups reach the hook with a temporary id that differs from the final one, so the real id is written here,
--- when the account is created. Also follows email changes and deletions. Never blocks: any problem is only a warning.
+-- Writes down one account as it is now. Used by the triggers and by the backfill, so both follow the same rule.
+create or replace function signup_guard.record_account(p_user uuid) returns void
+language plpgsql set search_path = '' as $$
+declare
+  v_email text;
+  v_held timestamptz;
+begin
+  select signup_guard.normalize_email(to_jsonb(u) ->> 'email'), (to_jsonb(u) ->> 'email_confirmed_at')::timestamptz
+    into v_email, v_held from auth.users u where u.id = p_user;
+  if v_email is null then -- deleted, or no email
+    delete from signup_guard.account_emails where user_id = p_user;
+    return;
+  end if;
+  if v_held is null then select min(p.created_at) into v_held from public.properties p where p.host_id = p_user; end if;
+  insert into signup_guard.account_emails as a (user_id, normalized_email, held_since) values (p_user, v_email, v_held)
+    on conflict (user_id) do update set normalized_email = excluded.normalized_email, held_since = excluded.held_since
+    where (a.normalized_email, a.held_since) is distinct from (excluded.normalized_email, excluded.held_since);
+end $$;
+
+-- New accounts, email changes, confirmations (early or late) and deletions. Never blocks: any problem is only a warning
+-- and a row in signup_guard.errors.
 create or replace function signup_guard.track_user() returns trigger
 language plpgsql security definer set search_path = '' as $$
-declare v_email text;
+declare v_user uuid := case when tg_op = 'DELETE' then old.id else new.id end;
 begin
-  if tg_op = 'DELETE' then
-    delete from signup_guard.account_emails where user_id = old.id;
-    return null;
+  if tg_op = 'INSERT' then -- the attempt became an account: count it (undone with the account if the email cannot be sent)
+    update signup_guard.ip_signups set outcome = 'created', match_hash = null where id = (
+      select i.id from signup_guard.ip_signups i, signup_guard.settings s
+      where i.outcome = 'pending' and i.match_hash = signup_guard.hash_match(to_jsonb(new) ->> 'email', new.id::text, s.ip_salt)
+      order by i.id desc limit 1);
   end if;
-  v_email := signup_guard.normalize_email(to_jsonb(new) ->> 'email');
-  if tg_op = 'UPDATE' then
-    delete from signup_guard.account_emails where user_id = new.id and normalized_email is distinct from v_email;
-  end if;
-  if v_email is null then return null; end if;
-  update signup_guard.account_emails a set user_id = new.id
-    where a.normalized_email = v_email and a.user_id <> new.id
-      and not exists (select 1 from auth.users u where u.id = a.user_id);
-  insert into signup_guard.account_emails (user_id, normalized_email) values (new.id, v_email) on conflict do nothing;
+  perform signup_guard.record_account(v_user);
   return null;
 exception when others then
   raise warning 'signup_guard: account not recorded (SQLSTATE %)', sqlstate;
+  begin
+    insert into signup_guard.errors (source, code) values ('account', sqlstate);
+  exception when others then null;
+  end;
+  return null;
+end $$;
+
+-- An account with a place holds its email even if it never confirmed it.
+create or replace function signup_guard.track_place() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op <> 'INSERT' then perform signup_guard.record_account(old.host_id); end if;
+  if tg_op <> 'DELETE' then perform signup_guard.record_account(new.host_id); end if;
+  return null;
+exception when others then
+  raise warning 'signup_guard: place not recorded (SQLSTATE %)', sqlstate;
+  begin
+    insert into signup_guard.errors (source, code) values ('place', sqlstate);
+  exception when others then null;
+  end;
   return null;
 end $$;
 
@@ -176,40 +232,52 @@ begin
     create trigger signup_guard_track after insert or delete on auth.users
       for each row execute function signup_guard.track_user();
   end if;
-  -- The local test stand-in for auth.users has no email column.
+  -- The local test stand-in for auth.users has no email columns.
   if not exists (select 1 from pg_trigger where tgrelid = 'auth.users'::regclass and tgname = 'signup_guard_track_email')
-     and exists (select 1 from pg_attribute where attrelid = 'auth.users'::regclass and attname = 'email' and not attisdropped) then
-    create trigger signup_guard_track_email after update of email on auth.users
-      for each row when (old.email is distinct from new.email) execute function signup_guard.track_user();
+     and (select count(*) = 2 from pg_attribute where attrelid = 'auth.users'::regclass
+          and attname in ('email', 'email_confirmed_at') and not attisdropped) then
+    create trigger signup_guard_track_email after update of email, email_confirmed_at on auth.users for each row
+      when (old.email is distinct from new.email or old.email_confirmed_at is distinct from new.email_confirmed_at)
+      execute function signup_guard.track_user();
+  end if;
+  if not exists (select 1 from pg_trigger where tgrelid = 'public.properties'::regclass and tgname = 'signup_guard_track_place') then
+    create trigger signup_guard_track_place after insert or delete or update of host_id on public.properties
+      for each row execute function signup_guard.track_place();
   end if;
 end $$;
 
--- ---------------------------------------------------------------- existing accounts
+-- ---------------------------------------------------------------- accounts that share a mailbox
+-- Every real account beyond the first one confirmed for the same cleaned email. For the owner to look at; nothing is changed.
+create or replace function signup_guard.duplicate_accounts()
+returns table (duplicate_user_id uuid, first_user_id uuid)
+language sql stable set search_path = '' as $$
+  select d.user_id, d.first_id from (
+    select a.user_id, a.held_since, first_value(a.user_id) over (partition by a.normalized_email order by a.held_since, a.user_id) as first_id
+    from signup_guard.account_emails a where a.held_since is not null
+  ) d where d.user_id <> d.first_id order by d.held_since, d.user_id
+$$;
+
 -- RUN ONLY WITH THE OWNER'S YES. This migration does not run it:
 --     select * from signup_guard.backfill_existing_users();
--- Remembers the cleaned email of every existing account. When several accounts share one, the oldest holds it and the
--- others are listed in the answer. Nobody loses access and no account is changed. Safe to run again.
+-- Remembers the cleaned email of every existing account; only confirmed ones, or ones with a place, hold it. The answer
+-- lists the duplicates. Nobody loses access and no account is changed. Running it again also corrects old rows.
 create or replace function signup_guard.backfill_existing_users()
-returns table (duplicate_user_id uuid, held_by_user_id uuid)
+returns table (duplicate_user_id uuid, first_user_id uuid)
 language plpgsql set search_path = '' as $$
 begin
-  insert into signup_guard.account_emails (user_id, normalized_email)
-    select u.id, signup_guard.normalize_email(u.email) from auth.users u
-    where signup_guard.normalize_email(u.email) is not null
-    order by u.created_at, u.id
-    on conflict do nothing;
-  return query
-    select u.id, a.user_id from auth.users u
-    join signup_guard.account_emails a on a.normalized_email = signup_guard.normalize_email(u.email)
-    where a.user_id <> u.id order by u.created_at, u.id;
+  perform signup_guard.record_account(u.id) from auth.users u;
+  return query select * from signup_guard.duplicate_accounts();
 end $$;
 
 -- ---------------------------------------------------------------- spike signal for the admin page
 -- Sign-ups in each of the last 48 hours, newest first (hours_ago 0 = the last 60 minutes), and whether the last hour is
--- unusual. Counts only: no names, no emails.
+-- unusual. guard_errors: how often the guard itself broke in the last 24 hours. attention: look now, for either reason.
+-- Counts only: no names, no emails.
 create or replace function public.signup_activity() returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
-declare v jsonb;
+declare
+  v jsonb;
+  v_errors int;
 begin
   with hours as (
     select h.n, (select count(*) from auth.users u where u.created_at > now() - make_interval(hours => h.n + 1)
@@ -222,9 +290,13 @@ begin
     'hours', (select jsonb_agg(jsonb_build_object('hours_ago', n, 'signups', signups) order by n) from hours),
     'last_hour', l.signups,
     'usual_hour', usual.median,
-    'spike', l.signups >= s.spike_min and l.signups > s.spike_factor * usual.median)
-  into v from usual, signup_guard.settings s, hours l where l.n = 0;
-  return v;
+    'spike', l.signups >= coalesce(s.spike_min, 10) and l.signups > coalesce(s.spike_factor, 3) * usual.median)
+  into v from usual cross join hours l left join signup_guard.settings s on true where l.n = 0;
+  select count(*) into v_errors from signup_guard.errors where at > now() - interval '24 hours';
+  return v || jsonb_build_object(
+    'guard_errors', v_errors,
+    'duplicate_accounts', (select count(*) from signup_guard.duplicate_accounts()),
+    'attention', (v ->> 'spike')::boolean or v_errors > 0);
 end $$;
 revoke execute on function public.signup_activity() from public, anon, authenticated;
 grant execute on function public.signup_activity() to service_role;
@@ -347,9 +419,12 @@ begin
   if exists (select 1 from pg_roles where rolname = 'supabase_auth_admin') then
     grant usage on schema signup_guard to supabase_auth_admin;
     grant select on signup_guard.settings, signup_guard.disposable_domains to supabase_auth_admin;
-    grant select, insert, update on signup_guard.account_emails to supabase_auth_admin;
+    grant select on signup_guard.account_emails to supabase_auth_admin;
     grant select, insert, delete on signup_guard.ip_signups to supabase_auth_admin;
-    grant execute on function signup_guard.before_user_created(jsonb), signup_guard.refuse(int, text),
-      signup_guard.normalize_email(text), signup_guard.hash_ip(text, text) to supabase_auth_admin;
+    grant insert on signup_guard.errors to supabase_auth_admin;
+    grant execute on function signup_guard.before_user_created(jsonb), signup_guard.refuse(), signup_guard.normalize_email(text),
+      signup_guard.hash_ip(text, text), signup_guard.hash_match(text, text, text) to supabase_auth_admin;
   end if;
 end $$;
+
+reset lock_timeout;

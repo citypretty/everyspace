@@ -16,16 +16,16 @@ const VECTORS: [string | null, string | null][] = [
   ['j.doe+1@gmail.com', 'jdoe@gmail.com'],
   ['jdoe@gmail.com', 'jdoe@gmail.com'],
   ['  J.Doe@GMail.com \n', 'jdoe@gmail.com'],
-  ['j.d.o.e+a+b@googlemail.com', 'jdoe@gmail.com'],
-  ['jane.doe+home@example.com', 'jane.doe@example.com'],
-  ['Jane.Doe@Example.com', 'jane.doe@example.com'],
+  ['j.doe+a+b@googlemail.com', 'jdoe@gmail.com'],
+  ['sample.person+home@example.com', 'sample.person@example.com'],
+  ['Sample.Person@Example.com', 'sample.person@example.com'],
   ['j.doe@mail.gmail.com', 'j.doe@mail.gmail.com'],
-  ['+tag@example.com', '+tag@example.com'],
+  ['+sample@example.com', '+sample@example.com'],
   ['+tag@gmail.com', '+tag@gmail.com'],
-  ['a@b@example.com', 'a@b@example.com'],
+  ['sample@b@example.com', 'sample@b@example.com'],
   ['no-at-sign', null],
   ['@example.com', null],
-  ['jane@', null],
+  ['sample@', null],
   ['', null],
   [null, null],
 ];
@@ -56,13 +56,31 @@ const hook = (email: string, { ip = freshIp(), id = randomUUID(), provider = 'em
   })])).r);
 const createUser = (id: string, email: string, confirmed = true, age = '0 hours') => asAuth(() => db.query(
   `insert into auth.users (id, email, email_confirmed_at, created_at) values ($1, $2, case when $3 then now() end, now() - $4::interval)`, [id, email, confirmed, age]));
-const signUp = async (email: string, opts: any = {}) => {
+// Like Supabase Auth: the hook runs alone, then the account and its confirmation email share one transaction.
+const signUp = async (email: string, { confirmed = true, mailFails = false, ...opts }: any = {}) => {
   const id = opts.id ?? randomUUID();
   const r = await hook(email, { ...opts, id });
-  if (!r.error) await createUser(id, email);
+  if (!r.error) {
+    await db.exec('begin');
+    await createUser(id, email, confirmed);
+    await db.exec(mailFails ? 'rollback' : 'commit');
+  }
   return { id, r };
 };
-const EXISTS = { error: { http_code: 409, message: 'You already have an account. Sign in instead.' } };
+const confirm = (id: string, at = 'now()') => asAuth(() => db.query(`update auth.users set email_confirmed_at = ${at} where id = $1`, [id]));
+const duplicates = async () => (await db.query('select duplicate_user_id as extra, first_user_id as first from signup_guard.duplicate_accounts()')).rows;
+const errors = async () => (await db.query('select source, code from signup_guard.errors order by at')).rows;
+const activity = async () => {
+  await db.exec('set role service_role');
+  try { return (await one('select public.signup_activity() as a')).a; } finally { await db.exec('reset role'); }
+};
+// Runs fn and returns the warnings Postgres wrote to its log meanwhile.
+const warnings = async (sql: string, params: any[]) => {
+  const seen: string[] = [];
+  const res = await asAuth(() => db.query(sql, params, { onNotice: (n: any) => { if (n.severity === 'WARNING') seen.push(n.message); } }));
+  return { seen, rows: res.rows };
+};
+const REFUSED = { error: { http_code: 403, message: 'We could not create an account. If you already have one, sign in or reset your password with the exact email you first used. Otherwise, try another email, or try again in a few hours.' } };
 
 test('email cleaning gives the same answer in SQL and TypeScript', async () => {
   for (const [raw, want] of VECTORS) {
@@ -74,108 +92,226 @@ test('email cleaning gives the same answer in SQL and TypeScript', async () => {
 test('the throwaway list is the same in SQL and TypeScript', async () => {
   const rows = (await db.query('select domain from signup_guard.disposable_domains')).rows.map((r: any) => r.domain);
   assert.deepEqual(rows.sort(), [...DISPOSABLE_DOMAINS].sort());
-  assert.ok(isDisposable('a@x.MAILINATOR.com') && !isDisposable('a@notmailinator.example') && !isDisposable('samplea@gmail.com'));
+  assert.ok(isDisposable('sample@x.MAILINATOR.com') && !isDisposable('sample@notmailinator.example') && !isDisposable('samplea@gmail.com'));
 });
 
 test('a second account for the same person is refused, by email or by Google', async () => {
   const first = await signUp('jdoe@gmail.com');
   assert.deepEqual(first.r, {});
-  assert.deepEqual((await signUp('j.doe+1@gmail.com')).r, EXISTS);
-  assert.deepEqual((await signUp('J.Doe@googlemail.com', { provider: 'google' })).r, EXISTS);
+  assert.deepEqual((await signUp('j.doe+1@gmail.com')).r, REFUSED);
+  assert.deepEqual((await signUp('J.Doe@googlemail.com', { provider: 'google' })).r, REFUSED);
   assert.deepEqual((await signUp('sampleother@gmail.com')).r, {});
   assert.equal((await one(`select user_id from signup_guard.account_emails where normalized_email = 'jdoe@gmail.com'`)).user_id, first.id);
 });
 
-test('Google: the hook sees a temporary id; the final account still holds the email', async () => {
+test('Google: the hook sees a temporary id; the final account still holds the email and is counted', async () => {
   assert.deepEqual(await hook('sampleowner@gmail.com', { provider: 'google' }), {});
   const real = randomUUID();
-  await createUser(real, 'sampleowner@gmail.com');
-  assert.deepEqual((await db.query('select user_id from signup_guard.account_emails')).rows, [{ user_id: real }]);
-  await db.exec(`update signup_guard.account_emails set claimed_at = now() - interval '1 day'`);
-  assert.deepEqual(await hook('s.ampleowner@gmail.com'), EXISTS);
+  await createUser(real, 'sampleowner@gmail.com', false); // Auth creates it, then confirms it
+  await confirm(real);
+  assert.deepEqual((await db.query('select user_id from signup_guard.account_emails where held_since is not null')).rows, [{ user_id: real }]);
+  assert.deepEqual((await db.query('select outcome, match_hash from signup_guard.ip_signups')).rows, [{ outcome: 'created', match_hash: null }]);
+  assert.deepEqual(await hook('sample.owner@gmail.com'), REFUSED);
 });
 
-test('a sign-up that failed after the check frees the email after a minute', async () => {
-  assert.deepEqual(await hook('sam@example.com'), {});
-  assert.equal((await hook('sam@example.com')).error.http_code, 429);
-  await db.exec(`update signup_guard.account_emails set claimed_at = now() - interval '2 minutes'`);
-  assert.deepEqual((await signUp('sam@example.com')).r, {});
+test('squatting: an account that never confirmed never keeps the real person out, by email or by Google', async () => {
+  for (const tag of ['x', 'y', 'z']) assert.deepEqual((await signUp(`jdoe+${tag}@gmail.com`, { confirmed: false })).r, {});
+  assert.deepEqual(await hook('jdoe@gmail.com', { provider: 'google' }), {});
+  assert.deepEqual((await signUp('jdoe@gmail.com')).r, {});
+  assert.deepEqual(await hook('j.doe@gmail.com'), REFUSED, 'the real person holds it now');
+  // The check alone holds nothing either.
+  assert.deepEqual(await hook('sample@example.com'), {});
+  assert.deepEqual(await hook('sample+1@example.com'), {});
 });
 
-test('someone who never confirms cannot keep another person out for more than a day', async () => {
-  const squatter = randomUUID();
-  await createUser(squatter, 'ana+x@example.com', false, '2 hours');
-  assert.deepEqual(await hook('ana@example.com'), EXISTS);
-  await db.query(`update auth.users set created_at = now() - interval '25 hours' where id = $1`, [squatter]);
-  assert.deepEqual((await signUp('ana@example.com')).r, {});
+test('late confirmation: never blocked, listed as a duplicate, and the first confirmed account stays first', async () => {
+  const late = (await signUp('jdoe+x@gmail.com', { confirmed: false })).id;
+  const real = (await signUp('jdoe@gmail.com', { confirmed: false })).id;
+  await confirm(real, `now() - interval '1 hour'`);
+  assert.deepEqual(await duplicates(), []);
+  await confirm(late);
+  assert.ok((await one('select email_confirmed_at as at from auth.users where id = $1', [late])).at, 'the confirmation went through');
+  assert.deepEqual(await duplicates(), [{ extra: late, first: real }]);
+  assert.equal((await activity()).duplicate_accounts, 1);
+  assert.deepEqual(await hook('j.doe+3@gmail.com'), REFUSED);
+  await db.query('delete from auth.users where id = $1', [real]);
+  assert.deepEqual(await duplicates(), []);
+  assert.deepEqual(await hook('j.doe+3@gmail.com'), REFUSED, 'the other confirmed account still holds it');
+});
+
+test('an unconfirmed account with a place holds its email; without the place it does not', async () => {
+  const { id } = await signUp('samplehost@example.com', { confirmed: false });
+  assert.deepEqual(await hook('samplehost+1@example.com'), {});
+  await db.query(`insert into public.properties (host_id, title) values ($1, 'P')`, [id]);
+  assert.deepEqual(await hook('samplehost+1@example.com'), REFUSED);
+  await db.query('delete from public.properties where host_id = $1', [id]);
+  assert.deepEqual(await hook('samplehost+1@example.com'), {});
+  await db.query(`insert into public.properties (host_id, title) values ($1, 'P')`, [id]);
+  await db.query('delete from auth.users where id = $1', [id]);
+  assert.equal((await one('select count(*)::int as n from signup_guard.account_emails')).n, 0, 'deleting the account forgets it');
 });
 
 test('throwaway emails are refused, subdomains too; lookalikes are not', async () => {
-  for (const e of ['a@mailinator.com', 'a@YOPMAIL.com', 'a@x.mailinator.com']) assert.equal((await hook(e)).error.http_code, 403, e);
-  assert.deepEqual(await hook('a@my-mailinator.example'), {});
+  for (const e of ['sample@mailinator.com', 'sample@YOPMAIL.com', 'sample@x.mailinator.com']) assert.deepEqual(await hook(e), REFUSED, e);
+  assert.deepEqual(await hook('sample@my-mailinator.example'), {});
 });
 
-test('per-address limits: 5 an hour, 20 a day, only a hash is kept, rows expire', async () => {
+test('every refusal looks the same: known email, throwaway email, too many tries', async () => {
+  await signUp('jdoe@gmail.com');
+  await db.exec('update signup_guard.settings set ip_per_hour = 1');
+  await signUp('sample1@example.com', { ip: '203.0.113.9' });
+  const answers = [await hook('j.doe@gmail.com'), await hook('sample@mailinator.com'), await hook('sample2@example.com', { ip: '203.0.113.9' })];
+  assert.deepEqual(answers, [REFUSED, REFUSED, REFUSED]);
+  // host/index.html turns "too many" into "wait a minute", which would be wrong here.
+  assert.doesNotMatch(REFUSED.error.message, /too many|rate limit|already registered/i);
+});
+
+test('guessing is slowed: refusals count toward the limit, and a blocked address learns nothing', async () => {
+  await signUp('jdoe@gmail.com');
   const ip = '203.0.113.9';
-  for (let i = 0; i < 5; i++) assert.deepEqual((await signUp(`p${i}@example.com`, { ip })).r, {});
-  assert.equal((await hook('p5@example.com', { ip })).error.http_code, 429);
-  assert.deepEqual(await hook('p5@example.com', { ip: '203.0.113.10' }), {}, 'another address is fine');
+  for (let i = 0; i < 30; i++) assert.deepEqual(await hook(`jdoe+${i}@gmail.com`, { ip }), REFUSED);
+  assert.deepEqual(await hook('sampleunknown@example.com', { ip }), REFUSED, 'an email nobody has gets the same answer');
+  assert.equal((await one('select count(*)::int as n from signup_guard.ip_signups where outcome = $1', ['refused'])).n, 30, 'tries above the limit are not stored');
+  assert.deepEqual(await hook('sampleunknown@example.com'), {}, 'others are not affected');
+});
+
+test('per-address limits: 30 an hour, 100 a day, only a hash is kept, rows expire', async () => {
+  assert.deepEqual(await one('select ip_per_hour, ip_per_day from signup_guard.settings'), { ip_per_hour: 30, ip_per_day: 100 });
+  const ip = '203.0.113.9';
+  for (let i = 0; i < 30; i++) assert.deepEqual((await signUp(`sample${i}@example.com`, { ip })).r, {});
+  assert.deepEqual(await hook('sample30@example.com', { ip }), REFUSED);
+  assert.deepEqual(await hook('sample30@example.com', { ip: '203.0.113.10' }), {}, 'another address is fine');
   const { h } = await one(`select string_agg(ip_hash, ' ') as h from signup_guard.ip_signups`);
   assert.match(h, /^[0-9a-f]{64}( [0-9a-f]{64})*$/);
+  assert.doesNotMatch(JSON.stringify((await db.query('select * from signup_guard.ip_signups')).rows), /203\.0|sample/);
 
-  await db.exec(`update signup_guard.ip_signups set created_at = now() - interval '2 hours'`);
-  assert.deepEqual(await hook('p6@example.com', { ip }), {}, 'free again after the hour');
-  await db.exec(`insert into signup_guard.ip_signups select ip_hash, now() - interval '3 hours' from signup_guard.ip_signups, generate_series(1, 20)`);
-  assert.equal((await hook('p7@example.com', { ip })).error.http_code, 429, 'daily limit');
+  await db.exec(`delete from signup_guard.ip_signups where outcome = 'pending'; update signup_guard.ip_signups set created_at = now() - interval '2 hours'`);
+  assert.deepEqual((await signUp('sample31@example.com', { ip })).r, {}, 'free again after the hour');
+  await db.exec(`insert into signup_guard.ip_signups (ip_hash, created_at, outcome) select ip_hash, now() - interval '3 hours', 'created' from (select distinct ip_hash from signup_guard.ip_signups) x, generate_series(1, 68)`);
+  assert.deepEqual((await signUp('sample32@example.com', { ip })).r, {}, 'number 100');
+  assert.deepEqual(await hook('sample33@example.com', { ip }), REFUSED, 'daily limit');
   await db.exec(`update signup_guard.settings set ip_per_day = null`);
-  assert.deepEqual(await hook('p7@example.com', { ip }), {}, 'tunable without code');
+  assert.deepEqual(await hook('sample33@example.com', { ip }), {}, 'tunable without code');
 
   await db.exec(`update signup_guard.ip_signups set created_at = now() - interval '49 hours'`);
-  await hook('p8@example.com', { ip });
+  await hook('sample34@example.com', { ip });
   assert.equal((await one('select count(*)::int as n from signup_guard.ip_signups')).n, 1, 'old rows are gone');
 });
 
-test('IPv6 is counted per /64; a missing address is not counted', async () => {
-  for (let i = 0; i < 5; i++) await signUp(`v${i}@example.com`, { ip: `2001:db8:1:2::${i + 1}` });
-  assert.equal((await hook('v9@example.com', { ip: '2001:db8:1:2:ffff::1' })).error.http_code, 429);
-  assert.deepEqual(await hook('v9@example.com', { ip: '2001:db8:1:3::1' }), {});
-  assert.deepEqual(await hook('v10@example.com', { ip: '' }), {});
+test('a confirmation email that fails to send costs the visitor nothing', async () => {
+  const ip = '203.0.113.9';
+  await db.exec('update signup_guard.settings set ip_per_hour = 2');
+  const later = () => db.exec(`update signup_guard.ip_signups set created_at = created_at - interval '16 seconds'`);
+  for (let i = 0; i < 5; i++) {
+    assert.deepEqual((await signUp('sample@example.com', { ip, mailFails: true })).r, {}, `try ${i}`);
+    await later();
+  }
+  assert.deepEqual((await signUp('sample@example.com', { ip })).r, {});
+  assert.equal((await one(`select count(*)::int as n from signup_guard.ip_signups where outcome = 'created'`)).n, 1, 'five failures and one account: one counts');
+  await later();
+  assert.deepEqual((await signUp('sample2@example.com', { ip })).r, {});
+  await later();
+  assert.deepEqual(await hook('sample3@example.com', { ip }), REFUSED, 'real accounts keep counting');
 });
 
-test('accounts without an email pass; the off switch and a broken guard let everyone in', async () => {
-  assert.deepEqual(await hook(''), {});
+test('a burst cannot slip past: unfinished sign-ups count for 15 seconds, and one address is checked one at a time', async () => {
+  const ip = '203.0.113.9';
+  await db.exec('update signup_guard.settings set ip_per_hour = 2; begin');
+  assert.deepEqual(await hook('sample1@example.com', { ip }), {});
+  assert.equal((await one(`select count(*)::int as n from pg_locks where locktype = 'advisory' and granted`)).n, 1, 'the per-address lock is held until the check is saved');
+  await db.exec('commit');
+  assert.deepEqual(await hook('sample2@example.com', { ip }), {});
+  assert.deepEqual(await hook('sample3@example.com', { ip }), REFUSED);
+});
+
+test('IPv6 is counted per /64; a missing address is not counted', async () => {
+  await db.exec('update signup_guard.settings set ip_per_hour = 5');
+  for (let i = 0; i < 5; i++) await signUp(`sample${i}@example.com`, { ip: `2001:db8:1:2::${i + 1}` });
+  assert.deepEqual(await hook('sample9@example.com', { ip: '2001:db8:1:2:ffff::1' }), REFUSED);
+  assert.deepEqual(await hook('sample9@example.com', { ip: '2001:db8:1:3::1' }), {});
+  assert.deepEqual(await hook('sample10@example.com', { ip: '' }), {});
+});
+
+test('accounts without an email pass; the off switch lets everyone in', async () => {
+  const { id } = await signUp('');
+  assert.deepEqual((await db.query('select outcome from signup_guard.ip_signups')).rows, [{ outcome: 'created' }], 'counted by id');
+  assert.ok(id);
   await db.exec('update signup_guard.settings set guard_on = false');
-  assert.deepEqual(await hook('a@mailinator.com'), {});
-  await db.exec('update signup_guard.settings set guard_on = true; alter table signup_guard.disposable_domains rename to gone');
-  assert.deepEqual(await hook('a@mailinator.com'), {});
+  assert.deepEqual(await hook('sample@mailinator.com'), {});
+  assert.deepEqual(await errors(), []);
+});
+
+test('a broken guard lets people in, warns in the log, and shows in the admin signal', async () => {
+  assert.deepEqual([(await activity()).guard_errors, (await activity()).attention], [0, false]);
+  await db.exec('alter table signup_guard.disposable_domains rename to gone');
+  const { seen, rows } = await warnings(`select signup_guard.before_user_created('{"user":{"email":"sample@mailinator.com"}}') as r`, []);
+  assert.deepEqual(rows, [{ r: {} }]);
+  assert.deepEqual(seen, ['signup_guard: check skipped (SQLSTATE 42P01)']);
+  assert.deepEqual(await errors(), [{ source: 'check', code: '42P01' }]);
+  const a = await activity();
+  assert.deepEqual([a.guard_errors, a.spike, a.attention], [1, false, true]);
+  await db.exec(`update signup_guard.errors set at = now() - interval '25 hours'`);
+  assert.equal((await activity()).attention, false);
+
+  await db.exec('delete from signup_guard.settings');
+  assert.deepEqual(await hook('sample@example.com'), {}, 'missing settings: let in, but not silently');
+  assert.equal((await activity()).guard_errors, 1);
+  await db.exec('drop table signup_guard.errors');
+  assert.deepEqual(await hook('sample@example.com'), {}, 'even when the error cannot be written down');
+});
+
+test('a broken list never stops a sign-up, a confirmation, an email change, a new place or a deletion', async () => {
+  await db.exec('alter table signup_guard.account_emails rename to gone');
+  const id = randomUUID();
+  const steps: [string, any[], string][] = [
+    ['insert into auth.users (id, email) values ($1, $2)', [id, 'sample@example.com'], 'account'],
+    ['update auth.users set email_confirmed_at = now() where id = $1', [id], 'account'],
+    ['update auth.users set email = $2 where id = $1', [id, 'sample2@example.com'], 'account'],
+  ];
+  for (const [sql, params, what] of steps) assert.deepEqual((await warnings(sql, params)).seen, [`signup_guard: ${what} not recorded (SQLSTATE 42P01)`], sql);
+  assert.equal((await one('select email from auth.users where id = $1 and email_confirmed_at is not null', [id])).email, 'sample2@example.com');
+  await db.query(`insert into public.properties (host_id, title) values ($1, 'P')`, [id]);
+  await db.query('delete from public.properties where host_id = $1', [id]);
+  await db.query('delete from auth.users where id = $1', [id]);
+  assert.equal((await one('select count(*)::int as n from auth.users')).n, 0);
+  assert.deepEqual((await errors()).map((e: any) => e.source), ['account', 'account', 'account', 'place', 'place', 'account']);
+  await db.exec('drop table signup_guard.errors');
+  await createUser(randomUUID(), 'sample3@example.com');
 });
 
 test('email changes and deletions are followed', async () => {
-  const { id } = await signUp('old@example.com');
-  await db.query(`update auth.users set email = 'new@example.com' where id = $1`, [id]);
-  assert.deepEqual(await hook('new+1@example.com'), EXISTS);
-  assert.deepEqual((await signUp('old@example.com')).r, {});
+  const { id } = await signUp('sampleold@example.com');
+  await db.query(`update auth.users set email = 'samplenew@example.com' where id = $1`, [id]);
+  assert.deepEqual(await hook('samplenew+1@example.com'), REFUSED);
+  assert.deepEqual((await signUp('sampleold@example.com')).r, {});
   await db.query('delete from auth.users where id = $1', [id]);
-  assert.deepEqual((await signUp('new@example.com')).r, {});
+  assert.deepEqual((await signUp('samplenew@example.com')).r, {});
 });
 
-test('backfill: existing duplicates stay, are reported, and can be run again', async () => {
-  const [a, b, c] = [randomUUID(), randomUUID(), randomUUID()];
+test('backfill: only confirmed accounts hold an email, duplicates stay and are reported, a rerun corrects', async () => {
+  const [a, b, c, old, host] = Array.from({ length: 5 }, () => randomUUID());
   await setUp(`insert into auth.users (id, email, email_confirmed_at, created_at) values
-    ('${a}', 'jdoe@gmail.com', now(), now() - interval '3 days'), ('${b}', 'j.doe+1@gmail.com', now(), now() - interval '2 days'),
-    ('${c}', 'solo@example.com', now(), now() - interval '1 day');`);
+    ('${old}', 'jdoe+old@gmail.com', null, now() - interval '9 days'),
+    ('${a}', 'jdoe@gmail.com', now() - interval '3 days', now() - interval '3 days'), ('${b}', 'j.doe+1@gmail.com', now() - interval '2 days', now() - interval '2 days'),
+    ('${c}', 'samplesolo+1@example.com', null, now() - interval '1 day'), ('${host}', 'samplehost@example.com', null, now() - interval '1 day');
+    insert into public.properties (host_id, title) values ('${host}', 'P');`);
   assert.equal((await one('select count(*)::int as n from signup_guard.account_emails')).n, 0, 'the migration does not run it');
   for (let run = 0; run < 2; run++) {
-    assert.deepEqual((await db.query('select * from signup_guard.backfill_existing_users()')).rows, [{ duplicate_user_id: b, held_by_user_id: a }]);
+    assert.deepEqual((await db.query('select * from signup_guard.backfill_existing_users()')).rows, [{ duplicate_user_id: b, first_user_id: a }]);
+    await db.exec('update signup_guard.account_emails set held_since = null');
   }
-  assert.equal((await one('select count(*)::int as n from auth.users')).n, 3);
-  assert.equal((await one('select count(*)::int as n from public.profiles')).n, 3);
-  assert.deepEqual(await hook('jdoe+2@gmail.com'), EXISTS);
+  await db.query('select * from signup_guard.backfill_existing_users()');
+  assert.equal((await one('select count(*)::int as n from auth.users')).n, 5);
+  assert.equal((await one('select count(*)::int as n from public.profiles')).n, 5);
+  assert.deepEqual(await hook('jdoe+2@gmail.com'), REFUSED);
+  assert.deepEqual(await hook('samplehost+2@example.com'), REFUSED, 'has a place');
+  assert.deepEqual(await hook('samplesolo@example.com'), {}, 'never confirmed');
+  await confirm(old);
+  assert.deepEqual(await duplicates(), [{ extra: b, first: a }, { extra: old, first: a }]);
 });
 
 test('spike signal: quiet, busy, and closed to everyone but the service role', async () => {
-  const activity = async () => { await db.exec('set role service_role'); try { return (await one('select public.signup_activity() as a')).a; } finally { await db.exec('reset role'); } };
-  const add = (n: number, age: string) => db.query(`insert into auth.users (id, email, created_at) select gen_random_uuid(), gen_random_uuid() || '@example.com', now() - $2::interval from generate_series(1, $1::int)`, [n, age]);
+  const add = (n: number, age: string) => db.query(`insert into auth.users (id, email, created_at) select gen_random_uuid(), 'sample-' || gen_random_uuid() || '@example.com', now() - $2::interval from generate_series(1, $1::int)`, [n, age]);
   await add(9, '10 minutes');
   let a = await activity();
   assert.equal(a.hours.length, 48);
@@ -198,7 +334,7 @@ test('the guard is closed to the API roles', async () => {
 });
 
 test('account limits: off by default; when on, only new rows above the limit are refused', async () => {
-  const { id } = await signUp('host@example.com');
+  const { id } = await signUp('samplehost@example.com');
   const place = () => one(`insert into public.properties (host_id, title) values ($1, 'P') returning id`, [id]);
   const p = (await place()).id;
   await db.exec('update signup_guard.settings set max_places = 1, max_spaces = 1, max_photos_per_place = 1');
@@ -244,7 +380,7 @@ test('undo leaves no trace, keeps the accounts, runs twice, and the migration ca
   await db.exec(UNDO);
   assert.equal(await snapshot(), before);
   assert.equal((await one('select count(*)::int as n from auth.users')).n, 1);
-  await createUser(randomUUID(), 'next@example.com');
+  await createUser(randomUUID(), 'samplenext@example.com');
   await db.exec(MIGRATION);
   assert.equal(await snapshot(), after);
 });
@@ -258,11 +394,19 @@ test('the hourly cleanup forgets addresses within 48 hours, and undo stops it', 
   const cron = readFileSync(new URL('../supabase/cron/signup_guard.sql', import.meta.url), 'utf8').replace(/^create extension.*$/m, '');
   await db.exec(cron);
   await db.exec(cron);
-  const jobs = (await db.query('select command from cron.job')).rows;
-  assert.equal(jobs.length, 1);
-  await db.exec(`insert into signup_guard.ip_signups values ('old', now() - interval '47 hours 1 minute'), ('new', now() - interval '1 hour')`);
+  const jobs = (await db.query('select command from cron.job order by jobid')).rows;
+  assert.equal(jobs.length, 2);
+  await db.exec(`insert into signup_guard.errors values (now() - interval '31 days', 'check', 'old'), (now(), 'check', 'new')`);
+  await db.exec(`insert into signup_guard.ip_signups (ip_hash, created_at) values ('unfinished', now() - interval '2 hours')`);
+  await db.exec(`insert into signup_guard.ip_signups (ip_hash, created_at, outcome) select h, t, 'created' from (values ('old', now() - interval '47 hours 1 minute'), ('new', now() - interval '1 hour')) as v(h, t)`);
   await db.exec(jobs[0].command);
   assert.deepEqual((await db.query('select ip_hash from signup_guard.ip_signups')).rows, [{ ip_hash: 'new' }]);
+  assert.deepEqual((await errors()).map((e: any) => e.code), ['new']);
+  const salt = async () => (await one('select ip_salt from signup_guard.settings')).ip_salt;
+  const before = await salt();
+  await db.exec(jobs[1].command);
+  assert.notEqual(await salt(), before);
+  assert.equal((await one('select count(*)::int as n from signup_guard.ip_signups')).n, 0);
   await db.exec(UNDO);
   assert.equal((await one('select count(*)::int as n from cron.job')).n, 0);
 });
@@ -273,6 +417,6 @@ test('the account-limits section can be cut out', async () => {
   await db.exec(UNDO);
   await db.exec(cut);
   assert.deepEqual((await signUp('jdoe@gmail.com')).r, {});
-  assert.deepEqual((await signUp('j.doe@gmail.com')).r, EXISTS);
+  assert.deepEqual((await signUp('j.doe@gmail.com')).r, REFUSED);
   await db.exec(UNDO);
 });

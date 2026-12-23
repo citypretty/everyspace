@@ -14,5 +14,5 @@ export function normalizeEmail(email: string | null | undefined): string | null 
   const whole = clean.slice(0, at);
   const local = whole.split('+')[0];
   if (GOOGLE.has(domain)) return `${local.replaceAll('.', '') || whole}@gmail.com`;
-  return `${local || whole}@${domain}`; // "+x@site.com" has nothing before the tag: keep it as written
+  return `${local || whole}@${domain}`; // "+sample@example.com" has nothing before the tag: keep it as written
 }

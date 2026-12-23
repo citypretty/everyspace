@@ -1,0 +1,375 @@
+{
+  "generated_at": "2026-12-23T12:33:06.482Z",
+  "requests": 49,
+  "counts": {
+    "working": 18,
+    "degraded": 2,
+    "stale": 0,
+    "restricted": 4,
+    "unavailable": 2
+  },
+  "sources": [
+    {
+      "id": "la-county-assessor",
+      "name": "LA County Assessor parcels",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:23.480Z",
+      "reason": "answered and passed the checks",
+      "user_message": "LA County Assessor parcels: this information is loading normally.",
+      "attribution": "County of Los Angeles, Office of the Assessor",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-cams-address",
+      "name": "LA County CAMS locator",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:32.143Z",
+      "reason": "answered and passed the checks",
+      "user_message": "LA County CAMS locator: this information is loading normally.",
+      "attribution": "County of Los Angeles CAMS",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "lariac-buildings",
+      "name": "LARIAC building outlines 2020",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:34.182Z",
+      "reason": "answered and passed the checks",
+      "user_message": "LARIAC building outlines 2020: this information is loading normally.",
+      "attribution": "LARIAC, County of Los Angeles",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "census-geocoder",
+      "name": "US Census Geocoder",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:39.432Z",
+      "reason": "answered and passed the checks",
+      "user_message": "US Census Geocoder: this information is loading normally.",
+      "attribution": "Source: U.S. Census Bureau",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [],
+      "terms": "no_url"
+    },
+    {
+      "id": "census-tigerweb-county",
+      "name": "Census TIGERweb State_County",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:40.770Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Census TIGERweb State_County: this information is loading normally.",
+      "attribution": "Source: U.S. Census Bureau",
+      "latest_data": "2026-01-01",
+      "requests": 2,
+      "warnings": [
+        "terms page not read (HTTP 404)"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "census-acs",
+      "name": "Census Data API, American Community Survey",
+      "status": "restricted",
+      "checked_at": "2026-12-23T12:31:42.307Z",
+      "reason": "needs a key; not queried",
+      "user_message": "Census Data API, American Community Survey: we cannot show this yet. It needs special access that we do not have.",
+      "attribution": "This product uses the Census Bureau Data API but is not endorsed or certified by the Census Bureau.",
+      "latest_data": null,
+      "requests": 0,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "fcc-census-area",
+      "name": "FCC Census Area API",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:43.153Z",
+      "reason": "answered and passed the checks",
+      "user_message": "FCC Census Area API: this information is loading normally.",
+      "attribution": "Source: FCC",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "county-parcel-registry",
+      "name": "County and state parcel services (131 entries)",
+      "status": "degraded",
+      "checked_at": "2026-12-23T12:31:45.177Z",
+      "reason": "one of two queries failed: lake-county-gis-parcels-17097: dead endpoint (network error: fetch failed)",
+      "user_message": "County and state parcel services (131 entries): some of this information may be wrong or missing right now. Please double-check it.",
+      "attribution": "Name the publishing county or state",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [],
+      "terms": "no_url"
+    },
+    {
+      "id": "photon",
+      "name": "Photon address search",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:56.216Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Photon address search: this information is loading normally.",
+      "attribution": "© OpenStreetMap contributors",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [
+        "terms: the registry links to a code repository, not a terms page; not watched"
+      ],
+      "terms": "not_a_terms_page"
+    },
+    {
+      "id": "nominatim",
+      "name": "Nominatim geocoder (OSMF)",
+      "status": "working",
+      "checked_at": "2026-12-23T12:31:57.271Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Nominatim geocoder (OSMF): this information is loading normally.",
+      "attribution": "© OpenStreetMap contributors",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "overpass",
+      "name": "Overpass API (OpenStreetMap)",
+      "status": "unavailable",
+      "checked_at": "2026-12-23T12:31:59.306Z",
+      "reason": "dead endpoint (no answer after 20000 ms)",
+      "user_message": "Overpass API (OpenStreetMap): we cannot get this information right now. Please try again later.",
+      "attribution": "© OpenStreetMap contributors",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "overture-buildings",
+      "name": "Overture Maps buildings",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:39.646Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Overture Maps buildings: this information is loading normally.",
+      "attribution": "© OpenStreetMap contributors, Overture Maps Foundation (also Esri Community Maps, Microsoft, Google Open Buildings)",
+      "latest_data": "2026-12-16",
+      "requests": 1,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "overture-roads",
+      "name": "Overture Maps road centrelines",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:40.020Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Overture Maps road centrelines: this information is loading normally.",
+      "attribution": "© OpenStreetMap contributors, TomTom, Overture Maps Foundation",
+      "latest_data": "2026-12-16",
+      "requests": 1,
+      "warnings": [],
+      "terms": "unchanged"
+    },
+    {
+      "id": "naip-planetary",
+      "name": "USDA NAIP on Microsoft Planetary Computer",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:40.024Z",
+      "reason": "answered and passed the checks",
+      "user_message": "USDA NAIP on Microsoft Planetary Computer: this information is loading normally.",
+      "attribution": "USDA National Agriculture Imagery Program",
+      "latest_data": "2024-05-20",
+      "requests": 2,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "usgs-naipplus",
+      "name": "USGS NAIP Plus image service",
+      "status": "unavailable",
+      "checked_at": "2026-12-23T12:32:41.893Z",
+      "reason": "dead endpoint (HTTP 502)",
+      "user_message": "USGS NAIP Plus image service: we cannot get this information right now. Please try again later.",
+      "attribution": "USGS, USDA, The National Map: Orthoimagery",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [],
+      "terms": "no_url"
+    },
+    {
+      "id": "la-county-str",
+      "name": "TTC Short-Term Rental registrations",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:44.688Z",
+      "reason": "answered and passed the checks",
+      "user_message": "TTC Short-Term Rental registrations: this information is loading normally.",
+      "attribution": "County of Los Angeles",
+      "latest_data": "2026-04-20",
+      "requests": 1,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-county-solar-permits",
+      "name": "EPIC-LA case history (solar permits)",
+      "status": "degraded",
+      "checked_at": "2026-12-23T12:32:44.980Z",
+      "reason": "duplicates: 2 repeated rows in a sample of 25",
+      "user_message": "EPIC-LA case history (solar permits): some of this information may be wrong or missing right now. Please double-check it.",
+      "attribution": "County of Los Angeles",
+      "latest_data": "2026-12-21",
+      "requests": 1,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-county-parking-lots",
+      "name": "Parking lots 2014 (LARIAC)",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:50.011Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Parking lots 2014 (LARIAC): this information is loading normally.",
+      "attribution": "County of Los Angeles",
+      "latest_data": "2025-01-11",
+      "requests": 2,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-city-solar-permits",
+      "name": "LADBS electrical permits 2020-present (solar)",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:53.295Z",
+      "reason": "answered and passed the checks",
+      "user_message": "LADBS electrical permits 2020-present (solar): this information is loading normally.",
+      "attribution": "Los Angeles Department of Building and Safety, CC BY 4.0",
+      "latest_data": "2026-12-18",
+      "requests": 1,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-city-metered-parking",
+      "name": "LADOT metered parking inventory",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:55.264Z",
+      "reason": "answered and passed the checks",
+      "user_message": "LADOT metered parking inventory: this information is loading normally.",
+      "attribution": "LADOT Parking Meters Division",
+      "latest_data": "2026-12-22",
+      "requests": 1,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-city-parking-businesses",
+      "name": "Active businesses (parking, NAICS 812930)",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:57.147Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Active businesses (parking, NAICS 812930): this information is loading normally.",
+      "attribution": "City of Los Angeles, Office of Finance",
+      "latest_data": "2026-12-16",
+      "requests": 1,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "la-city-parking-lots",
+      "name": "LADOT city-owned parking lots",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:57.601Z",
+      "reason": "answered and passed the checks",
+      "user_message": "LADOT city-owned parking lots: this information is loading normally.",
+      "attribution": "City of Los Angeles, LADOT",
+      "latest_data": null,
+      "requests": 2,
+      "warnings": [
+        "terms page has no readable text without scripts; not watched"
+      ],
+      "terms": "unreadable"
+    },
+    {
+      "id": "caltrans-park-and-ride",
+      "name": "Caltrans Park and Ride lots",
+      "status": "working",
+      "checked_at": "2026-12-23T12:32:58.814Z",
+      "reason": "answered and passed the checks",
+      "user_message": "Caltrans Park and Ride lots: this information is loading normally.",
+      "attribution": "California Department of Transportation, CC BY",
+      "latest_data": "2026-11-25",
+      "requests": 2,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "rentcast",
+      "name": "RentCast property API",
+      "status": "restricted",
+      "checked_at": "2026-12-23T12:33:01.656Z",
+      "reason": "needs a key; not queried",
+      "user_message": "RentCast property API: we cannot show this yet. It needs special access that we do not have.",
+      "attribution": "none required per developer docs",
+      "latest_data": null,
+      "requests": 0,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "google-solar",
+      "name": "Google Solar API",
+      "status": "restricted",
+      "checked_at": "2026-12-23T12:33:03.041Z",
+      "reason": "needs a key; not queried",
+      "user_message": "Google Solar API: we cannot show this yet. It needs special access that we do not have.",
+      "attribution": "Source: Includes solar data from Google",
+      "latest_data": null,
+      "requests": 0,
+      "warnings": [],
+      "terms": "recorded"
+    },
+    {
+      "id": "google-places",
+      "name": "Google Places API",
+      "status": "restricted",
+      "checked_at": "2026-12-23T12:33:05.202Z",
+      "reason": "needs a key; not queried",
+      "user_message": "Google Places API: we cannot show this yet. It needs special access that we do not have.",
+      "attribution": "Google Maps",
+      "latest_data": null,
+      "requests": 0,
+      "warnings": [],
+      "terms": "recorded"
+    }
+  ]
+}

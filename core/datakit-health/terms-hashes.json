@@ -1,0 +1,42 @@
+{
+  "https://www.census.gov/data/developers/about/terms-of-service.html": {
+    "sha256": "28706d504f262be84e605c160ba685d7260209612238fd8dfd2f95f5cdaa53b2",
+    "first_seen": "2026-12-23"
+  },
+  "https://www.fcc.gov/general/api-terms-service": {
+    "sha256": "08f08518fb50580ef685449f49a4df4da06f33227cfdeef6113dad8136111bf9",
+    "first_seen": "2026-12-23"
+  },
+  "https://operations.osmfoundation.org/policies/nominatim/": {
+    "sha256": "30e4d338c3408c5189e578d029d2c06bf7c3245b89a45e224662b1fb5458c24b",
+    "first_seen": "2026-12-23"
+  },
+  "https://www.openstreetmap.org/copyright": {
+    "sha256": "980cc4d165f25e2217d4c283782369a8c11987c9cb516eb396d50a98331c2078",
+    "first_seen": "2026-12-23"
+  },
+  "https://docs.overturemaps.org/attribution/": {
+    "sha256": "3311793762f17cd0eea6d0da1673aba99b1f3e63f2265d3433a9bf837598b5e9",
+    "first_seen": "2026-12-23"
+  },
+  "https://catalog.data.gov/dataset/national-agriculture-imagery-program-naip-imagery": {
+    "sha256": "07d90ae287a8ed2cd79ef4f9c1d6224ec30fa764d090faf3d34451064546b8c5",
+    "first_seen": "2026-12-23"
+  },
+  "https://developers.rentcast.io": {
+    "sha256": "87747e0a3845b499a738b16910b70a34449644310a701741a6329d261744f41f",
+    "first_seen": "2026-12-23"
+  },
+  "https://developers.google.com/maps/documentation/solar/policies": {
+    "sha256": "1998d9033562107a925ec70745af542b6bdf32a96e7e8865228fff052c4da108",
+    "first_seen": "2026-12-23"
+  },
+  "https://developers.google.com/maps/documentation/places/web-service/policies": {
+    "sha256": "1f9457434d44b578a97f2452c2ef85d5396cccc77ee0f5282b3797932774bea5",
+    "first_seen": "2026-12-23"
+  },
+  "https://data.ca.gov/dataset/park-and-ride": {
+    "sha256": "ecc06c9577260e8594c09c90fbd34fdde602aba8351e833c5d83838143ecb5b6",
+    "first_seen": "2026-12-23"
+  }
+}

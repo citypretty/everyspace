@@ -182,6 +182,12 @@ for (const viewport of [PHONE, DESKTOP]) {
         return out;
       }, viewport === PHONE);
       assert.deepEqual(bad, [], STEPS[i].id);
+      const inset = await page.evaluate(() => {
+        const t = document.querySelector('.xd-view [data-target]').getBoundingClientRect(), m = document.querySelector('.xd-pointer path').getScreenCTM();
+        const tip = new DOMPoint(4, 2.5).matrixTransform(m);
+        return Math.min(tip.x - t.left, t.right - tip.x, tip.y - t.top, t.bottom - tip.y);
+      });
+      assert.ok(inset >= 10, `${STEPS[i].id}: pointer tip ${inset} px inside its control`);
       if (SHOTS) {
         fs.mkdirSync(SHOTS, { recursive: true });
         await page.locator('#how-it-works-demo').screenshot({ path: path.join(SHOTS, `${viewport.width}-step${i + 1}-${STEPS[i].id}.png`), animations: 'disabled', style: 'header.top { visibility: hidden }' });

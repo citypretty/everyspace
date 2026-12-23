@@ -4,7 +4,7 @@
 // applied to the live project yet, so there is no earnings step.
 //   data-target  what the drawn pointer goes to        data-after  what appears once it gets there
 
-export const SAMPLE = { owner: 'Sam Sample', email: 'sam@example.com', address: '12 Sample St, Los Angeles, CA 90000', street: '12 Sample St', phone: '(555) 555-0100' };
+export const SAMPLE = { owner: 'Sam Sample', email: 'sam@example.com', address: '12 Sample St, Los Angeles, CA 90000', street: '12 Sample St' };
 
 const LOGO = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 11h7v9m0-9 4-3 5 4"/></svg>';
 const TAB_ICONS = {
@@ -121,13 +121,13 @@ export const STEPS = [
         <div class="xs-row"><div class="xs-h2">Calendar</div><span class="btn" data-target>Sync now</span></div>
         <p class="xs-note">Guest room, ${SAMPLE.street} · June 2027. Sites re-read links every few hours.</p>
         <div class="xs-cal"><div class="xs-wds">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<span>${d}</span>`).join('')}</div>${month()}</div>
-        <p class="xs-after callout ok" data-after>Calendars read just now.</p>
+        <p class="xs-after callout ok" data-after>Synced 3 calendars.</p>
       </div>`,
   },
   {
     id: 'clash', label: 'Clash avoided', ms: 7000, url: 'everyspace / host',
-    caption: 'Add a request. Already-booked nights say “Decline.”',
-    alt: 'A Vrbo request for June 14 to 17 is added. Airbnb already booked those nights, so Everyspace says to decline it.',
+    caption: 'Vrbo asks for nights Airbnb already booked. We say decline.',
+    alt: 'A Vrbo request for June 14 to 17 is added. Airbnb already booked those nights, so Everyspace says to decline the Vrbo request.',
     html: () => `${top('Host', hostNav('Inbox'))}
       <div class="xs-body">
         <div class="card">
@@ -136,24 +136,23 @@ export const STEPS = [
           <span class="btn primary" data-target>Hold dates &amp; check</span>
         </div>
         <div class="callout bad xs-after" data-after><div class="xs-h3">Decline this request</div>
-          <p>A guest booked Jun 14 to 17 on Airbnb first.</p></div>
+          <p>Those dates are already taken. Turn the request down on Vrbo.</p></div>
         <p class="xs-note">You accept or decline on the site itself.</p>
       </div>`,
   },
   {
     id: 'booking', label: 'Booking', ms: 6500, url: 'everyspace / host',
-    caption: 'Free nights, closed everywhere? It says safe to accept.',
-    alt: 'A Vrbo request for June 19 to 21 is marked safe to accept, and the upcoming reservations are listed.',
-    html: () => `${top('Host', hostNav('Today'))}
+    caption: 'Close those nights on Airbnb. Then it says “Safe to accept.”',
+    alt: 'A Vrbo request for June 19 to 21. Everyspace says to close those dates on Airbnb first. After checking again, it says safe to accept.',
+    html: () => `${top('Host', hostNav('Inbox'))}
       <div class="xs-body">
-        <div class="callout ok" data-target><div class="xs-h3">Safe to accept</div>
-          <p>Jun 19 to 21 on Vrbo. Closed on every site that books instantly.</p></div>
-        <div class="xs-h3">Your reservations · ${SAMPLE.street}</div>
-        <div class="xs-cards">
-          <div class="card">${site('airbnb', 'Airbnb')}<div class="xs-h3">Guest room</div><p>Jun 14 to 17</p></div>
-          <div class="card">${site('booking_com', 'Booking.com')}<div class="xs-h3">Guest room</div><p>Jun 23 to 26</p></div>
-          <div class="card xs-after" data-after>${site('vrbo', 'Vrbo')}<div class="xs-h3">Guest room</div><p>Jun 19 to 21</p><p class="xs-note">Sample guest · ${SAMPLE.phone}</p></div>
-        </div>
+        <div class="callout warn"><div class="xs-h3">Close the dates first</div>
+          <div class="xs-req">${site('vrbo', 'Vrbo')}<span>Guest room, ${SAMPLE.street} · Jun 19 to 21</span></div>
+          <p>On Airbnb, close Jun 19 to 21. Then check again.</p>
+          <span class="btn primary xs-go" data-target>I closed them. Check again</span></div>
+        <div class="callout ok xs-after" data-after><div class="xs-h3">Safe to accept</div>
+          <p>Go to Vrbo and accept the request.</p></div>
+        <p class="xs-note">Everyspace never accepts a booking for you.</p>
       </div>`,
   },
 ];

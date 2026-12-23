@@ -1,7 +1,8 @@
 // Three bugs found by the stranger test: ST-01 (early press put the address in the URL), ST-02 (Back showed sign-in tokens again),
 // ST-04 (Back and reload inside the Host Console). The backend is mocked; nothing here reaches the internet.
 // Run: node tests/st-fixes.e2e.mjs
-// ES_ROOT=<folder> tests another copy of the site. ES_SUPABASE_JS=<umd file> uses the real sign-in library instead of the stand-in.
+// ES_ROOT=<folder> tests another copy of the site.
+import crypto from 'node:crypto';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './support/browser.mjs';
 
 const ROOT = path.resolve(process.env.ES_ROOT ?? path.join(path.dirname(fileURLToPath(import.meta.url)), '..'));
-const REAL = process.env.ES_SUPABASE_JS;
 const USER = { id: 'u-1', aud: 'authenticated', email: 'host@example.test' };
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const EXP = Math.floor(Date.now() / 1000) + 3600;
@@ -41,7 +41,7 @@ const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/cs
 let holdPage = null; const hits = []; // holdPage: the page whose connection stops right after its address form
 const server = http.createServer((req, res) => {
   hits.push(req.url);
-  let f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  let f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\/everyspace(?=\/)/, '')); // at the root, and under /everyspace/ like GitHub Pages
   if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'text/plain' });
@@ -55,15 +55,16 @@ const base = `http://127.0.0.1:${server.address().port}`; const HOST = `${base}/
 const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const browser = await launchBrowser();
 const failures = []; const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${msg}`); if (!ok) failures.push(msg); };
-async function open() {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } }); const seen = { logs: [], requests: [], errors: [] };
+async function open(opts = {}) { // { realSignIn: true }: the vendored library itself, not the stand-in
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, ...opts }); const seen = { logs: [], requests: [], errors: [] };
   await context.route(/^https?:\/\/(?!127\.0\.0\.1)/, (route) => {
     const req = route.request(); const u = new URL(req.url());
     const json = (status, body) => route.fulfill({ status, headers: { ...CORS, 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    if (u.pathname.includes('@supabase/supabase-js')) return route.fulfill({ contentType: 'text/javascript', body: REAL ? fs.readFileSync(REAL, 'utf8') : STUB });
+    if (u.pathname.includes('@supabase/supabase-js')) return route.fulfill({ contentType: 'text/javascript', body: STUB });
     if (!u.hostname.endsWith('.supabase.co')) return route.abort();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (u.pathname === '/auth/v1/user') return req.headers().authorization === `Bearer ${TOKEN}` ? json(200, USER) : json(403, { error_code: 'bad_jwt', msg: 'invalid JWT' });
+    if (u.pathname === '/auth/v1/token') return json(200, { access_token: TOKEN, refresh_token: REFRESH, token_type: 'bearer', expires_in: 3600, expires_at: EXP, user: USER });
     if (u.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers: CORS });
     if (/vnd\.pgrst\.object/.test(req.headers().accept ?? '')) return json(200, { id: USER.id, full_name: 'Test Host' });
     return json(200, u.pathname.endsWith('/profiles') ? [{ id: USER.id, full_name: 'Test Host' }] : []);
@@ -169,6 +170,31 @@ try {
   await step('ST-04 sign out', async () => {
     const { context, page } = await signedIn(); await goTab(page, 'earnings'); await page.click('[data-act=signout]'); await page.waitForSelector('#authForm');
     await back(page); check(await page.locator('.tabs').count() === 0 && await page.locator('#authForm').count() === 1, 'ST-04: after signing out, Back shows no console');
+    await context.close();
+  });
+
+  // SEC-4: the sign-in library comes from our own site, with an integrity hash.
+  await step('SEC-4 files', async () => {
+    const pages = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { if (e.name.startsWith('.') || e.name === 'node_modules') continue; const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (f.endsWith('.html')) pages.push(f); } };
+    walk(ROOT); const doc = fs.readFileSync(path.join(ROOT, 'docs/vendor.md'), 'utf8'); let used = 0;
+    for (const f of pages) for (const [tag, src] of fs.readFileSync(f, 'utf8').matchAll(/<script\b[^>]*\bsrc="([^"]+)"[^>]*>/g)) {
+      const name = path.relative(ROOT, f); if (/^(https?:)?\/\//.test(src)) { check(false, `SEC-4: ${name} loads a script from another site: ${src}`); continue; }
+      if (!src.includes('vendor/')) continue; used++;
+      const sri = 'sha384-' + crypto.createHash('sha384').update(fs.readFileSync(path.join(path.dirname(f), src))).digest('base64');
+      check(tag.includes(`integrity="${sri}"`) && doc.includes(sri), `SEC-4: ${name}: integrity matches the vendored file and docs/vendor.md`);
+    }
+    check(used === 2, `SEC-4: both sign-in pages use the vendored library (${used})`);
+  });
+  for (const at of ['', '/everyspace']) await step(`SEC-4 real library at ${at || '/'}`, async () => {
+    const { context, page, seen } = await open({ realSignIn: true }); let cdn = 0;
+    await page.route('**://cdn.jsdelivr.net/**', (r) => { cdn++; return r.abort(); });
+    await page.goto(`${base}${at}/host/`); await page.fill('#authForm input[name=email]', USER.email); await page.fill('#authForm input[name=password]', 'made-up-pass-1'); await page.click('#authForm button[type=submit]');
+    await page.waitForSelector('.tabs'); check(true, `SEC-4: ${at || ''}/host/ signs in with the real library while cdn.jsdelivr.net is blocked`);
+    await goTab(page, 'earnings'); await page.reload(); await page.waitForSelector('.tabs'); check(await current(page) === 'earnings', 'SEC-4: the session survives a reload with the real library');
+    await page.click('[data-act=signout]'); await page.waitForSelector('#authForm'); check(true, 'SEC-4: signing out works with the real library');
+    await page.goto(`${base}/404.html`); await page.goto(`${base}${at}/host/${hashFor('signup')}`); await page.waitForSelector('.tabs'); check(!leaks(page.url()), 'SEC-4: an email link signs in with the real library and leaves a clean address');
+    await page.goto(`${base}/404.html`); await page.goto(`${base}${at}/host/reset/${hashFor('recovery')}`); await page.waitForSelector('#newPwForm'); check(true, `SEC-4: ${at || ''}/host/reset/ opens the new password form with the real library`);
+    check(cdn === 0 && !seen.errors.length, `SEC-4: nothing asked the CDN, no page errors ${seen.errors.join(' | ')}`);
     await context.close();
   });
 

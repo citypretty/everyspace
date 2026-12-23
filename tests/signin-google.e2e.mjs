@@ -217,6 +217,7 @@ try {
     await page.fill('#authForm input[name=email]', 'new@example.test'); await page.fill('#authForm input[name=password]', 'longenough1'); await page.click('#authForm button[type=submit]');
     check(/confirm your email/i.test(await authText(page, /confirm your email/)), 'an unconfirmed email account cannot sign in');
     check(await signedOut(page) && b.log.every((l) => !l.path.startsWith('/rest/')), 'an unconfirmed email account sees no console and no data is requested');
+    check(b.count('GET', '/auth/v1/settings') + b.count('GET', '/auth/v1/authorize') === 0, 'switch off: no Google request is made');
     expected(/status of 400/);
     await context.close();
     const one = await fresh(new Backend(baseData())); await one.context.addInitScript(() => localStorage.setItem('everyspace.google', 'on'));

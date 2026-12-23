@@ -119,7 +119,7 @@ Read on 2026-12-23. Public pages only: no account, sign-up, form or contact.
 - Guests dislike the subscription and expiring credits ([Trustpilot, 4.4 from 149](https://www.trustpilot.com/review/www.sniffspot.com)).
 
 ## What repeats
-1. Support is slow or hard to reach (all 8 management and channel tools had such reports).
+1. Support is slow or hard to reach (seen for 7 of the 8 management and channel tools; OwnerRez support is praised).
 2. Calendar sync failures and double bookings.
 3. Billing and cancelling surprises.
 4. Fees that are hidden, quote-only, or need adding up.

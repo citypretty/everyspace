@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Spaces on a lot (prototype) | EverySpace</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="spaces3d.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <p class="tag">Prototype. This lot is made up.</p>
+  <h1>Which parts would you rent?</h1>
+  <p>Tap a part in the picture, or tick it in the list. We tell you what clashes. Nothing leaves this page.</p>
+</header>
+
+<main>
+  <section class="stage" aria-labelledby="picture-title">
+    <h2 id="picture-title" class="sr">Picture of the lot</h2>
+    <div class="tools" role="group" aria-label="Picture controls">
+      <button type="button" id="mode-flat" aria-pressed="false">Flat plan</button>
+      <button type="button" id="mode-3d" aria-pressed="false">3D</button>
+      <button type="button" id="turn-left" aria-label="Turn left"><span aria-hidden="true">↺</span></button>
+      <button type="button" id="turn-right" aria-label="Turn right"><span aria-hidden="true">↻</span></button>
+      <button type="button" id="zoom-out" aria-label="Zoom out"><span aria-hidden="true">−</span></button>
+      <button type="button" id="zoom-in" aria-label="Zoom in"><span aria-hidden="true">+</span></button>
+      <button type="button" id="reset">Reset view</button>
+    </div>
+    <div id="frame"><canvas id="picture" role="img" aria-label="Drawing of the made-up lot. The list named Parts you can rent has every part and does everything the picture does."></canvas></div>
+    <p id="status" role="status">Nothing ticked yet.</p>
+    <h3 class="sr">What the patterns mean</h3>
+    <ul id="legend"></ul>
+  </section>
+
+  <section class="problems" aria-labelledby="problems-title">
+    <h2 id="problems-title" tabindex="-1">What clashes</h2>
+    <p id="no-problems">Tick two or more parts to see if they clash.</p>
+    <ul id="problems"></ul>
+  </section>
+
+  <section class="parts" aria-labelledby="parts-title">
+    <h2 id="parts-title">Parts you can rent</h2>
+    <ul id="rentable"></ul>
+    <h2 id="other-title">Also on this lot</h2>
+    <ul id="other"></ul>
+  </section>
+
+  <section class="bookings" aria-labelledby="bookings-title">
+    <h2 id="bookings-title">Try some bookings</h2>
+    <p>Made-up bookings. We only check the ones for parts you ticked.</p>
+    <ul id="bookings"></ul>
+    <form id="booking-form" novalidate>
+      <label>Part <select id="booking-part"></select></label>
+      <label>Starts <input type="datetime-local" id="booking-start" value="2027-05-01T14:00"></label>
+      <label>Ends <input type="datetime-local" id="booking-end" value="2027-05-01T18:00"></label>
+      <button type="submit">Add booking</button>
+      <p id="booking-error" class="error" role="alert"></p>
+    </form>
+  </section>
+
+  <section class="exports" aria-labelledby="exports-title">
+    <h2 id="exports-title">Take it with you</h2>
+    <p>Each file keeps the labels. Imagined parts stay marked as imagined.</p>
+    <div class="tools">
+      <button type="button" id="save-geojson">Save map file (GeoJSON)</button>
+      <button type="button" id="save-json">Save project (JSON)</button>
+      <button type="button" id="save-gltf">Save 3D blocks (glTF)</button>
+    </div>
+  </section>
+</main>
+<noscript><p>This prototype needs JavaScript to draw the lot.</p></noscript>
+</body>
+</html>

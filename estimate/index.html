@@ -120,6 +120,33 @@
   <section class="card" aria-labelledby="h-address">
     <div class="section-title"><h1 id="h-address" tabindex="-1">Your property</h1></div>
     <p class="muted">Type your address to see what is on your property and the ways it could earn. Free, no sign-up. Everyspace does not save your address or your answers; it keeps only an anonymous count of estimates shown.</p>
+    <script>
+    // In place before the form exists. Until app.js has loaded, pressing the button would send the address as a plain form, which
+    // puts it in the web address (?address=), the browser history and the server's log. Instead it waits after the #, which stays in
+    // the browser: app.js starts the lookup from there as soon as it runs, then clears it (startFromUrl). Once app.js is there it
+    // handles the form itself first, and this does nothing.
+    (function () {
+      var waiting = false;
+      function put(hash) { try { history.replaceState(history.state, '', location.pathname + location.search + hash); return true; } catch (err) { return false; } }
+      document.addEventListener('submit', function (e) {
+        if (!e.target || e.target.id !== 'address-form' || e.defaultPrevented) return;
+        e.preventDefault();
+        var v = document.getElementById('address').value.trim();
+        if (!v || !put('#address=' + encodeURIComponent(v))) return;
+        waiting = true;
+        var s = document.getElementById('status');
+        if (s) s.textContent = 'Still loading. The lookup starts by itself in a moment.';
+      });
+      document.addEventListener('input', function (e) { // changed after pressing: keep what is in the box and wait for a new press
+        if (!waiting || !e.target || e.target.id !== 'address') return;
+        waiting = false;
+        if (!/^#address=/.test(location.hash)) return;
+        put('');
+        var s = document.getElementById('status');
+        if (s) s.textContent = '';
+      });
+    })();
+    </script>
     <form id="address-form" class="stack" novalidate>
       <div>
         <label class="f" for="address">Property address</label>

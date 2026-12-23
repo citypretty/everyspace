@@ -38,7 +38,7 @@ const STUB = `window.supabase = { createClient(url, key, o) {
 } };`;
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json' };
-let holdHome = false; const hits = [];
+let holdPage = null; const hits = []; // holdPage: the page whose connection stops right after its address form
 const server = http.createServer((req, res) => {
   hits.push(req.url);
   let f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -46,7 +46,7 @@ const server = http.createServer((req, res) => {
   if (!f.startsWith(ROOT) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': TYPES[path.extname(f)] ?? 'text/plain' });
   const body = fs.readFileSync(f);
-  if (holdHome && f === path.join(ROOT, 'index.html')) { const s = body.toString(); res.write(s.slice(0, s.indexOf('</form>') + 7)); return; } // a slow connection: the rest never arrives
+  if (holdPage && f === path.join(ROOT, holdPage)) { const s = body.toString(); res.write(s.slice(0, s.indexOf('</form>') + 7)); return; } // a slow connection: the rest never arrives
   res.end(body);
 });
 await new Promise((r) => server.listen(Number(process.env.ES_PORT ?? 0), '127.0.0.1', r));
@@ -82,15 +82,44 @@ const signedIn = async () => { const o = await open(); await o.page.goto(`${base
 
 try {
   await step('ST-01', async () => {
-    const { context, page } = await open(); holdHome = true; hits.length = 0;
+    const { context, page } = await open(); holdPage = 'index.html'; hits.length = 0;
     await page.goto(`${base}/`, { waitUntil: 'commit' }); await page.waitForSelector('#home-form button');
     await page.fill('#address', '1 Example Way'); await page.click('#home-form button', { noWaitAfter: true });
     await page.waitForURL(/\/estimate\//, { waitUntil: 'commit', timeout: 5000 });
     check(!hits.some((u) => /address=|Example/i.test(u)), `ST-01: pressing the button before the page has finished loading sends no address to the server (${hits.filter((u) => u.startsWith('/estimate/?')).join(' ') || 'none'})`);
     check(!/[?&]address=/.test(page.url().split('#')[0]), 'ST-01: the address is not in the query');
-    holdHome = false; await context.close();
+    holdPage = null; await context.close();
   });
-  holdHome = false;
+  holdPage = null;
+  await step('ST-01 estimate, page cut short', async () => {
+    const { context, page } = await open(); holdPage = 'estimate/index.html'; hits.length = 0;
+    await page.goto(`${base}/estimate/`, { waitUntil: 'commit' }); await page.waitForSelector('#address-submit');
+    await page.fill('#address', '1 Example Way'); await page.click('#address-submit', { noWaitAfter: true }); await page.waitForTimeout(700);
+    check(!hits.some((u) => /address=|Example/i.test(u)), `ST-01 estimate: pressing before the page has finished loading sends no address to the server (${hits.filter((u) => u.startsWith('/estimate/?')).join(' ') || 'none'})`);
+    check(!/address=/.test(new URL(page.url()).search), 'ST-01 estimate: the address is not in the query');
+    holdPage = null; await context.close();
+  });
+  holdPage = null;
+  await step('ST-01 estimate, slow script', async () => {
+    const early = async (after) => {
+      const { context, page, seen } = await open(); let release; const gate = new Promise((r) => { release = r; }); hits.length = 0;
+      await page.route('**/estimate/app.js', async (r) => { await gate; await r.continue(); });
+      await page.goto(`${base}/estimate/`, { waitUntil: 'commit' }); await page.waitForSelector('footer', { state: 'attached' });
+      await page.fill('#address', '1 Example Way'); await page.fill('#listing-link', 'https://www.airbnb.com/rooms/1'); await page.click('#address-submit', { noWaitAfter: true });
+      await after?.(page); await page.waitForTimeout(300); release();
+      await page.waitForFunction(() => document.readyState === 'complete'); await page.waitForTimeout(1000);
+      const asked = seen.requests.filter((r) => !r.startsWith(base) && /Example/i.test(r)).length;
+      return { context, page, asked };
+    };
+    const a = await early();
+    check(!hits.some((u) => /Example/i.test(u)) && !/Example/i.test(a.page.url()), 'ST-01 estimate: with a slow script the address reaches neither our server nor the address bar');
+    check(a.asked > 0, `ST-01 estimate: the early press is not lost: the lookup starts by itself (${a.asked} requests)`);
+    check(await a.page.inputValue('#listing-link') === 'https://www.airbnb.com/rooms/1', 'ST-01 estimate: the listing link typed early is kept');
+    await a.context.close();
+    const b = await early((page) => page.fill('#address', '2 Sample Road'));
+    check(b.asked === 0 && await b.page.inputValue('#address') === '2 Sample Road', 'ST-01 estimate: an address changed after the early press is kept, and the old one is not looked up');
+    await b.context.close();
+  });
   await step('ST-01 loaded', async () => {
     const { context, page } = await open(); hits.length = 0; await page.goto(`${base}/`);
     await page.click('#home-form button'); check(page.url() === `${base}/`, 'ST-01: an empty box still stays on the page');

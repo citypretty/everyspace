@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Everyspace Host Console</title>
 <meta name="description" content="Run every rental site from one place, with no double bookings.">
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="./auth-urls.js"></script>
+<script>window.__esSession = window.EverySpaceAuthUrls ? window.EverySpaceAuthUrls.takeSession(location, history) : null; // before anything else loads</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script src="./google-signin.js"></script>
 <style>
 :root {
@@ -490,7 +491,7 @@ const LOCAL_BACKEND = (() => {
 })();
 const SUPABASE_URL = LOCAL_BACKEND ?? 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
 const ANON_KEY = LOCAL_BACKEND ? 'local-anon-key' : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuemN3ZnZ4cGZzeWpwYmViZXZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3OTc1OTQsImV4cCI6MjExMDM3MzU5NH0.1f_cTQkLdy4_yph68M-AcTNhbEfmPtMotia-zZPoDCE';
-const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY) : null; // null when the sign-in library could not load
+const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY, { auth: { detectSessionInUrl: false } }) : null; // the address is read once, in <head>. null when the sign-in library could not load
 // Where email links (confirm, reset) send the host back: this same page, never another origin or path.
 const pageUrl = () => (location.origin && location.origin !== 'null' ? location.origin + location.pathname : location.href.split(/[?#]/)[0]);
 // Email links go to the canonical site (host/auth-urls.js): account confirmations to the console, password resets to host/reset/.
@@ -786,7 +787,7 @@ const STATE_ZONE = { CA: 0, WA: 0, OR: 0, NV: 0, MT: 1, WY: 1, UT: 1, CO: 1, NM:
   ND: 3, SD: 3, NE: 3, KS: 3, OK: 3, TX: 3, MN: 3, IA: 3, MO: 3, AR: 3, LA: 3, WI: 3, IL: 3, MS: 3, AL: 3, TN: 3 };
 const zoneForState = (st) => TIME_ZONES[STATE_ZONE[st] ?? (/^[A-Z]{2}$/.test(st ?? '') ? 4 : 0)][0];
 const notify = (text, ok = false) => { S.notice = text ? { text, ok } : null; };
-function showAuth() { $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
+function showAuth() { noteView(); $('#app').innerHTML = authView(); const m = $('#authMsg'); if (m && S.notice) { m.style.color = S.notice.ok ? 'var(--ok)' : 'var(--bad)'; m.textContent = S.notice.text; } }
 const resetData = () => Object.assign(S, { profile: null, tab: 'today', properties: [], spaces: [], listings: [], imports: [], feeds: [], reservations: [], holds: [], alerts: [], conflicts: [], ledger: [], verdict: null, openSpace: null, ready: false, loadError: null, cut: {}, resFilter: null, calSpace: null, calMonth: null, justAdded: [], guide: null, ai: null, ops: null, opsWanted: false, money: 'earnings' });
 const tzOf = (spaceId) => validTz(S.properties.find((p) => p.id === S.spaces.find((s) => s.id === spaceId)?.property_id)?.timezone ?? 'America/Los_Angeles');
 const spaceTitle = (id) => S.spaces.find((s) => s.id === id)?.title ?? 'Space';
@@ -862,6 +863,28 @@ const ART = {
   reservations: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><rect class="f" x="26" y="16" width="60" height="50" rx="6"/><path d="M26 30h60M40 10v12M72 10v12"/><path class="m" d="M38 42h8M52 42h8M66 42h8M38 54h8M52 54h8"/><circle class="f" cx="84" cy="58" r="11"/><path d="m79 58 4 4 7-8"/></svg>',
   earnings: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><path class="m" d="M10 66h92"/><ellipse class="f" cx="38" cy="58" rx="16" ry="6"/><path d="M22 58v-8c0 3.3 7.2 6 16 6s16-2.7 16-6v8M22 50c0-3.3 7.2-6 16-6s16 2.7 16 6"/><path class="f" d="M70 66V36h18v30z"/><path d="M79 30v-12M73 24l6-6 6 6"/></svg>',
 };
+// Back, Forward and reload: each tab, and each sign-in screen, is one step in the browser's history. The name of the view is kept with
+// the step (history.state), so the address never changes. Signing in or out replaces the step instead of adding one.
+let viewFresh = true; // the next view drawn belongs to the step the browser is already on
+function noteView() {
+  if (S.recovering || S.authMode === 'newpw') return;
+  const view = S.user ? `tab:${S.tab}` : `auth:${S.authMode}`; const was = history.state?.esView;
+  if (was !== view) {
+    const step = !viewFresh && was?.split(':')[0] === view.split(':')[0];
+    try { history[step ? 'pushState' : 'replaceState']({ esView: view }, ''); } catch { /* the console works without it */ }
+  }
+  viewFresh = false;
+}
+const tabIn = (state) => { const [kind, name] = String(state?.esView ?? '').split(':'); return kind === 'tab' && (name === 'account' || tabList().some(([k]) => k === name)) ? name : null; };
+function onHistory(e) {
+  const view = e.state?.esView;
+  if (!view || S.recovering || S.authMode === 'newpw') return;
+  viewFresh = true;
+  if (S.user) S.tab = tabIn(e.state) ?? S.tab;
+  else if (['auth:signin', 'auth:signup', 'auth:reset'].includes(view)) { S.authMode = view.slice(5); notify(null); }
+  if (dlg().open) closeDialog();
+  render();
+}
 function render() {
   const app = $('#app');
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
@@ -870,6 +893,7 @@ function render() {
   const alertCount = S.alerts.length + S.conflicts.length;
   const waiting = S.holds.filter((h) => h.status === 'holding' && Date.parse(h.expires_at) > Date.now()).length + unanswered();
   if (S.tab === 'manager' && !AI_UI) S.tab = 'today';
+  noteView();
   if (S.tab === 'requests' || S.tab === 'earnings' || (S.tab === 'manager' && AI_UI)) wantOps();
   document.body.classList.toggle('has-manager', AI_UI);
   const header = `<div class="wrap">
@@ -2938,6 +2962,8 @@ function sendSource() {
 }
 // ------------------------------------------------------------------ start
 function start() {
+  S.tab = tabIn(history.state) ?? S.tab; // a reload stays on the same tab
+  addEventListener('popstate', onHistory);
   S.pending = readPending();
   // A one-time note left by host/reset/ ("Password saved") or by a confirmation link.
   try { const flash = sessionStorage.getItem('everyspace-auth-flash'); if (flash) { sessionStorage.removeItem('everyspace-auth-flash'); toast(flash.slice(0, 120), false, true); } } catch { /* storage off */ }
@@ -2947,7 +2973,7 @@ function start() {
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('error_code') || hp.get('error')) notify(/expired|invalid/i.test(`${hp.get('error_code')} ${hp.get('error_description')}`) ? 'That email link has expired or was already used. Request a new one below.' : "That email link couldn't be used. Try again.");
   if (hp.get('error_code') === 'otp_expired') S.authMode = 'reset';
-  sb.auth.onAuthStateChange((event, session) => {
+  const listen = () => sb.auth.onAuthStateChange((event, session) => {
     const was = S.user?.id; S.user = session?.user ?? null;
     if (event === 'PASSWORD_RECOVERY') { S.recovering = true; S.authMode = 'newpw'; }
     if (!S.user) {
@@ -2959,6 +2985,18 @@ function start() {
     if (S.recovering) { render(); return; }
     if (S.user.id !== was) { notify(null); S.ready = false; render(); refresh(false); sendSource(); }
   });
+  const link = window.__esSession; delete window.__esSession;
+  if (!link) listen();
+  else {
+    // Back from an email link or Google: use the session once, then listen, so the first thing drawn is already the right screen.
+    $('#app').innerHTML = statusView();
+    const { access_token, refresh_token } = link;
+    sb.auth.setSession({ access_token, refresh_token }).then(({ error }) => error, (error) => error ?? {}).then((error) => {
+      if (error) notify(error.name === 'AuthRetryableFetchError' ? OFFLINE : "That sign-in link couldn't be used. Sign in below, or use “Forgot your password?” to get a new link.");
+      else if (link.type === 'recovery') { S.recovering = true; S.authMode = 'newpw'; }
+      listen();
+    });
+  }
   import('../core/site-counts.js').then((m) => m.noteSource()).catch(() => {});
   setInterval(() => {
     if (!S.user || S.recovering || document.hidden || dlg().open) return;

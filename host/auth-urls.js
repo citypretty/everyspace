@@ -25,5 +25,13 @@
   // An email link opens a new page anyway, but here the host is mid-visit, and this tab holds the place they were about to add.
   // Each production host's address must be on the allowed list (docs/google-signin-setup.md).
   function oauthReturn(loc) { return ownBase(loc) + 'host/'; }
-  root.EverySpaceAuthUrls = { CANONICAL_BASE: CANONICAL_BASE, PRODUCTION_HOSTS: PRODUCTION_HOSTS, siteBase: siteBase, authUrls: authUrls, oauthReturn: oauthReturn };
+  // The session an email link or Google brings back in the address (#access_token=...&refresh_token=...). Takes it out of the address at
+  // once, on the same history entry, so Back, history and a copied address never hold it. Returns it once, or null when there is none.
+  function takeSession(loc, hist) {
+    var h = new URLSearchParams(loc.hash.replace(/^#\/?/, ''));
+    if (!h.has('access_token') && !h.has('refresh_token')) return null;
+    hist.replaceState(null, '', loc.pathname + loc.search);
+    return { access_token: h.get('access_token') || '', refresh_token: h.get('refresh_token') || '', type: h.get('type') || '' };
+  }
+  root.EverySpaceAuthUrls = { CANONICAL_BASE: CANONICAL_BASE, PRODUCTION_HOSTS: PRODUCTION_HOSTS, siteBase: siteBase, authUrls: authUrls, oauthReturn: oauthReturn, takeSession: takeSession };
 })(typeof window !== 'undefined' ? window : globalThis);

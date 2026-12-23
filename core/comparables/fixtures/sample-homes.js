@@ -18,11 +18,14 @@ export const sampleSubject = () => ({
   rules: { shortTermRental: 'allowed' },
 });
 
+// each id gets its own spot a few metres apart: two records on the same spot and size count as one home
+const spot = (id) => [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 97, 0) * 0.00002;
+
 export function sampleHome(id, changes = {}, asking = 200) {
   return {
     ...sampleSubject(),
     id,
-    location: { lat: 10.005, lng: 10 },
+    location: { lat: 10.005, lng: 10 + spot(id) },
     dataQuality: 0.8,
     observations: [
       obs('asking_price', asking, 'per_night'),

@@ -4,7 +4,10 @@ import { findComparables, summarize, validateEnvelope, KINDS } from '../comparab
 import { sampleSubject, sampleHome, sampleHomes, SAMPLE_NOW } from '../comparables/fixtures/sample-homes.js';
 
 const now = SAMPLE_NOW;
-const find = (homes = sampleHomes(), subject = sampleSubject(), options = {}) => findComparables(subject, homes, { now, ...options });
+const find = (homes = sampleHomes(), subject = sampleSubject(), options = {}) => findComparables(subject, homes, { now, allowFixtures: true, ...options });
+const sum = (found) => Object.fromEntries(Object.entries(summarize(found)).map(([k, v]) => [k, { ...v.envelope, details: v.details }]));
+const confidenceOf = (homes) => sum(find(homes)).asking_price.details.confidence_score;
+const eight = () => ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => sampleHome(id));
 const scoreOf = (changes, subjectChanges = {}) => find([sampleHome('x', changes)], { ...sampleSubject(), ...subjectChanges }, { minScore: 0 }).details.comparables[0].score;
 const withObs = (homes, f) => homes.map((h) => ({ ...h, observations: h.observations.map(f) }));
 
@@ -47,27 +50,27 @@ test('a missing attribute stays missing and is not filled in', () => {
 
 test('stay length, season and local rules decide what may be used', () => {
   const monthly = find(sampleHomes(), { ...sampleSubject(), stayType: 'monthly' });
-  assert.equal(monthly.status, 'unavailable');
+  assert.equal(monthly.envelope.status, 'unavailable');
   assert.equal(monthly.details.excluded[0].observations[0].reason, 'different or unknown stay length (nightly / monthly)');
 
   const summer = { ...sampleSubject(), season: 'summer' };
   const seasoned = (season) => withObs(sampleHomes(), (o) => ({ ...o, season }));
-  assert.equal(find(seasoned('winter'), summer).status, 'unavailable');
+  assert.equal(find(seasoned('winter'), summer).envelope.status, 'unavailable');
   assert.ok(find(seasoned('summer'), summer).details.comparables[0].score > find(sampleHomes(), summer).details.comparables[0].score);
-  assert.match(summarize(find(sampleHomes(), summer)).asking_price.warnings.join(' '), /season/);
+  assert.match(sum(find(sampleHomes(), summer)).asking_price.warnings.join(' '), /season/);
 
   const banned = sampleHomes().map((h) => ({ ...h, rules: { shortTermRental: 'not_allowed' } }));
-  assert.equal(find(banned).status, 'unavailable');
+  assert.equal(find(banned).envelope.status, 'unavailable');
   for (const [rule, status] of [['not_allowed', 'unsupported'], ['permit_required', 'requires_authorization']]) {
     const out = find(sampleHomes(), { ...sampleSubject(), rules: { shortTermRental: rule } });
-    assert.equal(out.status, status);
-    assert.equal(summarize(out).booked_price.status, status);
-    assert.deepEqual(validateEnvelope(summarize(out).booked_price), []);
+    assert.equal(out.envelope.status, status);
+    assert.equal(sum(out).booked_price.status, status);
+    assert.deepEqual(validateEnvelope(summarize(out).booked_price.envelope), []);
   }
 });
 
 test('the four kinds are never merged', () => {
-  const s = summarize(find());
+  const s = sum(find());
   assert.deepEqual(Object.keys(s), [...KINDS]);
   assert.equal(s.asking_price.result.value, 200);
   assert.equal(s.booked_price.result.value, 180);
@@ -76,11 +79,11 @@ test('the four kinds are never merged', () => {
   assert.equal(s.assumed_occupancy.result.currency, null);
   assert.equal(s.real_income.result.value, 2400);
   assert.equal(s.real_income.result.unit, 'per_month');
-  for (const k of KINDS) assert.equal(s[k].scope.kind, k);
+  for (const k of KINDS) assert.ok(s[k].scope.description.startsWith(k + ':'));
   assert.deepEqual([s.asking_price.uncertainty.low, s.asking_price.uncertainty.high], [190, 220]);
 
   const askingOnly = sampleHomes().map((h) => ({ ...h, observations: h.observations.slice(0, 1) }));
-  const only = summarize(find(askingOnly));
+  const only = sum(find(askingOnly));
   assert.equal(only.asking_price.status, 'estimated');
   for (const k of KINDS.slice(1)) {
     assert.equal(only[k].status, 'unavailable');
@@ -90,26 +93,26 @@ test('the four kinds are never merged', () => {
 
 test('fewer than 3 usable comparables is unavailable and says what is missing', () => {
   const found = find(sampleHomes().slice(0, 2));
-  assert.equal(found.status, 'unavailable');
-  assert.match(found.missing_inputs[0], /have 2/);
-  const s = summarize(found);
+  assert.equal(found.envelope.status, 'unavailable');
+  assert.match(found.envelope.missing_inputs[0], /have 2/);
+  const s = sum(found);
   assert.equal(s.asking_price.result.value, null);
   assert.match(s.asking_price.missing_inputs[0], /asking_price \(have 2\)/);
 });
 
 test('a subject with missing inputs gets no default', () => {
   const found = find(sampleHomes(), { ...sampleSubject(), bedrooms: undefined, stayType: undefined });
-  assert.equal(found.status, 'unavailable');
-  assert.deepEqual(found.missing_inputs, ['subject.bedrooms', 'subject.stayType']);
-  assert.deepEqual(summarize(found).real_income.missing_inputs, found.missing_inputs);
+  assert.equal(found.envelope.status, 'unavailable');
+  assert.deepEqual(found.envelope.missing_inputs, ['subject.bedrooms', 'subject.stayType']);
+  assert.deepEqual(sum(found).real_income.missing_inputs, found.envelope.missing_inputs);
 });
 
 test('confidence drops when comparables are few, far, old or low quality', () => {
-  const conf = (homes) => summarize(find(homes)).asking_price.confidence;
-  const many = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id) => sampleHome(id));
+  const conf = confidenceOf;
+  const many = eight();
   const base = conf(many);
   assert.ok(conf(many.slice(0, 3)) < base, 'few');
-  assert.ok(conf(many.map((h) => ({ ...h, location: { lat: 10.05, lng: 10 } }))) < base, 'far');
+  assert.ok(conf(many.map((h) => ({ ...h, location: { lat: 10.05, lng: h.location.lng } }))) < base, 'far');
   assert.ok(conf(withObs(many, (o) => ({ ...o, observedAt: '2024-03-01' }))) < base, 'old');
   assert.ok(conf(many.map((h) => ({ ...h, dataQuality: 0.1 }))) < base, 'low quality');
   assert.ok(base <= 0.9);
@@ -127,23 +130,25 @@ test('disallowed, unsourced, too old, far or duplicated data is left out', () =>
   const found = find(bad);
   assert.equal(found.details.comparables.length, 0);
   assert.equal(found.details.excluded.length, bad.length);
-  assert.deepEqual(found.sources, []);
+  assert.deepEqual(found.envelope.sources, []);
 });
 
 test('currencies are not mixed or converted', () => {
   const homes = sampleHomes();
   homes[0].observations[0].currency = 'EUR';
-  const s = summarize(find(homes));
+  const s = sum(find(homes));
   assert.equal(s.asking_price.status, 'unsupported');
+  assert.equal(s.asking_price.error.code, 'MIXED_CURRENCY');
+  assert.equal(s.asking_price.error.retryable, false);
   assert.equal(s.asking_price.result.value, null);
   assert.equal(s.booked_price.status, 'estimated');
 });
 
 test('every output is a valid envelope', () => {
   for (const found of [find(), find([]), find(sampleHomes(), {})]) {
-    for (const e of [found, ...Object.values(summarize(found))]) assert.deepEqual(validateEnvelope(e), []);
+    for (const { envelope } of [found, ...Object.values(summarize(found))]) assert.deepEqual(validateEnvelope(envelope), []);
   }
-  assert.notDeepEqual(validateEnvelope({ ...find(), status: 'sure' }), []);
+  assert.notDeepEqual(validateEnvelope({ ...find().envelope, status: 'sure' }), []);
 });
 
 test('same input, same output, whatever the order; the input is not changed', () => {

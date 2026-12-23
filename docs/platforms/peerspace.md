@@ -19,16 +19,16 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 
 ## Limits on robots
 - www.peerspace.com refused our robots.txt request (403), so its rules are not confirmed ([robots.txt](https://www.peerspace.com/robots.txt), 2026-12-23).
-- Terms bar any "robot, spider or other automatic device" to access the services ([search excerpt](https://www.peerspace.com/legal/terms), 2026-12-23, page not opened).
+- Terms bar any "robot, spider or other automatic device" to access the services ([page](https://www.peerspace.com/legal/terms), read 2026-12-23).
 
 ## Limits on business use
-- Copying by hand also needs written consent ([search excerpt](https://www.peerspace.com/legal/terms), 2026-12-23, page not opened).
+- Copying by hand also needs written consent ([page](https://www.peerspace.com/legal/terms), read 2026-12-23).
 
 ## Price fields
-- Payout amounts are after the service fee ([search excerpt](https://support.peerspace.com/en/articles/10119462-do-i-need-to-pay-taxes-on-payouts-from-peerspace-bookings-us-only), 2026-12-23, page not opened); fee is 20 percent ([search excerpt](https://support.peerspace.com/en/articles/10119442-what-is-the-peerspace-service-fee), 2026-12-23, page not opened).
+- Payout amounts are after the service fee ([page](https://support.peerspace.com/en/articles/10119462-do-i-need-to-pay-taxes-on-payouts-from-peerspace-bookings-us-only), read 2026-12-23); fee is 20 percent ([page](https://support.peerspace.com/en/articles/10119442-what-is-the-peerspace-service-fee), read 2026-12-23).
 
 ## Coverage
 - Country coverage: not confirmed.
 
 ## Paid prices or asking prices
-- The payout CSV is real money ([page](https://support.peerspace.com/en/articles/10119460-how-do-i-download-my-payout-history), read 2026-12-23). Listing prices are asking prices and may not be collected ([search excerpt](https://www.peerspace.com/legal/terms), 2026-12-23, page not opened).
+- The payout CSV is real money ([page](https://support.peerspace.com/en/articles/10119460-how-do-i-download-my-payout-history), read 2026-12-23). Listing prices are asking prices and may not be collected ([page](https://www.peerspace.com/legal/terms), read 2026-12-23).

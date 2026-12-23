@@ -2,14 +2,17 @@
 
 Checked 2026-12-23. Official pages only. "search excerpt" means a search tool showed text from that official page but the page itself was not opened: confirm before relying on it.
 
-**Possible for us: no.** No calendar link, owner export or open API could be confirmed, and the terms ban automated gathering. The owner manages it by hand.
+**Possible for us: partly: operator exports only.** Operators can export reservations and remit reports from the control panel. No iCal link and no automated reading.
 
 ## Official API
 - No public API documentation found. Terms mention access to user accounts by APIs, with their own terms ([page](https://spothero.com/legal/terms-of-use), read 2026-12-23).
-- An engineering blog mentions a partner API; conditions are not confirmed ([search excerpt](https://technology.spothero.com/2023/02/09/integrations-squad-spothero/), 2026-12-23, page not opened).
+- An engineering blog mentions a partner API; conditions are not confirmed ([blog](https://technology.spothero.com/2023/02/09/integrations-squad-spothero/)): not confirmed (page could not be opened on 2026-12-23).
 
 ## Official export (calendar, CSV)
-- iCal and CSV: not confirmed. A control panel manages availability ([page](https://operator-help.spothero.com/en/articles/9319808-control-panel-overview), read 2026-11-29, not re-read).
+- Operators can export reservation details (not meant for payment reconciliation) and remit reports for one facility or a portfolio; file format not stated ([page](https://operator-help.spothero.com/en/articles/9319808-control-panel-overview), read 2026-12-23).
+- Operators can update availability and rates there. Accounts are requested from SpotHero ([page](https://operator-help.spothero.com/en/articles/9319808-control-panel-overview), read 2026-12-23).
+- Whether an ordinary driveway owner can be an operator: not confirmed. The sellers FAQ sends independent sellers to Your Spot Rented for changes and mentions a seller control panel for legacy sellers only ([page](https://spothero.com/sell-parking/independent-sellers-faq), read 2026-12-23).
+- iCal: not confirmed.
 
 ## Partner program
 - Parking sellers submit a form for review; good fits go to a separate company, Your Spot Rented, which manages pricing ([page](https://spothero.com/sell-parking/independent-sellers-faq), read 2026-12-23).

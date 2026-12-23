@@ -10,7 +10,7 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 ## Official export (calendar, CSV)
 - iCal is import only; Giggster bookings must be marked on the other calendar by hand ([page](https://help.giggster.com/en/articles/5410105-calendar-sync), read 2026-12-23).
 - A "Direct Sync" with some calendar apps exists; the list of apps is not confirmed ([page](https://help.giggster.com/en/articles/5410105-calendar-sync), read 2026-12-23).
-- Earnings CSV: not confirmed. US 1099 tax form sent by email ([search excerpt](https://help.giggster.com/en/articles/8073919-where-can-i-find-my-1099), 2026-12-23, page not opened).
+- Earnings CSV: not confirmed. US 1099 tax form sent by email ([page](https://help.giggster.com/en/articles/8073919-where-can-i-find-my-1099), read 2026-12-23).
 
 ## Partner program
 - No software partner program found: not confirmed.
@@ -27,10 +27,10 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 - No recruiting members to competing services without written approval ([page](https://giggster.com/terms), read 2026-12-23). Important for us.
 
 ## Price fields
-- Service fee 19 percent; payout within 7 days of the start ([search excerpt](https://help.giggster.com/en/articles/757847-what-is-the-giggster-service-fee), 2026-12-23, page not opened).
+- Service fee 19 percent; it can vary ([page](https://help.giggster.com/en/articles/757847-what-is-the-giggster-service-fee), read 2026-12-23). Payout within 7 days of the start: not confirmed (the pages opened on 2026-12-23 do not say this).
 
 ## Coverage
 - Country coverage: not confirmed.
 
 ## Paid prices or asking prices
-- Listed rates are asking prices; the owner sees their own payout ([search excerpt](https://help.giggster.com/en/articles/757860-what-should-i-expect-for-my-final-payout), 2026-12-23, page not opened).
+- Listed rates are asking prices; the owner sees their own payout ([page](https://help.giggster.com/en/articles/757860-what-should-i-expect-for-my-final-payout), read 2026-12-23).

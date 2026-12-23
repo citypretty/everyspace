@@ -6,15 +6,17 @@ Checked 2026-12-23. Plain answer: a normal owner can mostly share calendars and 
 | Platform | Possible | Calendar | Owner money export | Biggest limit |
 |---|---|---|---|---|
 | [Airbnb](airbnb.md) | partly | both ways | earnings CSV | API terms restrict competing products |
-| [Vrbo](vrbo.md) | partly | both ways | CSV reports | API by request and approval |
-| [Booking.com](booking-com.md) | partly | both ways, eligible only | statements CSV/XLS | new software partners paused |
-| [Furnished Finder](furnished-finder.md) | partly | Airbnb/Vrbo only, no iCal | not confirmed | no link to us |
-| [Zillow](zillow.md) | partly | not confirmed | not supported (old page) | feed needs approval |
+| [Vrbo](vrbo.md) | partly | both ways | payout summary CSV/XLS | API by request and approval |
+| [Booking.com](booking-com.md) | partly | both ways, eligible only | statements CSV/XLS: not confirmed† | new software partners paused |
+| [Furnished Finder](furnished-finder.md) | partly | Airbnb/Vrbo only, no iCal† | not confirmed | no link to us† |
+| [Zillow](zillow.md) | partly | not confirmed | not confirmed† | feed needs approval |
 | [Swimply](swimply.md) | partly | both ways | not confirmed | no API found |
 | [Peerspace](peerspace.md) | partly | both ways | payout CSV | no API found |
 | [Giggster](giggster.md) | partly | in only (iCal) | not confirmed | bookings added by hand |
-| [Neighbor](neighbor.md) | partly | not confirmed | payout history; report API | key access not confirmed |
-| [SpotHero](spothero.md) | no | not confirmed | not confirmed | by hand only |
+| [Neighbor](neighbor.md) | partly | not confirmed | payout history; CSV not confirmed | partner API, no payouts in docs |
+| [SpotHero](spothero.md) | partly: operator exports only | not confirmed | operator export | operator account needed; driveway owner: not confirmed |
+
+† not confirmed (page could not be opened on 2026-12-23).
 
 Connections in detail: [connections.md](connections.md).
 

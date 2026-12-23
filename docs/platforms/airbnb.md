@@ -6,9 +6,9 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 
 ## Official API
 - Exists for organisations, not individuals. Airbnb chooses the permissions ("scopes") ([page](https://www.airbnb.com/help/article/3418), read 2026-12-23).
-- Partners must sign an NDA and the API terms and pass a data security review ([search excerpt](https://www.airbnb.com/help/article/3418), 2026-12-23, page not opened).
+- Partners must sign an NDA and the API terms and pass a data security review ([page](https://www.airbnb.com/help/article/3418), read 2026-12-23).
 - Hosts connect approved software to their account and can remove its access in Privacy settings ([page](https://airbnb.com/help/article/2348/what-are-the-ways-i-can-sync-listings-through-my-api-connected-software), read 2026-12-23). The Airbnb account connection is the other team's work; we do not design it here.
-- Through connected software a host can sync all listing details, or only price and availability ([search excerpt](https://airbnb.com/help/article/2348/what-are-the-ways-i-can-sync-listings-through-my-api-connected-software), 2026-12-23, page text read did not show this).
+- Through connected software a host can sync all listing details, or only price and availability ([search excerpt](https://airbnb.com/help/article/2348/what-are-the-ways-i-can-sync-listings-through-my-api-connected-software)): not confirmed (page opened on 2026-12-23 does not say this).
 - Bookings read or changed through the API: not confirmed.
 - Messages and webhooks (automatic notices) in the API: not confirmed.
 
@@ -17,8 +17,8 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 - Earnings CSV: Earnings > Export CSV, with gross earnings, host fee, cleaning fee and taxes withheld ([page](https://www.airbnb.com/help/article/3632), read 2026-12-23).
 
 ## Partner program
-- "API Programs" and a Preferred Software Partner list exist ([search excerpt](https://news.airbnb.com/announcing-our-2025-preferred-software-partners), 2026-12-23, page not opened). Whether new applicants are accepted: not confirmed.
-- Listings can be created through connected software ([search excerpt](https://airbnb.com/help/article/2346/how-do-i-create-listings-through-api-connected-software), 2026-12-23, page not opened).
+- "API Programs" and a Preferred Software Partner list exist ([page](https://news.airbnb.com/announcing-our-2025-preferred-software-partners), read 2026-12-23). Whether new applicants are accepted: not confirmed.
+- Listings can be created through connected software ([page](https://airbnb.com/help/article/2346/how-do-i-create-listings-through-api-connected-software), read 2026-12-23).
 
 ## Public data
 - No public data feed for third parties found: not confirmed. Public pages are visible but may not be collected by software (below).
@@ -30,6 +30,7 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 ## Limits on business use
 - API terms bar use "in a product or service that competes with or provides similar features" ([page](https://www.airbnb.com/help/article/3418), read 2026-12-23), unless partner terms say otherwise.
 - They also bar analysing pricing data and building databases from API data; data must be deleted within 30 days after ending ([page](https://www.airbnb.com/help/article/3418), read 2026-12-23).
+- API terms also bar earning money from the API or its data, unless partner terms say otherwise ([page](https://www.airbnb.com/help/article/3418), read 2026-12-23).
 - Site content is licensed for personal, non-commercial use ([page](https://www.airbnb.com/terms), read 2026-12-23).
 
 ## Price fields

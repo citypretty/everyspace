@@ -9,7 +9,7 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 
 ## Official export (calendar, CSV)
 - iCal in and out, not real time: imports may take hours, exports up to 24 hours. A Cronofy connection is real time and two-way ([page](https://swimply.zendesk.com/hc/en-us/articles/30133735282451-Syncing-Calendar), read 2026-12-23).
-- CSV export: not confirmed. US tax forms (1099-K) come from Stripe Express ([search excerpt](https://swimply.zendesk.com/hc/en-us/articles/30336226946067-Taxes), 2026-12-23, page not opened).
+- CSV export: not confirmed. US tax forms (1099-K) come from Stripe Express ([page](https://swimply.zendesk.com/hc/en-us/articles/30336226946067-Taxes), read 2026-12-23).
 
 ## Partner program
 - No software partner program found: not confirmed.
@@ -26,7 +26,7 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 
 ## Price fields
 - Hosts keep about 70 to 80 percent; the exact share is shown per booking ([page](https://swimply.zendesk.com/hc/en-us/articles/30335676850067-Host-Service-Fee), read 2026-12-23).
-- Payouts need a Stripe account ([search excerpt](https://swimply.zendesk.com/hc/en-us/articles/30335462909459-Getting-Paid-as-a-Host), 2026-12-23, page not opened).
+- Payouts need a Stripe account ([page](https://swimply.zendesk.com/hc/en-us/articles/30335462909459-Getting-Paid-as-a-Host), read 2026-12-23).
 
 ## Coverage
 - Country coverage: not confirmed.

@@ -10,7 +10,8 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 
 ## Official export (calendar, CSV)
 - Calendar in and out by iCal, up to five imports per property. Mobile app syncs every 30 minutes; dashboard imports may take 20 minutes ([page](https://help.vrbo.com/articles/How-do-I-import-my-iCal-or-Google-calendar), read 2026-12-23).
-- CSV: payment history ([search excerpt](https://help.vrbo.com/articles/How-do-I-export-my-payment-details), 2026-12-23, page not opened), payout summary ([search excerpt](https://help.vrbo.com/articles/How-do-I-view-my-payout-summary), 2026-12-23, page not opened), reservation list ([search excerpt](https://help.vrbo.com/articles/How-do-I-download-a-list-of-my-reservations), 2026-12-23, page not opened).
+- Payout summary downloads as CSV/XLS ([page](https://help.vrbo.com/articles/How-do-I-view-my-payout-summary), read 2026-12-23). Payment history has a "Download report" button; file format not stated ([page](https://help.vrbo.com/articles/How-do-I-export-my-payment-details), read 2026-12-23).
+- Reservation list download ([search excerpt](https://help.vrbo.com/articles/How-do-I-download-a-list-of-my-reservations)): not confirmed (page could not be opened on 2026-12-23).
 
 ## Partner program
 - Request access through Integration Central ([page](https://integration-central.vrbo.com/), read 2026-12-23). Criteria, fees and delay: not confirmed.
@@ -21,16 +22,16 @@ Checked 2026-12-23. Official pages only. "search excerpt" means a search tool sh
 
 ## Limits on robots
 - robots.txt for general robots includes "disallow: /search?" ([page](https://www.vrbo.com/robots.txt), read 2026-12-23): search pages are off limits.
-- Terms bar using a "robot, spider, scraper or other automated means" to copy content ([search excerpt](https://www.vrbo.com/lp/b/terms-of-service), 2026-12-23, page not opened). The terms page answered "too many requests", so we did not read it directly.
+- Terms bar using a "robot, spider, scraper or other automated means" to copy content ([search excerpt](https://www.vrbo.com/lp/b/terms-of-service)): not confirmed (page could not be opened on 2026-12-23). The terms page answered "too many requests", so we did not read it directly.
 
 ## Limits on business use
-- Terms bar hosts from monitoring content with robots; the exception does not cover competing services ([search excerpt](https://www.vrbo.com/lp/b/host-terms-of-service), 2026-12-23, page not opened). Newer host terms may apply: not confirmed.
+- Terms bar hosts from monitoring content with robots; the exception does not cover competing services ([search excerpt](https://www.vrbo.com/lp/b/host-terms-of-service)): not confirmed (page could not be opened on 2026-12-23). Newer host terms may apply: not confirmed.
 
 ## Price fields
-- The owner's own reports show payments, refunds, payouts, commission and fees ([search excerpt](https://help.vrbo.com/articles/How-do-I-view-my-payout-summary), 2026-12-23, page not opened). Public price feed: not confirmed.
+- The owner's payment report can show payments, payouts, commission and fees ([page](https://help.vrbo.com/articles/How-do-I-export-my-payment-details), read 2026-12-23). Public price feed: not confirmed.
 
 ## Coverage
 - Country coverage: not confirmed.
 
 ## Paid prices or asking prices
-- Owner reports are real money ([search excerpt](https://help.vrbo.com/articles/How-do-I-export-my-payment-details), 2026-12-23, page not opened). Listing page prices are asking prices and may not be copied ([search excerpt](https://www.vrbo.com/lp/b/terms-of-service), 2026-12-23, page not opened).
+- Owner reports are real money ([page](https://help.vrbo.com/articles/How-do-I-export-my-payment-details), read 2026-12-23). Listing page prices are asking prices and may not be copied ([search excerpt](https://www.vrbo.com/lp/b/terms-of-service)): not confirmed (page could not be opened on 2026-12-23).

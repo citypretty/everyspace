@@ -1,0 +1,132 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
+  "outputDirectory": ".",
+  "redirects": [
+    {
+      "source": "/estimate",
+      "destination": "/estimate/",
+      "permanent": false
+    },
+    {
+      "source": "/host",
+      "destination": "/host/",
+      "permanent": false
+    },
+    {
+      "source": "/host/reset",
+      "destination": "/host/reset/",
+      "permanent": false
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=63072000; includeSubDomains"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        },
+        {
+          "key": "Cross-Origin-Opener-Policy",
+          "value": "same-origin"
+        }
+      ]
+    },
+    {
+      "source": "/host(|/.*)",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "no-referrer"
+        }
+      ]
+    },
+    {
+      "source": "/((?!host(?:/|$)).*)",
+      "headers": [
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        }
+      ]
+    },
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=86400, stale-while-revalidate=604800"
+        }
+      ]
+    },
+    {
+      "source": "/((?!assets/).*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache"
+        }
+      ]
+    },
+    {
+      "source": "/(|index\\.html)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self' 'sha256-AfIffQDvSA2P0FDS1Bpeaq09V+BXH2lhTrOO7tyz77Q=' 'sha256-byntr4gvoYGKRuAIAXmE+n4apjlrMkcL3MTWyfZ6jj0=' 'sha256-H9qovzVKJ9cj/UMGJJzBxIgzWDot8Wc4+FB0Zlhjgzc='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://public.gis.lacounty.gov https://photon.komoot.io; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/estimate/(|index\\.html)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self' 'sha256-l7vCwgaLBt1Ps4ark5RxK1VFFP5X/RAxrQHxm1mUCho='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://imagery.nationalmap.gov; connect-src 'self' https://hnzcwfvxpfsyjpbebevp.supabase.co https://public.gis.lacounty.gov https://photon.komoot.io https://imagery.nationalmap.gov https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.kumi.systems https://geo.fcc.gov https://tigerweb.geo.census.gov https://stac.overturemaps.org https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com https://planetarycomputer.microsoft.com https://azwatermaps.azwater.gov https://citygis.greenvillesc.gov https://coageo.cabq.gov https://dcgis.dekalbcountyga.gov https://egis.dallascityhall.com https://enterprise.firstmap.delaware.gov https://enterprise.gisdata.mn.gov https://geo.co.harrison.ms.us https://geo.sandag.org https://geodata.hawaii.gov https://geoviewer.cot.tn.gov https://gis.arkansas.gov https://gis.bakersfieldcity.us https://gis.co.marion.or.us https://gis.colorado.gov https://gis.cookcountyil.gov https://gis.countyofriverside.us https://gis.crcog.org https://gis.desotocountyms.gov https://gis.dupageco.org https://gis.franklincountyohio.gov https://gis.johnsoncountyiowa.gov https://gis.lojic.org https://gis.lyon-county.org https://gis.mcassessor.maricopa.gov https://gis.rcgov.org https://gis.siouxfalls.gov https://gis.traviscountytx.gov https://giscat.ne.gov https://gisdata.alleghenycounty.us https://gisdata.in.gov https://gisenterprise.washoecounty.gov https://gismaps.fultoncountyga.gov https://gisportal.horrycounty.org https://gisportalgr.grcity.us https://gisservice.mt.gov https://gisservices.its.ny.gov https://gistech.countyofkane.org https://gisweb.wycokck.org https://granit24a.sr.unh.edu https://greenecountyassessor.org https://jccgis.jccal.org https://jcgis.jacksongov.org https://jpgis.jeffparish.net https://lcmaps.lanecounty.org https://map11.incog.org https://mapit.tarrantcounty.com https://maps.bexar.org https://maps.clarkcountynv.gov https://maps.lakecountyil.gov https://maps.linkgis.org https://maps.shelbyal.com https://maps.spartanburgcounty.org https://maps.stpgov.org https://maps2.dcgis.dc.gov https://maps8.stlouis-mo.gov https://mapservices.pasda.psu.edu https://mdgeodata.md.gov https://ocgis.com https://opcgis.deq.state.ms.us https://pappgispub1.co.washington.or.us https://portal.carsoncity.gov https://pub.sagis.org https://qagisservices.oakgov.com https://risegis.ri.gov https://secure.boonecountygis.com https://services.arcgis.com/KYvXadMcgf0K1EzK/ https://services.arcgis.com/KaARkuoKF9vrGr3P/ https://services.arcgis.com/aA3snZwJfFkVyDuP/ https://services.arcgis.com/fLeGjb7u4uXqeF9q/ https://services.arcgis.com/jsIt88o09Q0r1j8h/ https://services.arcgis.com/ovln19YRWV44nBqV/ https://services.nconemap.gov https://services.wvgis.wvu.edu https://services1.arcgis.com/7HDiw78fcUiM2BWn/ https://services1.arcgis.com/99lidPhWCzftIe9K/ https://services1.arcgis.com/BkFxaEFNwHqX3tAw/ https://services1.arcgis.com/CNPdEkvnGl65jCX8/ https://services1.arcgis.com/Ezk9fcjSUkeadg6u/ https://services1.arcgis.com/GOcSXpzwBHyk2nog/ https://services1.arcgis.com/Mg7DLdfYcSWIaDnu/ https://services1.arcgis.com/RbMX0mRVOFNTdLzd/ https://services1.arcgis.com/hGdibHYSPO59RG1h/ https://services2.arcgis.com/MlJ0G8iWUyC7jAmu/ https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/ https://services2.arcgis.com/qvkbeam7WirpsIPC/ https://services2.arcgis.com/w657bnjzrjguNyOy/ https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/ https://services3.arcgis.com/I2eWXOndpF9m8oKC/ https://services3.arcgis.com/RfpmnkSAQleRbndX/ https://services3.arcgis.com/n6uYoouQZW75n5WI/ https://services3.arcgis.com/r0iJ85SKZ4zAzz3P/ https://services5.arcgis.com/A5C0MR9xfkxVRwat/ https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/ https://services5.arcgis.com/ya62ECiavqTkK0wv/ https://services6.arcgis.com/K0qS4r8AEJxrE8em/ https://services6.arcgis.com/UwEXjTguDDovBVaQ/ https://services7.arcgis.com/JMIoqakAkedEx0oU/ https://services7.arcgis.com/n2n27A5sWjEWTpfF/ https://services7.arcgis.com/p0Gk2nDbPs7KEqSZ/ https://services8.arcgis.com/HND1NcQt6vgOGn1z/ https://services9.arcgis.com/Gh9awoU677aKree0/ https://vginmaps.vdem.virginia.gov https://webgis.bgky.org https://www.gis.hctx.net https://www3.multco.us; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/host/(|index\\.html)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js 'sha256-wcoIoLi+LmYetLlZKqU3NrLa/+D3gZ7XEjbujjlDUNo='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'sha256-k2qeO0jddBxVJJgGCoGVphwNVXG7WUGKADHCVcL+2us='; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://imagery.nationalmap.gov; connect-src 'self' https://hnzcwfvxpfsyjpbebevp.supabase.co https://public.gis.lacounty.gov https://photon.komoot.io https://imagery.nationalmap.gov https://nominatim.openstreetmap.org https://overpass-api.de https://overpass.kumi.systems https://geo.fcc.gov https://tigerweb.geo.census.gov https://stac.overturemaps.org https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com https://planetarycomputer.microsoft.com https://azwatermaps.azwater.gov https://citygis.greenvillesc.gov https://coageo.cabq.gov https://dcgis.dekalbcountyga.gov https://egis.dallascityhall.com https://enterprise.firstmap.delaware.gov https://enterprise.gisdata.mn.gov https://geo.co.harrison.ms.us https://geo.sandag.org https://geodata.hawaii.gov https://geoviewer.cot.tn.gov https://gis.arkansas.gov https://gis.bakersfieldcity.us https://gis.co.marion.or.us https://gis.colorado.gov https://gis.cookcountyil.gov https://gis.countyofriverside.us https://gis.crcog.org https://gis.desotocountyms.gov https://gis.dupageco.org https://gis.franklincountyohio.gov https://gis.johnsoncountyiowa.gov https://gis.lojic.org https://gis.lyon-county.org https://gis.mcassessor.maricopa.gov https://gis.rcgov.org https://gis.siouxfalls.gov https://gis.traviscountytx.gov https://giscat.ne.gov https://gisdata.alleghenycounty.us https://gisdata.in.gov https://gisenterprise.washoecounty.gov https://gismaps.fultoncountyga.gov https://gisportal.horrycounty.org https://gisportalgr.grcity.us https://gisservice.mt.gov https://gisservices.its.ny.gov https://gistech.countyofkane.org https://gisweb.wycokck.org https://granit24a.sr.unh.edu https://greenecountyassessor.org https://jccgis.jccal.org https://jcgis.jacksongov.org https://jpgis.jeffparish.net https://lcmaps.lanecounty.org https://map11.incog.org https://mapit.tarrantcounty.com https://maps.bexar.org https://maps.clarkcountynv.gov https://maps.lakecountyil.gov https://maps.linkgis.org https://maps.shelbyal.com https://maps.spartanburgcounty.org https://maps.stpgov.org https://maps2.dcgis.dc.gov https://maps8.stlouis-mo.gov https://mapservices.pasda.psu.edu https://mdgeodata.md.gov https://ocgis.com https://opcgis.deq.state.ms.us https://pappgispub1.co.washington.or.us https://portal.carsoncity.gov https://pub.sagis.org https://qagisservices.oakgov.com https://risegis.ri.gov https://secure.boonecountygis.com https://services.arcgis.com/KYvXadMcgf0K1EzK/ https://services.arcgis.com/KaARkuoKF9vrGr3P/ https://services.arcgis.com/aA3snZwJfFkVyDuP/ https://services.arcgis.com/fLeGjb7u4uXqeF9q/ https://services.arcgis.com/jsIt88o09Q0r1j8h/ https://services.arcgis.com/ovln19YRWV44nBqV/ https://services.nconemap.gov https://services.wvgis.wvu.edu https://services1.arcgis.com/7HDiw78fcUiM2BWn/ https://services1.arcgis.com/99lidPhWCzftIe9K/ https://services1.arcgis.com/BkFxaEFNwHqX3tAw/ https://services1.arcgis.com/CNPdEkvnGl65jCX8/ https://services1.arcgis.com/Ezk9fcjSUkeadg6u/ https://services1.arcgis.com/GOcSXpzwBHyk2nog/ https://services1.arcgis.com/Mg7DLdfYcSWIaDnu/ https://services1.arcgis.com/RbMX0mRVOFNTdLzd/ https://services1.arcgis.com/hGdibHYSPO59RG1h/ https://services2.arcgis.com/MlJ0G8iWUyC7jAmu/ https://services2.arcgis.com/XVOqAjTOJ5P6ngMu/ https://services2.arcgis.com/qvkbeam7WirpsIPC/ https://services2.arcgis.com/w657bnjzrjguNyOy/ https://services3.arcgis.com/3FL1kr7L4LvwA2Kb/ https://services3.arcgis.com/I2eWXOndpF9m8oKC/ https://services3.arcgis.com/RfpmnkSAQleRbndX/ https://services3.arcgis.com/n6uYoouQZW75n5WI/ https://services3.arcgis.com/r0iJ85SKZ4zAzz3P/ https://services5.arcgis.com/A5C0MR9xfkxVRwat/ https://services5.arcgis.com/GfwWNkhOj9bNBqoJ/ https://services5.arcgis.com/ya62ECiavqTkK0wv/ https://services6.arcgis.com/K0qS4r8AEJxrE8em/ https://services6.arcgis.com/UwEXjTguDDovBVaQ/ https://services7.arcgis.com/JMIoqakAkedEx0oU/ https://services7.arcgis.com/n2n27A5sWjEWTpfF/ https://services7.arcgis.com/p0Gk2nDbPs7KEqSZ/ https://services8.arcgis.com/HND1NcQt6vgOGn1z/ https://services9.arcgis.com/Gh9awoU677aKree0/ https://vginmaps.vdem.virginia.gov https://webgis.bgky.org https://www.gis.hctx.net https://www3.multco.us; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/host/reset/(|index\\.html)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js 'sha256-ctEfax0pNd+xYA0IYKBsfJsFeAvfuEGmEOt7i8T6we4=' 'sha256-wZT4i6WZNtzC5LRPVmv0qz/rroVgp4pd3H9Hlq5Ay8A='; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; style-src-elem 'self' 'sha256-f439kMubn+uD9F5LU92AORNHvMfnYAwvHHwhF3+Dn6s='; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://hnzcwfvxpfsyjpbebevp.supabase.co; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      ]
+    },
+    {
+      "source": "/((?!(?:index\\.html|(?:estimate|host|host/reset)/(?:index\\.html)?)?$).*)",
+      "headers": [
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'none'; script-src 'sha256-D7XTfU+zGh3nosYHiHrIytxYyMaztn7ijzdftf7MpGY=' 'sha256-nC4W/wBSzcigSxpcnhGHwV+8VMfvp/9+B4hk5GC2uk0='; script-src-attr 'none'; style-src 'sha256-d7rprtPSimDHFv6d31B5j7sH6IbX5Ky4kjHsZXOrJIQ=' 'sha256-TB7mXwI0MjWlqa5Tn89X8xE/Kt9xBgNeey/+ZA7TPWI='; img-src 'self' data:; form-action 'none'; base-uri 'none'; frame-ancestors 'none'"
+        }
+      ]
+    }
+  ]
+}

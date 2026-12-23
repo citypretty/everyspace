@@ -295,6 +295,8 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   await ensureOpen(page, 'as-pool');
   assert.match(await text(page, 'details[data-dk="as-pool"]'), /Price per hour.*Default assumption.*Default assumption — not from local data/);
   assert.equal(await page.locator('table[data-assumptions="pool"] tbody tr').count(), 12);
+  await ensureOpen(page, 'as-private_room');
+  assert.match(await text(page, 'table[data-assumptions="private_room"] tr[data-input="priceCents"]'), /No licensed local nightly-rate data is on file: this is a built-in starting number, not data/, 'a built-in nightly price says it is not data');
   assert.match(await text(page, '[data-opp-card="pool"]'), /Local rules not checked — confirm with your city/);
   assert.match(await text(page, '[data-opp-card="pool"] [data-confidence]'), /^How sure we are: low\. Price and bookings are default assumptions, not from local data/);
   assert.match(await text(page, '#h-incl'), /Included in this total/);

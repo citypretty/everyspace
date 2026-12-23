@@ -173,6 +173,9 @@ const sourcedPermit = (r) => mk(r.value, 'cents', {
     : `$${fmtMoney(r.value)}/year verified registration fee (${r.place})`,
 });
 
+/** Short-stay categories whose nightly price has no licensed local source. */
+const STAY_CATEGORIES = new Set(['entire_home', 'private_room', 'adu', 'apartment_unit']);
+export const NO_NIGHTLY_DATA_NOTE = 'No licensed local nightly-rate data is on file: this is a built-in starting number, not data. Enter your own rate or a comparable\'s.';
 export const NO_RENT_NOTE = 'No figure yet: no sourced monthly rent for this area is on file. Enter what you would charge to rank it';
 
 /** Units that are stays of 30 days or less. A month or longer is a 30+ day stay. */
@@ -218,7 +221,7 @@ export function defaultInputs(opportunity, _profile, opts = {}) {
   const stayVariant = opportunity.stay === 'mid' || opportunity.stay === 'lease';
   const p = stayVariant ? null : defaultPrice(cat, unit);
   const priceCents = p
-    ? mk(p.valueCents, 'cents', { confidence: p.confidence, method: `${p.method} (${p.sourceRef})`, note: 'Replace it with your own number if you know it' })
+    ? mk(p.valueCents, 'cents', { confidence: p.confidence, method: `${p.method} (${p.sourceRef})`, note: STAY_CATEGORIES.has(cat) && (unit === 'night' || unit === 'day') ? NO_NIGHTLY_DATA_NOTE : 'Replace it with your own number if you know it' })
     : unavailableInput(stayVariant ? NO_RENT_NOTE : `No default price for ${cat} per ${unit}`, 'cents');
 
   const v = opportunity.stay === 'lease' ? LEASE_VOLUME : defaultVolume(cat, unit);

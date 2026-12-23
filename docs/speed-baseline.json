@@ -1,0 +1,2281 @@
+{
+ "date": "2026-12-23",
+ "commit": "7920f78",
+ "root": "repository",
+ "runs": 5,
+ "profiles": {
+  "phone": {
+   "label": "Phone, slow 4G, 4x CPU",
+   "net": {
+    "latency": 562.5,
+    "down": 180000,
+    "up": 84375
+   },
+   "cpu": 4,
+   "scenarios": {
+    "home": {
+     "name": "Home",
+     "median": {
+      "fcp": 1436,
+      "lcp": 1436,
+      "dcl": 2856,
+      "load": 2857,
+      "ready": 1436,
+      "cls": 0,
+      "longTasks": 1,
+      "longest": 50,
+      "tbt": 0,
+      "thirdWaitMs": 0,
+      "requests": 15,
+      "localFiles": 15,
+      "localRaw": 298304,
+      "localGz": 89969,
+      "thirdRequests": 0,
+      "duplicates": 0,
+      "htmlRaw": 10597,
+      "htmlGz": 3898,
+      "jsRaw": 243373,
+      "jsGz": 74765,
+      "cssRaw": 40118,
+      "cssGz": 9881,
+      "imgRaw": 4216,
+      "imgGz": 1425,
+      "interactMs": 12,
+      "heapMB": 1.6,
+      "nodes": 535,
+      "scriptMs": 14,
+      "styleLayoutMs": 60,
+      "taskMs": 290,
+      "trace": {
+       "parseHtml": 23,
+       "style": 25,
+       "layout": 62,
+       "evaluateScript": 24,
+       "compileScript": 0,
+       "compileModule": 1,
+       "parseCss": 2,
+       "evaluateModule": 3
+      }
+     },
+     "files": [
+      {
+       "path": "/core/parcel.js",
+       "raw": 63379,
+       "gz": 19501,
+       "status": 200
+      },
+      {
+       "path": "/core/property-identity.js",
+       "raw": 38603,
+       "gz": 12097,
+       "status": 200
+      },
+      {
+       "path": "/core/data/parcel-services.js",
+       "raw": 53856,
+       "gz": 11827,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/la-assessor.js",
+       "raw": 29538,
+       "gz": 9523,
+       "status": 200
+      },
+      {
+       "path": "/estimate/address-suggest.js",
+       "raw": 24761,
+       "gz": 8677,
+       "status": 200
+      },
+      {
+       "path": "/estimate/app.css",
+       "raw": 35585,
+       "gz": 8616,
+       "status": 200
+      },
+      {
+       "path": "/index.html",
+       "raw": 10597,
+       "gz": 3898,
+       "status": 200
+      },
+      {
+       "path": "/estimate/unit-adapter.js",
+       "raw": 10627,
+       "gz": 3794,
+       "status": 200
+      },
+      {
+       "path": "/core/geometry.js",
+       "raw": 6712,
+       "gz": 2739,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/core/provenance.js",
+       "raw": 4782,
+       "gz": 1746,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/util.js",
+       "raw": 4003,
+       "gz": 1726,
+       "status": 200
+      },
+      {
+       "path": "/assets/home-lot-map.svg",
+       "raw": 4216,
+       "gz": 1425,
+       "status": 200
+      },
+      {
+       "path": "/home.css",
+       "raw": 4533,
+       "gz": 1265,
+       "status": 200
+      },
+      {
+       "path": "/core/profile.js",
+       "raw": 2412,
+       "gz": 903,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "1162-1872 B /estimate/app.css",
+      "1163-1757 B /home.css",
+      "1164-1765 - /assets/home-lot-map.svg",
+      "1195-1896 - /estimate/address-suggest.js",
+      "1195-1929 - /core/property-identity.js",
+      "2117-2756 - /estimate/unit-adapter.js",
+      "2119-2948 - /core/parcel.js",
+      "2119-2789 - /core/geometry.js",
+      "2119-2797 - /core/providers/util.js",
+      "2119-2890 - /core/providers/la-assessor.js",
+      "2799-3396 - /core/provenance.js",
+      "2891-3548 - /core/data/parcel-services.js",
+      "2952-3557 - /core/profile.js",
+      "3567-4164 - /core/site-counts.js"
+     ]
+    },
+    "estimate": {
+     "name": "Estimator, start screen",
+     "median": {
+      "fcp": 3520,
+      "lcp": 3520,
+      "dcl": 4197,
+      "load": 4999,
+      "ready": 4196,
+      "cls": 0,
+      "longTasks": 1,
+      "longest": 112,
+      "tbt": 62,
+      "thirdWaitMs": 0,
+      "requests": 67,
+      "localFiles": 67,
+      "localRaw": 1362521,
+      "localGz": 432290,
+      "thirdRequests": 0,
+      "duplicates": 0,
+      "htmlRaw": 12459,
+      "htmlGz": 4182,
+      "jsRaw": 1297739,
+      "jsGz": 414604,
+      "cssRaw": 52323,
+      "cssGz": 13504,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "interactMs": 15,
+      "heapMB": 2.2,
+      "nodes": 315,
+      "scriptMs": 114,
+      "styleLayoutMs": 125,
+      "taskMs": 1174,
+      "trace": {
+       "parseHtml": 19,
+       "style": 139,
+       "layout": 541,
+       "evaluateScript": 27,
+       "compileScript": 0,
+       "compileModule": 3,
+       "parseCss": 4,
+       "evaluateModule": 132
+      }
+     },
+     "files": [
+      {
+       "path": "/estimate/app.js",
+       "raw": 179243,
+       "gz": 54005,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.js",
+       "raw": 133097,
+       "gz": 41471,
+       "status": 200
+      },
+      {
+       "path": "/core/property-profile.js",
+       "raw": 77551,
+       "gz": 23316,
+       "status": 200
+      },
+      {
+       "path": "/core/parcel.js",
+       "raw": 63379,
+       "gz": 19501,
+       "status": 200
+      },
+      {
+       "path": "/core/yard.js",
+       "raw": 41058,
+       "gz": 13404,
+       "status": 200
+      },
+      {
+       "path": "/core/legal-income.js",
+       "raw": 40296,
+       "gz": 12518,
+       "status": 200
+      },
+      {
+       "path": "/core/revenue.js",
+       "raw": 43320,
+       "gz": 12386,
+       "status": 200
+      },
+      {
+       "path": "/core/property-identity.js",
+       "raw": 38603,
+       "gz": 12097,
+       "status": 200
+      },
+      {
+       "path": "/core/data/parcel-services.js",
+       "raw": 53856,
+       "gz": 11827,
+       "status": 200
+      },
+      {
+       "path": "/core/data/categories.js",
+       "raw": 60061,
+       "gz": 10878,
+       "status": 200
+      },
+      {
+       "path": "/estimate/county-path.js",
+       "raw": 32575,
+       "gz": 10617,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/la-assessor.js",
+       "raw": 29538,
+       "gz": 9523,
+       "status": 200
+      },
+      {
+       "path": "/estimate/address-suggest.js",
+       "raw": 24761,
+       "gz": 8677,
+       "status": 200
+      },
+      {
+       "path": "/estimate/app.css",
+       "raw": 35585,
+       "gz": 8616,
+       "status": 200
+      },
+      {
+       "path": "/core/feasibility.js",
+       "raw": 26648,
+       "gz": 8411,
+       "status": 200
+      },
+      {
+       "path": "/core/data/jurisdictions.js",
+       "raw": 25440,
+       "gz": 7526,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/overture-buildings.js",
+       "raw": 20081,
+       "gz": 7441,
+       "status": 200
+      },
+      {
+       "path": "/core/opportunities.js",
+       "raw": 23191,
+       "gz": 7358,
+       "status": 200
+      },
+      {
+       "path": "/estimate/questions.js",
+       "raw": 21425,
+       "gz": 6956,
+       "status": 200
+      },
+      {
+       "path": "/core/driveway.js",
+       "raw": 18147,
+       "gz": 6568,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/parcel-registry.js",
+       "raw": 18882,
+       "gz": 6499,
+       "status": 200
+      },
+      {
+       "path": "/core/aerial.js",
+       "raw": 16585,
+       "gz": 6344,
+       "status": 200
+      },
+      {
+       "path": "/core/handoff-summary.js",
+       "raw": 16210,
+       "gz": 5710,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/naip-aerial.js",
+       "raw": 15235,
+       "gz": 5627,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/pmtiles.js",
+       "raw": 15106,
+       "gz": 5570,
+       "status": 200
+      },
+      {
+       "path": "/core/lot-estimate.js",
+       "raw": 14684,
+       "gz": 5317,
+       "status": 200
+      },
+      {
+       "path": "/core/optimizer.js",
+       "raw": 15024,
+       "gz": 4923,
+       "status": 200
+      },
+      {
+       "path": "/core/measure.js",
+       "raw": 13432,
+       "gz": 4744,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/overture-roads.js",
+       "raw": 12421,
+       "gz": 4658,
+       "status": 200
+      },
+      {
+       "path": "/estimate/index.html",
+       "raw": 12459,
+       "gz": 4182,
+       "status": 200
+      },
+      {
+       "path": "/core/roof.js",
+       "raw": 10500,
+       "gz": 4141,
+       "status": 200
+      },
+      {
+       "path": "/core/regulatory.js",
+       "raw": 11558,
+       "gz": 3940,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/photon-address.js",
+       "raw": 8996,
+       "gz": 3914,
+       "status": 200
+      },
+      {
+       "path": "/core/handover.js",
+       "raw": 10361,
+       "gz": 3817,
+       "status": 200
+      },
+      {
+       "path": "/estimate/unit-adapter.js",
+       "raw": 10627,
+       "gz": 3794,
+       "status": 200
+      },
+      {
+       "path": "/core/usable-yard.js",
+       "raw": 9065,
+       "gz": 3614,
+       "status": 200
+      },
+      {
+       "path": "/core/identity-profile.js",
+       "raw": 9855,
+       "gz": 3489,
+       "status": 200
+      },
+      {
+       "path": "/core/data/assumptions.js",
+       "raw": 10660,
+       "gz": 3290,
+       "status": 200
+      },
+      {
+       "path": "/core/transit.js",
+       "raw": 7545,
+       "gz": 3113,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.css",
+       "raw": 10680,
+       "gz": 2999,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/browser.js",
+       "raw": 7054,
+       "gz": 2929,
+       "status": 200
+      },
+      {
+       "path": "/estimate/context-map.js",
+       "raw": 6870,
+       "gz": 2767,
+       "status": 200
+      },
+      {
+       "path": "/core/geometry.js",
+       "raw": 6712,
+       "gz": 2739,
+       "status": 200
+      },
+      {
+       "path": "/core/url-switches.js",
+       "raw": 6676,
+       "gz": 2649,
+       "status": 200
+      },
+      {
+       "path": "/core/commercial-prices.js",
+       "raw": 6170,
+       "gz": 2560,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/lariac-buildings.js",
+       "raw": 5419,
+       "gz": 2462,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/county-lookup.js",
+       "raw": 6204,
+       "gz": 2409,
+       "status": 200
+      },
+      {
+       "path": "/core/site-links.js",
+       "raw": 5993,
+       "gz": 2359,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/core/data/platform-fees.js",
+       "raw": 10111,
+       "gz": 2213,
+       "status": 200
+      },
+      {
+       "path": "/core/lease-prices.js",
+       "raw": 5093,
+       "gz": 2106,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/registry.js",
+       "raw": 5540,
+       "gz": 2015,
+       "status": 200
+      },
+      {
+       "path": "/core/sourced-prices.js",
+       "raw": 4727,
+       "gz": 1999,
+       "status": 200
+      },
+      {
+       "path": "/estimate/questions.css",
+       "raw": 6058,
+       "gz": 1889,
+       "status": 200
+      },
+      {
+       "path": "/core/building-size.js",
+       "raw": 4334,
+       "gz": 1877,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/la-cams-address.js",
+       "raw": 3977,
+       "gz": 1749,
+       "status": 200
+      },
+      {
+       "path": "/core/provenance.js",
+       "raw": 4782,
+       "gz": 1746,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/util.js",
+       "raw": 4003,
+       "gz": 1726,
+       "status": 200
+      },
+      {
+       "path": "/core/street-ref.js",
+       "raw": 3873,
+       "gz": 1572,
+       "status": 200
+      },
+      {
+       "path": "/core/place-check.js",
+       "raw": 3422,
+       "gz": 1510,
+       "status": 200
+      },
+      {
+       "path": "/core/listing-status.js",
+       "raw": 3282,
+       "gz": 1420,
+       "status": 200
+      },
+      {
+       "path": "/core/building-kind.js",
+       "raw": 1927,
+       "gz": 907,
+       "status": 200
+      },
+      {
+       "path": "/core/profile.js",
+       "raw": 2412,
+       "gz": 903,
+       "status": 200
+      },
+      {
+       "path": "/core/data/hud-fmr-la.js",
+       "raw": 1576,
+       "gz": 877,
+       "status": 200
+      },
+      {
+       "path": "/core/price-coverage.js",
+       "raw": 1299,
+       "gz": 700,
+       "status": 200
+      },
+      {
+       "path": "/core/data/scenarios.js",
+       "raw": 1428,
+       "gz": 623,
+       "status": 200
+      },
+      {
+       "path": "/core/price-inputs.js",
+       "raw": 1139,
+       "gz": 571,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "800-3145 B /estimate/app.css",
+      "801-1446 - /core/data/scenarios.js",
+      "801-2312 B /estimate/lot-map.css",
+      "801-2321 - /core/handover.js",
+      "802-3164 - /core/feasibility.js",
+      "802-3504 - /core/legal-income.js",
+      "802-1863 - /core/url-switches.js",
+      "802-1896 - /core/place-check.js",
+      "802-2037 - /core/sourced-prices.js",
+      "802-2805 - /core/handoff-summary.js",
+      "803-1514 - /core/listing-status.js",
+      "803-1546 - /core/profile.js",
+      "803-2821 - /core/optimizer.js",
+      "803-3045 - /core/opportunities.js",
+      "803-3730 - /core/parcel.js",
+      "803-2080 - /core/provenance.js",
+      "803-3787 - /core/property-profile.js",
+      "803-2098 - /core/site-counts.js",
+      "803-3253 - /estimate/address-suggest.js",
+      "803-3554 - /core/revenue.js",
+      "804-2114 - /estimate/context-map.js",
+      "804-3470 - /estimate/county-path.js",
+      "804-2580 - /estimate/unit-adapter.js",
+      "804-3105 - /estimate/questions.js",
+      "804-3998 - /estimate/lot-map.js",
+      "805-1648 - /core/building-kind.js",
+      "805-2163 - /core/building-size.js",
+      "805-3112 - /core/aerial.js",
+      "805-2597 - /core/data/assumptions.js",
+      "805-3487 - /core/data/categories.js",
+      "805-2196 - /core/data/platform-fees.js",
+      "805-3498 - /core/data/parcel-services.js",
+      "806-2214 - /core/geometry.js",
+      "806-3139 - /core/driveway.js",
+      "806-2922 - /core/lot-estimate.js",
+      "806-2239 - /core/providers/browser.js",
+      "806-2245 - /core/providers/county-lookup.js",
+      "806-2930 - /core/measure.js",
+      "807-2263 - /core/providers/util.js",
+      "807-2939 - /core/providers/naip-aerial.js",
+      "807-2655 - /core/regulatory.js",
+      "807-2663 - /core/roof.js",
+      "808-2289 - /core/site-links.js",
+      "808-2297 - /core/street-ref.js",
+      "808-2697 - /core/transit.js",
+      "808-2704 - /core/usable-yard.js",
+      "808-3570 - /core/yard.js",
+      "808-3315 - /core/data/jurisdictions.js",
+      "808-3420 - /core/providers/la-assessor.js",
+      "808-2387 - /core/providers/la-cams-address.js",
+      "808-2397 - /core/providers/lariac-buildings.js",
+      "808-3198 - /core/providers/overture-buildings.js",
+      "809-3005 - /core/providers/overture-roads.js",
+      "809-2437 - /core/providers/registry.js",
+      "809-2765 - /core/providers/photon-address.js",
+      "809-3020 - /core/providers/pmtiles.js",
+      "809-3205 - /core/providers/parcel-registry.js",
+      "809-3580 - /core/property-identity.js",
+      "809-1987 - /core/data/hud-fmr-la.js",
+      "809-2471 - /core/lease-prices.js",
+      "809-2481 - /core/commercial-prices.js",
+      "809-2788 - /core/identity-profile.js",
+      "809-2005 - /core/price-coverage.js",
+      "810-2013 - /core/price-inputs.js",
+      "810-4080 - /estimate/app.js",
+      "4180-4787 - /estimate/questions.css"
+     ]
+    },
+    "estimate-flow": {
+     "name": "Estimator, address lookup",
+     "median": {
+      "fcp": 3036,
+      "lcp": 3036,
+      "dcl": 4038,
+      "load": 4635,
+      "ready": 4038,
+      "cls": 0,
+      "longTasks": 4,
+      "longest": 260,
+      "tbt": 409,
+      "thirdWaitMs": 11886,
+      "factsMs": 5758,
+      "settledMs": 10931,
+      "mapMs": 5676,
+      "interactMs": 269,
+      "requests": 10,
+      "localFiles": 0,
+      "localRaw": 0,
+      "localGz": 0,
+      "thirdRequests": 10,
+      "duplicates": 0,
+      "htmlRaw": 0,
+      "htmlGz": 0,
+      "jsRaw": 0,
+      "jsGz": 0,
+      "cssRaw": 0,
+      "cssGz": 0,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "heapMB": 4.9,
+      "nodes": 7544,
+      "scriptMs": 338,
+      "styleLayoutMs": 620,
+      "taskMs": 3183,
+      "trace": {
+       "parseHtml": 54,
+       "style": 287,
+       "layout": 332,
+       "evaluateScript": 56,
+       "compileScript": 1,
+       "compileModule": 7,
+       "parseCss": 2,
+       "evaluateModule": 70
+      }
+     },
+     "files": [],
+     "thirdHosts": [
+      {
+       "host": "public.gis.lacounty.gov",
+       "requests": 4
+      },
+      {
+       "host": "overpass-api.de",
+       "requests": 1
+      },
+      {
+       "host": "stac.overturemaps.org",
+       "requests": 1
+      },
+      {
+       "host": "planetarycomputer.microsoft.com",
+       "requests": 2
+      },
+      {
+       "host": "imagery.nationalmap.gov",
+       "requests": 1
+      },
+      {
+       "host": "overpass.kumi.systems",
+       "requests": 1
+      }
+     ],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "795-2845 B /estimate/app.css",
+      "796-2062 B /estimate/lot-map.css",
+      "796-1436 - /core/data/scenarios.js",
+      "796-2070 - /core/handover.js",
+      "796-3436 - /core/legal-income.js",
+      "796-3136 - /core/feasibility.js",
+      "796-1763 - /core/url-switches.js",
+      "797-1771 - /core/place-check.js",
+      "797-1903 - /core/sourced-prices.js",
+      "797-2662 - /core/handoff-summary.js",
+      "797-1513 - /core/listing-status.js",
+      "797-2819 - /core/optimizer.js",
+      "797-3046 - /core/opportunities.js",
+      "797-3719 - /core/parcel.js",
+      "797-1578 - /core/profile.js",
+      "797-3778 - /core/property-profile.js",
+      "797-2112 - /core/provenance.js",
+      "797-2129 - /core/site-counts.js",
+      "797-3544 - /core/revenue.js",
+      "797-3254 - /estimate/address-suggest.js",
+      "797-2146 - /estimate/context-map.js",
+      "797-3470 - /estimate/county-path.js",
+      "797-3987 - /estimate/lot-map.js",
+      "797-3112 - /estimate/questions.js",
+      "797-2595 - /estimate/unit-adapter.js",
+      "797-3119 - /core/aerial.js",
+      "797-1678 - /core/building-kind.js",
+      "797-2196 - /core/building-size.js",
+      "797-2611 - /core/data/assumptions.js",
+      "798-3485 - /core/data/categories.js",
+      "798-2237 - /core/data/platform-fees.js",
+      "798-3496 - /core/data/parcel-services.js",
+      "798-2255 - /core/geometry.js",
+      "798-3153 - /core/driveway.js",
+      "798-2945 - /core/lot-estimate.js",
+      "810-2954 - /core/measure.js",
+      "810-2286 - /core/providers/browser.js",
+      "810-2294 - /core/providers/county-lookup.js",
+      "810-2962 - /core/providers/naip-aerial.js",
+      "810-2313 - /core/providers/util.js",
+      "810-2686 - /core/regulatory.js",
+      "810-2695 - /core/roof.js",
+      "811-2337 - /core/site-links.js",
+      "811-2345 - /core/street-ref.js",
+      "811-2704 - /core/transit.js",
+      "811-2710 - /core/usable-yard.js",
+      "811-3560 - /core/yard.js",
+      "811-2395 - /core/providers/la-cams-address.js",
+      "811-2405 - /core/providers/lariac-buildings.js",
+      "811-3304 - /core/data/jurisdictions.js",
+      "811-3411 - /core/providers/la-assessor.js",
+      "812-3187 - /core/providers/overture-buildings.js",
+      "812-2446 - /core/providers/registry.js",
+      "812-2771 - /core/providers/photon-address.js",
+      "812-3004 - /core/providers/overture-roads.js",
+      "812-3194 - /core/providers/parcel-registry.js",
+      "813-3020 - /core/providers/pmtiles.js",
+      "813-3572 - /core/property-identity.js",
+      "813-2004 - /core/data/hud-fmr-la.js",
+      "813-2479 - /core/lease-prices.js",
+      "813-2488 - /core/commercial-prices.js",
+      "813-2795 - /core/identity-profile.js",
+      "814-2020 - /core/price-coverage.js",
+      "814-2028 - /core/price-inputs.js",
+      "819-4069 - /estimate/app.js",
+      "4131-4796 - /estimate/questions.css"
+     ]
+    },
+    "host-out": {
+     "name": "Host Console, signed out",
+     "median": {
+      "fcp": 3116,
+      "lcp": 3188,
+      "dcl": 3180,
+      "load": 3180,
+      "ready": 3151,
+      "cls": 0,
+      "longTasks": 0,
+      "longest": 0,
+      "tbt": 0,
+      "thirdWaitMs": 2433,
+      "requests": 7,
+      "localFiles": 6,
+      "localRaw": 317669,
+      "localGz": 93004,
+      "thirdRequests": 1,
+      "duplicates": 0,
+      "htmlRaw": 281279,
+      "htmlGz": 81829,
+      "jsRaw": 6382,
+      "jsGz": 3105,
+      "cssRaw": 30008,
+      "cssGz": 8070,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "interactMs": 13,
+      "heapMB": 1.6,
+      "nodes": 108,
+      "scriptMs": 28,
+      "styleLayoutMs": 65,
+      "taskMs": 233,
+      "trace": {
+       "parseHtml": 63,
+       "style": 9,
+       "layout": 56,
+       "evaluateScript": 65,
+       "compileScript": 15,
+       "parseCss": 2,
+       "compileModule": 1,
+       "evaluateModule": 0
+      }
+     },
+     "files": [
+      {
+       "path": "/host/index.html",
+       "raw": 281279,
+       "gz": 81829,
+       "status": 200
+      },
+      {
+       "path": "/host/add-property.css",
+       "raw": 16091,
+       "gz": 4045,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.css",
+       "raw": 10680,
+       "gz": 2999,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/host/setup-guide.css",
+       "raw": 3237,
+       "gz": 1026,
+       "status": 200
+      },
+      {
+       "path": "/host/auth-urls.js",
+       "raw": 1682,
+       "gz": 873,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [
+      {
+       "host": "cdn.jsdelivr.net",
+       "requests": 1
+      }
+     ],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "693-3139 B https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js",
+      "694-1270 B /host/auth-urls.js",
+      "722-1345 B /estimate/lot-map.css",
+      "722-1354 B /host/add-property.css",
+      "722-1320 B /host/setup-guide.css",
+      "3201-3786 - /core/site-counts.js"
+     ]
+    },
+    "host-in": {
+     "name": "Host Console, signed in",
+     "median": {
+      "fcp": 3204,
+      "lcp": 6344,
+      "dcl": 3208,
+      "load": 3208,
+      "ready": 6271,
+      "cls": 0,
+      "longTasks": 1,
+      "longest": 91,
+      "tbt": 41,
+      "thirdWaitMs": 5398,
+      "requests": 30,
+      "localFiles": 18,
+      "localRaw": 470447,
+      "localGz": 143427,
+      "thirdRequests": 12,
+      "duplicates": 0,
+      "htmlRaw": 281279,
+      "htmlGz": 81829,
+      "jsRaw": 159160,
+      "jsGz": 53528,
+      "cssRaw": 30008,
+      "cssGz": 8070,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "interactMs": 180,
+      "heapMB": 1.9,
+      "nodes": 901,
+      "scriptMs": 149,
+      "styleLayoutMs": 124,
+      "taskMs": 700,
+      "trace": {
+       "parseHtml": 54,
+       "style": 17,
+       "layout": 114,
+       "evaluateScript": 57,
+       "compileScript": 11,
+       "parseCss": 1,
+       "compileModule": 0,
+       "evaluateModule": 2
+      }
+     },
+     "files": [
+      {
+       "path": "/host/index.html",
+       "raw": 281279,
+       "gz": 81829,
+       "status": 200
+      },
+      {
+       "path": "/core/owner-ops.js",
+       "raw": 25179,
+       "gz": 8233,
+       "status": 200
+      },
+      {
+       "path": "/host/photos.js",
+       "raw": 21103,
+       "gz": 7256,
+       "status": 200
+      },
+      {
+       "path": "/core/advisor.js",
+       "raw": 21608,
+       "gz": 7006,
+       "status": 200
+      },
+      {
+       "path": "/core/photo-tags.js",
+       "raw": 16199,
+       "gz": 5276,
+       "status": 200
+      },
+      {
+       "path": "/core/value-cards.js",
+       "raw": 13167,
+       "gz": 4581,
+       "status": 200
+      },
+      {
+       "path": "/host/add-property.css",
+       "raw": 16091,
+       "gz": 4045,
+       "status": 200
+      },
+      {
+       "path": "/core/data/channel-capabilities.js",
+       "raw": 17157,
+       "gz": 3984,
+       "status": 200
+      },
+      {
+       "path": "/core/listing-kit.js",
+       "raw": 9999,
+       "gz": 3782,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.css",
+       "raw": 10680,
+       "gz": 2999,
+       "status": 200
+      },
+      {
+       "path": "/core/geometry.js",
+       "raw": 6712,
+       "gz": 2739,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/core/data/site-help.js",
+       "raw": 7597,
+       "gz": 2055,
+       "status": 200
+      },
+      {
+       "path": "/core/photo-measure.js",
+       "raw": 4516,
+       "gz": 1997,
+       "status": 200
+      },
+      {
+       "path": "/host/setup-guide.js",
+       "raw": 4943,
+       "gz": 1866,
+       "status": 200
+      },
+      {
+       "path": "/core/setup-plan.js",
+       "raw": 4598,
+       "gz": 1648,
+       "status": 200
+      },
+      {
+       "path": "/host/setup-guide.css",
+       "raw": 3237,
+       "gz": 1026,
+       "status": 200
+      },
+      {
+       "path": "/host/auth-urls.js",
+       "raw": 1682,
+       "gz": 873,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [
+      {
+       "host": "cdn.jsdelivr.net",
+       "requests": 1
+      },
+      {
+       "host": "hnzcwfvxpfsyjpbebevp.supabase.co",
+       "requests": 11
+      }
+     ],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "950-3390 B https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js",
+      "950-1529 B /host/auth-urls.js",
+      "950-1580 B /estimate/lot-map.css",
+      "951-1589 B /host/add-property.css",
+      "951-1555 B /host/setup-guide.css",
+      "3449-4038 - /core/site-counts.js",
+      "3494-6463 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/profiles?select=id%2C+full_name&id=eq.u-1",
+      "3494-4779 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/properties?select=id%2C+title%2C+address%2C+city%2C",
+      "3495-4780 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/spaces?select=id%2C+property_id%2C+parent_space_id%",
+      "3495-4780 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/calendar_imports?select=id%2C+space_id%2C+channel%2",
+      "3495-4783 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/channel_listings?select=id%2C+space_id%2C+channel%2",
+      "3495-4779 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/calendar_feeds?select=id%2C+space_id%2C+for_channel",
+      "3495-4829 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/reservations?select=id%2C+space_id%2C+channel%2C+ki",
+      "3496-4779 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/booking_holds?select=id%2C+space_id%2C+channel%2C+g",
+      "3496-4779 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/booking_alerts?select=id%2C+space_id%2C+kind%2C+cha",
+      "3496-4780 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/conflicts?select=id%2C+space_id%2C+detected_at%2C+a",
+      "3496-4780 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/earnings_ledger?select=id%2C+period%2C+gross_cents%",
+      "6553-7422 - /core/advisor.js",
+      "6554-7330 - /core/data/channel-capabilities.js",
+      "6554-7339 - /core/listing-kit.js",
+      "6554-7256 - /core/data/site-help.js",
+      "6554-7264 - /core/setup-plan.js",
+      "6554-7272 - /host/setup-guide.js",
+      "6554-7429 - /host/photos.js",
+      "6555-7397 - /core/photo-tags.js",
+      "6555-7404 - /core/value-cards.js",
+      "6555-7313 - /core/geometry.js",
+      "6555-7447 - /core/owner-ops.js",
+      "7431-8022 - /core/photo-measure.js"
+     ]
+    }
+   }
+  },
+  "desktop": {
+   "label": "Desktop, unthrottled",
+   "net": {
+    "latency": 40,
+    "down": 1250000,
+    "up": 625000
+   },
+   "cpu": 1,
+   "scenarios": {
+    "home": {
+     "name": "Home",
+     "median": {
+      "fcp": 192,
+      "lcp": 192,
+      "dcl": 353,
+      "load": 353,
+      "ready": 192,
+      "cls": 0,
+      "longTasks": 0,
+      "longest": 0,
+      "tbt": 0,
+      "thirdWaitMs": 0,
+      "requests": 15,
+      "localFiles": 15,
+      "localRaw": 298304,
+      "localGz": 89969,
+      "thirdRequests": 0,
+      "duplicates": 0,
+      "htmlRaw": 10597,
+      "htmlGz": 3898,
+      "jsRaw": 243373,
+      "jsGz": 74765,
+      "cssRaw": 40118,
+      "cssGz": 9881,
+      "imgRaw": 4216,
+      "imgGz": 1425,
+      "interactMs": 14,
+      "heapMB": 1.6,
+      "nodes": 535,
+      "scriptMs": 4,
+      "styleLayoutMs": 14,
+      "taskMs": 64,
+      "trace": {
+       "parseHtml": 2,
+       "style": 6,
+       "layout": 15,
+       "evaluateScript": 7,
+       "compileScript": 0,
+       "compileModule": 0,
+       "parseCss": 0,
+       "evaluateModule": 1
+      }
+     },
+     "files": [
+      {
+       "path": "/core/parcel.js",
+       "raw": 63379,
+       "gz": 19501,
+       "status": 200
+      },
+      {
+       "path": "/core/property-identity.js",
+       "raw": 38603,
+       "gz": 12097,
+       "status": 200
+      },
+      {
+       "path": "/core/data/parcel-services.js",
+       "raw": 53856,
+       "gz": 11827,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/la-assessor.js",
+       "raw": 29538,
+       "gz": 9523,
+       "status": 200
+      },
+      {
+       "path": "/estimate/address-suggest.js",
+       "raw": 24761,
+       "gz": 8677,
+       "status": 200
+      },
+      {
+       "path": "/estimate/app.css",
+       "raw": 35585,
+       "gz": 8616,
+       "status": 200
+      },
+      {
+       "path": "/index.html",
+       "raw": 10597,
+       "gz": 3898,
+       "status": 200
+      },
+      {
+       "path": "/estimate/unit-adapter.js",
+       "raw": 10627,
+       "gz": 3794,
+       "status": 200
+      },
+      {
+       "path": "/core/geometry.js",
+       "raw": 6712,
+       "gz": 2739,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/core/provenance.js",
+       "raw": 4782,
+       "gz": 1746,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/util.js",
+       "raw": 4003,
+       "gz": 1726,
+       "status": 200
+      },
+      {
+       "path": "/assets/home-lot-map.svg",
+       "raw": 4216,
+       "gz": 1425,
+       "status": 200
+      },
+      {
+       "path": "/home.css",
+       "raw": 4533,
+       "gz": 1265,
+       "status": 200
+      },
+      {
+       "path": "/core/profile.js",
+       "raw": 2412,
+       "gz": 903,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "132-193 B /estimate/app.css",
+      "132-186 B /home.css",
+      "132-187 - /assets/home-lot-map.svg",
+      "138-207 - /estimate/address-suggest.js",
+      "138-212 - /core/property-identity.js",
+      "219-298 - /estimate/unit-adapter.js",
+      "219-295 - /core/geometry.js",
+      "219-319 - /core/parcel.js",
+      "219-296 - /core/providers/util.js",
+      "219-310 - /core/providers/la-assessor.js",
+      "297-345 - /core/provenance.js",
+      "311-369 - /core/data/parcel-services.js",
+      "320-363 - /core/profile.js",
+      "371-434 - /core/site-counts.js"
+     ]
+    },
+    "estimate": {
+     "name": "Estimator, start screen",
+     "median": {
+      "fcp": 252,
+      "lcp": 252,
+      "dcl": 546,
+      "load": 595,
+      "ready": 545,
+      "cls": 0,
+      "longTasks": 0,
+      "longest": 0,
+      "tbt": 0,
+      "thirdWaitMs": 0,
+      "requests": 67,
+      "localFiles": 67,
+      "localRaw": 1362521,
+      "localGz": 432290,
+      "thirdRequests": 0,
+      "duplicates": 0,
+      "htmlRaw": 12459,
+      "htmlGz": 4182,
+      "jsRaw": 1297739,
+      "jsGz": 414604,
+      "cssRaw": 52323,
+      "cssGz": 13504,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "interactMs": 13,
+      "heapMB": 2.1,
+      "nodes": 315,
+      "scriptMs": 23,
+      "styleLayoutMs": 18,
+      "taskMs": 86,
+      "trace": {
+       "parseHtml": 4,
+       "style": 5,
+       "layout": 16,
+       "evaluateScript": 7,
+       "compileScript": 0,
+       "compileModule": 1,
+       "parseCss": 1,
+       "evaluateModule": 20
+      }
+     },
+     "files": [
+      {
+       "path": "/estimate/app.js",
+       "raw": 179243,
+       "gz": 54005,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.js",
+       "raw": 133097,
+       "gz": 41471,
+       "status": 200
+      },
+      {
+       "path": "/core/property-profile.js",
+       "raw": 77551,
+       "gz": 23316,
+       "status": 200
+      },
+      {
+       "path": "/core/parcel.js",
+       "raw": 63379,
+       "gz": 19501,
+       "status": 200
+      },
+      {
+       "path": "/core/yard.js",
+       "raw": 41058,
+       "gz": 13404,
+       "status": 200
+      },
+      {
+       "path": "/core/legal-income.js",
+       "raw": 40296,
+       "gz": 12518,
+       "status": 200
+      },
+      {
+       "path": "/core/revenue.js",
+       "raw": 43320,
+       "gz": 12386,
+       "status": 200
+      },
+      {
+       "path": "/core/property-identity.js",
+       "raw": 38603,
+       "gz": 12097,
+       "status": 200
+      },
+      {
+       "path": "/core/data/parcel-services.js",
+       "raw": 53856,
+       "gz": 11827,
+       "status": 200
+      },
+      {
+       "path": "/core/data/categories.js",
+       "raw": 60061,
+       "gz": 10878,
+       "status": 200
+      },
+      {
+       "path": "/estimate/county-path.js",
+       "raw": 32575,
+       "gz": 10617,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/la-assessor.js",
+       "raw": 29538,
+       "gz": 9523,
+       "status": 200
+      },
+      {
+       "path": "/estimate/address-suggest.js",
+       "raw": 24761,
+       "gz": 8677,
+       "status": 200
+      },
+      {
+       "path": "/estimate/app.css",
+       "raw": 35585,
+       "gz": 8616,
+       "status": 200
+      },
+      {
+       "path": "/core/feasibility.js",
+       "raw": 26648,
+       "gz": 8411,
+       "status": 200
+      },
+      {
+       "path": "/core/data/jurisdictions.js",
+       "raw": 25440,
+       "gz": 7526,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/overture-buildings.js",
+       "raw": 20081,
+       "gz": 7441,
+       "status": 200
+      },
+      {
+       "path": "/core/opportunities.js",
+       "raw": 23191,
+       "gz": 7358,
+       "status": 200
+      },
+      {
+       "path": "/estimate/questions.js",
+       "raw": 21425,
+       "gz": 6956,
+       "status": 200
+      },
+      {
+       "path": "/core/driveway.js",
+       "raw": 18147,
+       "gz": 6568,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/parcel-registry.js",
+       "raw": 18882,
+       "gz": 6499,
+       "status": 200
+      },
+      {
+       "path": "/core/aerial.js",
+       "raw": 16585,
+       "gz": 6344,
+       "status": 200
+      },
+      {
+       "path": "/core/handoff-summary.js",
+       "raw": 16210,
+       "gz": 5710,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/naip-aerial.js",
+       "raw": 15235,
+       "gz": 5627,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/pmtiles.js",
+       "raw": 15106,
+       "gz": 5570,
+       "status": 200
+      },
+      {
+       "path": "/core/lot-estimate.js",
+       "raw": 14684,
+       "gz": 5317,
+       "status": 200
+      },
+      {
+       "path": "/core/optimizer.js",
+       "raw": 15024,
+       "gz": 4923,
+       "status": 200
+      },
+      {
+       "path": "/core/measure.js",
+       "raw": 13432,
+       "gz": 4744,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/overture-roads.js",
+       "raw": 12421,
+       "gz": 4658,
+       "status": 200
+      },
+      {
+       "path": "/estimate/index.html",
+       "raw": 12459,
+       "gz": 4182,
+       "status": 200
+      },
+      {
+       "path": "/core/roof.js",
+       "raw": 10500,
+       "gz": 4141,
+       "status": 200
+      },
+      {
+       "path": "/core/regulatory.js",
+       "raw": 11558,
+       "gz": 3940,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/photon-address.js",
+       "raw": 8996,
+       "gz": 3914,
+       "status": 200
+      },
+      {
+       "path": "/core/handover.js",
+       "raw": 10361,
+       "gz": 3817,
+       "status": 200
+      },
+      {
+       "path": "/estimate/unit-adapter.js",
+       "raw": 10627,
+       "gz": 3794,
+       "status": 200
+      },
+      {
+       "path": "/core/usable-yard.js",
+       "raw": 9065,
+       "gz": 3614,
+       "status": 200
+      },
+      {
+       "path": "/core/identity-profile.js",
+       "raw": 9855,
+       "gz": 3489,
+       "status": 200
+      },
+      {
+       "path": "/core/data/assumptions.js",
+       "raw": 10660,
+       "gz": 3290,
+       "status": 200
+      },
+      {
+       "path": "/core/transit.js",
+       "raw": 7545,
+       "gz": 3113,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.css",
+       "raw": 10680,
+       "gz": 2999,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/browser.js",
+       "raw": 7054,
+       "gz": 2929,
+       "status": 200
+      },
+      {
+       "path": "/estimate/context-map.js",
+       "raw": 6870,
+       "gz": 2767,
+       "status": 200
+      },
+      {
+       "path": "/core/geometry.js",
+       "raw": 6712,
+       "gz": 2739,
+       "status": 200
+      },
+      {
+       "path": "/core/url-switches.js",
+       "raw": 6676,
+       "gz": 2649,
+       "status": 200
+      },
+      {
+       "path": "/core/commercial-prices.js",
+       "raw": 6170,
+       "gz": 2560,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/lariac-buildings.js",
+       "raw": 5419,
+       "gz": 2462,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/county-lookup.js",
+       "raw": 6204,
+       "gz": 2409,
+       "status": 200
+      },
+      {
+       "path": "/core/site-links.js",
+       "raw": 5993,
+       "gz": 2359,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/core/data/platform-fees.js",
+       "raw": 10111,
+       "gz": 2213,
+       "status": 200
+      },
+      {
+       "path": "/core/lease-prices.js",
+       "raw": 5093,
+       "gz": 2106,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/registry.js",
+       "raw": 5540,
+       "gz": 2015,
+       "status": 200
+      },
+      {
+       "path": "/core/sourced-prices.js",
+       "raw": 4727,
+       "gz": 1999,
+       "status": 200
+      },
+      {
+       "path": "/estimate/questions.css",
+       "raw": 6058,
+       "gz": 1889,
+       "status": 200
+      },
+      {
+       "path": "/core/building-size.js",
+       "raw": 4334,
+       "gz": 1877,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/la-cams-address.js",
+       "raw": 3977,
+       "gz": 1749,
+       "status": 200
+      },
+      {
+       "path": "/core/provenance.js",
+       "raw": 4782,
+       "gz": 1746,
+       "status": 200
+      },
+      {
+       "path": "/core/providers/util.js",
+       "raw": 4003,
+       "gz": 1726,
+       "status": 200
+      },
+      {
+       "path": "/core/street-ref.js",
+       "raw": 3873,
+       "gz": 1572,
+       "status": 200
+      },
+      {
+       "path": "/core/place-check.js",
+       "raw": 3422,
+       "gz": 1510,
+       "status": 200
+      },
+      {
+       "path": "/core/listing-status.js",
+       "raw": 3282,
+       "gz": 1420,
+       "status": 200
+      },
+      {
+       "path": "/core/building-kind.js",
+       "raw": 1927,
+       "gz": 907,
+       "status": 200
+      },
+      {
+       "path": "/core/profile.js",
+       "raw": 2412,
+       "gz": 903,
+       "status": 200
+      },
+      {
+       "path": "/core/data/hud-fmr-la.js",
+       "raw": 1576,
+       "gz": 877,
+       "status": 200
+      },
+      {
+       "path": "/core/price-coverage.js",
+       "raw": 1299,
+       "gz": 700,
+       "status": 200
+      },
+      {
+       "path": "/core/data/scenarios.js",
+       "raw": 1428,
+       "gz": 623,
+       "status": 200
+      },
+      {
+       "path": "/core/price-inputs.js",
+       "raw": 1139,
+       "gz": 571,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "135-380 B /estimate/app.css",
+      "136-195 - /core/data/scenarios.js",
+      "136-229 B /estimate/lot-map.css",
+      "136-257 - /core/handover.js",
+      "136-419 - /core/feasibility.js",
+      "136-480 - /core/legal-income.js",
+      "136-217 - /core/url-switches.js",
+      "136-220 - /core/place-check.js",
+      "136-237 - /core/sourced-prices.js",
+      "136-358 - /core/handoff-summary.js",
+      "136-207 - /core/listing-status.js",
+      "136-376 - /core/optimizer.js",
+      "136-416 - /core/opportunities.js",
+      "136-523 - /core/parcel.js",
+      "136-218 - /core/profile.js",
+      "136-275 - /core/provenance.js",
+      "136-285 - /core/site-counts.js",
+      "136-496 - /core/revenue.js",
+      "136-531 - /core/property-profile.js",
+      "136-299 - /estimate/context-map.js",
+      "136-455 - /estimate/address-suggest.js",
+      "136-488 - /estimate/county-path.js",
+      "136-236 - /core/building-kind.js",
+      "136-307 - /core/building-size.js",
+      "136-364 - /estimate/unit-adapter.js",
+      "136-438 - /estimate/questions.js",
+      "136-439 - /core/aerial.js",
+      "136-562 - /estimate/lot-map.js",
+      "136-311 - /core/data/platform-fees.js",
+      "136-367 - /core/data/assumptions.js",
+      "136-490 - /core/data/categories.js",
+      "136-492 - /core/data/parcel-services.js",
+      "136-442 - /core/driveway.js",
+      "137-314 - /core/geometry.js",
+      "137-412 - /core/lot-estimate.js",
+      "137-414 - /core/measure.js",
+      "137-318 - /core/providers/browser.js",
+      "137-319 - /core/providers/county-lookup.js",
+      "137-415 - /core/providers/naip-aerial.js",
+      "137-321 - /core/providers/util.js",
+      "137-332 - /core/site-links.js",
+      "137-382 - /core/regulatory.js",
+      "137-384 - /core/roof.js",
+      "137-333 - /core/street-ref.js",
+      "137-385 - /core/transit.js",
+      "137-387 - /core/usable-yard.js",
+      "137-341 - /core/providers/la-cams-address.js",
+      "137-468 - /core/data/jurisdictions.js",
+      "137-483 - /core/providers/la-assessor.js",
+      "137-503 - /core/yard.js",
+      "137-343 - /core/providers/lariac-buildings.js",
+      "137-428 - /core/providers/overture-roads.js",
+      "137-452 - /core/providers/overture-buildings.js",
+      "137-350 - /core/providers/registry.js",
+      "137-397 - /core/providers/photon-address.js",
+      "137-453 - /core/providers/parcel-registry.js",
+      "137-356 - /core/lease-prices.js",
+      "137-400 - /core/identity-profile.js",
+      "137-430 - /core/providers/pmtiles.js",
+      "137-505 - /core/property-identity.js",
+      "137-293 - /core/data/hud-fmr-la.js",
+      "137-295 - /core/price-coverage.js",
+      "137-357 - /core/commercial-prices.js",
+      "137-296 - /core/price-inputs.js",
+      "138-574 - /estimate/app.js",
+      "594-650 - /estimate/questions.css"
+     ]
+    },
+    "estimate-flow": {
+     "name": "Estimator, address lookup",
+     "median": {
+      "fcp": 352,
+      "lcp": 352,
+      "dcl": 568,
+      "load": 632,
+      "ready": 567,
+      "cls": 0,
+      "longTasks": 1,
+      "longest": 60,
+      "tbt": 10,
+      "thirdWaitMs": 6697,
+      "factsMs": 2388,
+      "settledMs": 5289,
+      "mapMs": 2127,
+      "interactMs": 95,
+      "requests": 10,
+      "localFiles": 0,
+      "localRaw": 0,
+      "localGz": 0,
+      "thirdRequests": 10,
+      "duplicates": 0,
+      "htmlRaw": 0,
+      "htmlGz": 0,
+      "jsRaw": 0,
+      "jsGz": 0,
+      "cssRaw": 0,
+      "cssGz": 0,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "heapMB": 4.9,
+      "nodes": 7608,
+      "scriptMs": 88,
+      "styleLayoutMs": 129,
+      "taskMs": 727,
+      "trace": {
+       "parseHtml": 29,
+       "style": 70,
+       "layout": 121,
+       "evaluateScript": 16,
+       "compileScript": 0,
+       "parseCss": 1,
+       "compileModule": 1,
+       "evaluateModule": 30
+      }
+     },
+     "files": [],
+     "thirdHosts": [
+      {
+       "host": "public.gis.lacounty.gov",
+       "requests": 4
+      },
+      {
+       "host": "overpass-api.de",
+       "requests": 1
+      },
+      {
+       "host": "stac.overturemaps.org",
+       "requests": 1
+      },
+      {
+       "host": "planetarycomputer.microsoft.com",
+       "requests": 2
+      },
+      {
+       "host": "imagery.nationalmap.gov",
+       "requests": 1
+      },
+      {
+       "host": "overpass.kumi.systems",
+       "requests": 1
+      }
+     ],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "142-408 B /estimate/app.css",
+      "142-247 B /estimate/lot-map.css",
+      "143-204 - /core/data/scenarios.js",
+      "143-254 - /core/handover.js",
+      "143-427 - /core/feasibility.js",
+      "143-488 - /core/legal-income.js",
+      "143-225 - /core/url-switches.js",
+      "143-226 - /core/place-check.js",
+      "143-215 - /core/listing-status.js",
+      "143-230 - /core/sourced-prices.js",
+      "143-361 - /core/handoff-summary.js",
+      "143-409 - /core/opportunities.js",
+      "143-367 - /core/optimizer.js",
+      "143-530 - /core/parcel.js",
+      "143-219 - /core/profile.js",
+      "143-306 - /core/provenance.js",
+      "143-507 - /core/revenue.js",
+      "143-541 - /core/property-profile.js",
+      "143-309 - /core/site-counts.js",
+      "143-312 - /estimate/context-map.js",
+      "143-377 - /estimate/unit-adapter.js",
+      "143-448 - /estimate/questions.js",
+      "143-467 - /estimate/address-suggest.js",
+      "143-498 - /estimate/county-path.js",
+      "143-571 - /estimate/lot-map.js",
+      "143-250 - /core/building-kind.js",
+      "143-319 - /core/building-size.js",
+      "143-449 - /core/aerial.js",
+      "143-379 - /core/data/assumptions.js",
+      "143-500 - /core/data/categories.js",
+      "143-324 - /core/data/platform-fees.js",
+      "143-453 - /core/driveway.js",
+      "143-502 - /core/data/parcel-services.js",
+      "144-328 - /core/geometry.js",
+      "144-425 - /core/lot-estimate.js",
+      "144-426 - /core/measure.js",
+      "144-332 - /core/providers/browser.js",
+      "144-333 - /core/providers/county-lookup.js",
+      "144-428 - /core/providers/naip-aerial.js",
+      "144-336 - /core/providers/util.js",
+      "144-339 - /core/site-links.js",
+      "144-341 - /core/street-ref.js",
+      "144-390 - /core/regulatory.js",
+      "144-391 - /core/roof.js",
+      "144-392 - /core/transit.js",
+      "144-393 - /core/usable-yard.js",
+      "144-511 - /core/yard.js",
+      "144-348 - /core/providers/la-cams-address.js",
+      "144-349 - /core/providers/lariac-buildings.js",
+      "144-458 - /core/providers/overture-buildings.js",
+      "144-475 - /core/data/jurisdictions.js",
+      "144-491 - /core/providers/la-assessor.js",
+      "144-434 - /core/providers/overture-roads.js",
+      "144-355 - /core/providers/registry.js",
+      "144-402 - /core/providers/photon-address.js",
+      "144-436 - /core/providers/pmtiles.js",
+      "144-460 - /core/providers/parcel-registry.js",
+      "144-512 - /core/property-identity.js",
+      "144-360 - /core/lease-prices.js",
+      "144-406 - /core/identity-profile.js",
+      "144-295 - /core/data/hud-fmr-la.js",
+      "144-297 - /core/price-coverage.js",
+      "144-298 - /core/price-inputs.js",
+      "144-362 - /core/commercial-prices.js",
+      "145-583 - /estimate/app.js",
+      "604-658 - /estimate/questions.css"
+     ]
+    },
+    "host-out": {
+     "name": "Host Console, signed out",
+     "median": {
+      "fcp": 368,
+      "lcp": 392,
+      "dcl": 368,
+      "load": 369,
+      "ready": 368,
+      "cls": 0,
+      "longTasks": 0,
+      "longest": 0,
+      "tbt": 0,
+      "thirdWaitMs": 204,
+      "requests": 7,
+      "localFiles": 6,
+      "localRaw": 317669,
+      "localGz": 93004,
+      "thirdRequests": 1,
+      "duplicates": 0,
+      "htmlRaw": 281279,
+      "htmlGz": 81829,
+      "jsRaw": 6382,
+      "jsGz": 3105,
+      "cssRaw": 30008,
+      "cssGz": 8070,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "interactMs": 6,
+      "heapMB": 1.6,
+      "nodes": 108,
+      "scriptMs": 12,
+      "styleLayoutMs": 27,
+      "taskMs": 75,
+      "trace": {
+       "parseHtml": 17,
+       "style": 3,
+       "layout": 14,
+       "evaluateScript": 17,
+       "compileScript": 4,
+       "parseCss": 0,
+       "compileModule": 0,
+       "evaluateModule": 0
+      }
+     },
+     "files": [
+      {
+       "path": "/host/index.html",
+       "raw": 281279,
+       "gz": 81829,
+       "status": 200
+      },
+      {
+       "path": "/host/add-property.css",
+       "raw": 16091,
+       "gz": 4045,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.css",
+       "raw": 10680,
+       "gz": 2999,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/host/setup-guide.css",
+       "raw": 3237,
+       "gz": 1026,
+       "status": 200
+      },
+      {
+       "path": "/host/auth-urls.js",
+       "raw": 1682,
+       "gz": 873,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [
+      {
+       "host": "cdn.jsdelivr.net",
+       "requests": 1
+      }
+     ],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "213-436 B https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js",
+      "213-272 B /host/auth-urls.js",
+      "222-280 B /estimate/lot-map.css",
+      "222-276 B /host/setup-guide.css",
+      "222-282 B /host/add-property.css",
+      "467-519 - /core/site-counts.js"
+     ]
+    },
+    "host-in": {
+     "name": "Host Console, signed in",
+     "median": {
+      "fcp": 456,
+      "lcp": 1512,
+      "dcl": 441,
+      "load": 441,
+      "ready": 1472,
+      "cls": 0,
+      "longTasks": 1,
+      "longest": 54,
+      "tbt": 0,
+      "thirdWaitMs": 574,
+      "requests": 30,
+      "localFiles": 18,
+      "localRaw": 470447,
+      "localGz": 143427,
+      "thirdRequests": 12,
+      "duplicates": 0,
+      "htmlRaw": 281279,
+      "htmlGz": 81829,
+      "jsRaw": 159160,
+      "jsGz": 53528,
+      "cssRaw": 30008,
+      "cssGz": 8070,
+      "imgRaw": 0,
+      "imgGz": 0,
+      "interactMs": 58,
+      "heapMB": 1.8,
+      "nodes": 985,
+      "scriptMs": 82,
+      "styleLayoutMs": 98,
+      "taskMs": 321,
+      "trace": {
+       "parseHtml": 92,
+       "style": 5,
+       "layout": 25,
+       "evaluateScript": 21,
+       "compileScript": 4,
+       "parseCss": 0,
+       "compileModule": 0,
+       "evaluateModule": 0
+      }
+     },
+     "files": [
+      {
+       "path": "/host/index.html",
+       "raw": 281279,
+       "gz": 81829,
+       "status": 200
+      },
+      {
+       "path": "/core/owner-ops.js",
+       "raw": 25179,
+       "gz": 8233,
+       "status": 200
+      },
+      {
+       "path": "/host/photos.js",
+       "raw": 21103,
+       "gz": 7256,
+       "status": 200
+      },
+      {
+       "path": "/core/advisor.js",
+       "raw": 21608,
+       "gz": 7006,
+       "status": 200
+      },
+      {
+       "path": "/core/photo-tags.js",
+       "raw": 16199,
+       "gz": 5276,
+       "status": 200
+      },
+      {
+       "path": "/core/value-cards.js",
+       "raw": 13167,
+       "gz": 4581,
+       "status": 200
+      },
+      {
+       "path": "/host/add-property.css",
+       "raw": 16091,
+       "gz": 4045,
+       "status": 200
+      },
+      {
+       "path": "/core/data/channel-capabilities.js",
+       "raw": 17157,
+       "gz": 3984,
+       "status": 200
+      },
+      {
+       "path": "/core/listing-kit.js",
+       "raw": 9999,
+       "gz": 3782,
+       "status": 200
+      },
+      {
+       "path": "/estimate/lot-map.css",
+       "raw": 10680,
+       "gz": 2999,
+       "status": 200
+      },
+      {
+       "path": "/core/geometry.js",
+       "raw": 6712,
+       "gz": 2739,
+       "status": 200
+      },
+      {
+       "path": "/core/site-counts.js",
+       "raw": 4700,
+       "gz": 2232,
+       "status": 200
+      },
+      {
+       "path": "/core/data/site-help.js",
+       "raw": 7597,
+       "gz": 2055,
+       "status": 200
+      },
+      {
+       "path": "/core/photo-measure.js",
+       "raw": 4516,
+       "gz": 1997,
+       "status": 200
+      },
+      {
+       "path": "/host/setup-guide.js",
+       "raw": 4943,
+       "gz": 1866,
+       "status": 200
+      },
+      {
+       "path": "/core/setup-plan.js",
+       "raw": 4598,
+       "gz": 1648,
+       "status": 200
+      },
+      {
+       "path": "/host/setup-guide.css",
+       "raw": 3237,
+       "gz": 1026,
+       "status": 200
+      },
+      {
+       "path": "/host/auth-urls.js",
+       "raw": 1682,
+       "gz": 873,
+       "status": 200
+      }
+     ],
+     "thirdHosts": [
+      {
+       "host": "cdn.jsdelivr.net",
+       "requests": 1
+      },
+      {
+       "host": "hnzcwfvxpfsyjpbebevp.supabase.co",
+       "requests": 11
+      }
+     ],
+     "duplicateUrls": [],
+     "unmocked": [],
+     "errors": [],
+     "waterfall": [
+      "167-390 B https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js",
+      "167-221 B /host/auth-urls.js",
+      "184-241 B /estimate/lot-map.css",
+      "184-245 B /host/add-property.css",
+      "184-246 B /host/setup-guide.css",
+      "416-482 - /core/site-counts.js",
+      "439-858 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/profiles?select=id%2C+full_name&id=eq.u-1",
+      "439-830 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/properties?select=id%2C+title%2C+address%2C+city%2C",
+      "439-830 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/spaces?select=id%2C+property_id%2C+parent_space_id%",
+      "439-832 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/channel_listings?select=id%2C+space_id%2C+channel%2",
+      "439-832 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/calendar_imports?select=id%2C+space_id%2C+channel%2",
+      "439-833 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/calendar_feeds?select=id%2C+space_id%2C+for_channel",
+      "439-835 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/booking_holds?select=id%2C+space_id%2C+channel%2C+g",
+      "439-835 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/booking_alerts?select=id%2C+space_id%2C+kind%2C+cha",
+      "439-856 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/reservations?select=id%2C+space_id%2C+channel%2C+ki",
+      "439-838 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/conflicts?select=id%2C+space_id%2C+detected_at%2C+a",
+      "439-839 - https://hnzcwfvxpfsyjpbebevp.supabase.co/rest/v1/earnings_ledger?select=id%2C+period%2C+gross_cents%",
+      "890-1271 - /core/advisor.js",
+      "890-1292 - /core/data/channel-capabilities.js",
+      "890-1293 - /core/listing-kit.js",
+      "890-1282 - /core/data/site-help.js",
+      "890-1283 - /core/setup-plan.js",
+      "891-1284 - /host/setup-guide.js",
+      "891-1300 - /core/photo-tags.js",
+      "891-1301 - /core/value-cards.js",
+      "891-1303 - /host/photos.js",
+      "891-1290 - /core/geometry.js",
+      "891-1306 - /core/owner-ops.js",
+      "1304-1357 - /core/photo-measure.js"
+     ]
+    }
+   }
+  }
+ },
+ "load": {
+  "cores": 8,
+  "min": 13,
+  "max": 31
+ }
+}

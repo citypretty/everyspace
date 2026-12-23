@@ -295,8 +295,12 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   await ensureOpen(page, 'as-pool');
   assert.match(await text(page, 'details[data-dk="as-pool"]'), /Price per hour.*Default assumption.*Default assumption — not from local data/);
   assert.equal(await page.locator('table[data-assumptions="pool"] tbody tr').count(), 12);
+  const NIGHTLY_NOTE = "This nightly rate is a built-in starting estimate. It isn't based on local rate data. Enter your own rate or the rate for a comparable property.";
+  const priceRow = (id) => `table[data-assumptions="${id}"] tr[data-input="priceCents"]`;
   await ensureOpen(page, 'as-private_room');
-  assert.match(await text(page, 'table[data-assumptions="private_room"] tr[data-input="priceCents"]'), /No licensed local nightly-rate data is on file: this is a built-in starting number, not data/, 'a built-in nightly price says it is not data');
+  assert.ok((await text(page, priceRow('private_room'))).includes(NIGHTLY_NOTE), 'a built-in nightly price carries the full note');
+  assert.equal((await text(page, 'details[data-dk="as-pool"] tr[data-input="priceCents"]')).includes('Replace it with your own number if you know it'), true, 'a non-nightly default keeps its old wording');
+  assert.equal((await text(page, 'details[data-dk="as-pool"] tr[data-input="priceCents"]')).includes('nightly'), false, 'no "nightly" on an hourly price');
   assert.match(await text(page, '[data-opp-card="pool"]'), /Local rules not checked — confirm with your city/);
   assert.match(await text(page, '[data-opp-card="pool"] [data-confidence]'), /^How sure we are: low\. Price and bookings are default assumptions, not from local data/);
   assert.match(await text(page, '#h-incl'), /Included in this total/);
@@ -389,9 +393,11 @@ await scenario('editing: owner correction, answers, price override and investmen
   ov.private_room = { priceCents: 15000 };
   await page.waitForFunction(() => [...document.querySelectorAll('[data-assumptions="private_room"] tr[data-input="priceCents"] .chip')].some((c) => c.textContent === 'You confirmed'));
   await assertMatchesCore(page, corePipeline(p, { overrides: ov }), 'after price override');
+  assert.equal((await text(page, '[data-assumptions="private_room"] tr[data-input="priceCents"]')).includes('built-in starting estimate'), false, 'the note is gone once the owner enters a price');
   await page.click('#ei-reset-private_room-priceCents');
   delete ov.private_room;
   await page.waitForFunction(() => ![...document.querySelectorAll('[data-assumptions="private_room"] tr[data-input="priceCents"] .chip')].some((c) => c.textContent === 'You confirmed'));
+  assert.ok((await text(page, '[data-assumptions="private_room"] tr[data-input="priceCents"]')).includes("This nightly rate is a built-in starting estimate. It isn't based on local rate data. Enter your own rate or the rate for a comparable property."), 'the note is back after the owner resets the price');
   await assertMatchesCore(page, corePipeline(p, { overrides: ov }), 'after reset');
   // 3b. a cleaning cost with no booking count: the monthly breakdown says it is not included and why, never "−$0" (review 2026-12-19)
   await page.click('#ei-edit-private_room-cleaningCentsPerBooking');
@@ -1006,6 +1012,17 @@ await scenario('listed asking prices: switch ON shows a labelled listed price fo
   await shoot(page, 'on');
 }));
 
+await scenario('listed asking prices: a price taken from listed asking prices replaces the built-in default and does not carry the built-in note', withCounty({}, async (page, rec) => {
+  serveFictionalAsking = true;
+  await page.goto(`${ORIGIN}/estimate/?listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
+  await toEarn(page); await settled(page);
+  await page.evaluate(() => document.querySelectorAll('#view-earn details').forEach((d) => { d.open = true; }));
+  const rows = await page.locator('table[data-assumptions] tr[data-input="priceCents"]').evaluateAll((rs) => rs.map((r) => r.textContent.replace(/\s+/g, ' ')));
+  const sourced = rows.filter((r) => /Inside Airbnb/.test(r));
+  assert.ok(sourced.length >= 1, `at least one price row is a sourced listed price (rows: ${rows.length})`);
+  for (const r of sourced) assert.equal(r.includes('built-in starting estimate'), false, 'a sourced price does not carry the built-in note');
+}));
+
 await scenario('listed asking prices: the DEFAULT page (no switches) asks for no aggregate file and shows no listed-price or Inside Airbnb price wording; its own planning defaults stand', withCounty({}, async (page, rec) => {
   serveFictionalAsking = true; // even if it were served, the default page must not ask for it
   requestedPaths.length = 0;
@@ -1019,6 +1036,7 @@ await scenario('listed asking prices: the DEFAULT page (no switches) asks for no
   assert.doesNotMatch(all, /Inside Airbnb|insideairbnb|listed asking price|What comparable listings ask/i, 'no Inside Airbnb text anywhere on the page, footer included');
   const earn = await page.evaluate(() => document.querySelector('main')?.innerText ?? '');
   assert.match(earn, /default assumption|planning default/i, 'prices are the page\'s own labelled defaults');
+  assert.ok((await page.evaluate(() => document.body.textContent)).includes("This nightly rate is a built-in starting estimate. It isn't based on local rate data. Enter your own rate or the rate for a comparable property."), 'the default page also says a built-in nightly price is not based on local data');
   assert.equal(await page.locator('[data-price-kind="listed"]').count(), 0);
 }));
 

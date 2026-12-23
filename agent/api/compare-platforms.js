@@ -31,7 +31,7 @@ export const comparePlatforms = {
         } else if (f.source) {
           facts[out] = { value: f.value, status: 'verified' };
           verified++;
-          sources.set(f.source, { name: `${c.name} own page`, url: f.source, retrieved: f.retrieved });
+          sources.set(f.source, { id: f.source, title: `${c.name} own page`, url: f.source, license: 'unclear', fetched_at: f.retrieved ?? null });
         } else {
           facts[out] = { value: f.value, status: 'assumed' };
           assumed++;
@@ -39,16 +39,17 @@ export const comparePlatforms = {
       }
       return { platform: key, name: c.name, ...facts, calendar_link: connectLevel(key), summary: connectSentence(key) };
     });
-    const dates = [...sources.values()].map((s) => s.retrieved).filter(Boolean).sort();
+    const dates = [...sources.values()].map((s) => s.fetched_at).filter(Boolean).sort();
     return envelope({
       now, value,
-      status: verified ? 'verified' : assumed ? 'assumed' : 'unavailable',
+      status: verified === asked ? 'verified' : verified + assumed ? 'assumed' : 'unavailable',
       scope: 'Calendar links and software access for the named rental sites only. No fees, prices, demand or local rules.',
       data_as_of: dates[0] ?? null,
       sources: [...sources.values()],
-      confidence: asked ? Math.round((verified / asked) * 100) / 100 : null,
+      confidence: verified === asked ? 'high' : verified * 2 >= asked ? 'medium' : 'low',
       missing_inputs: missing,
       warnings: [
+        `${verified} of ${asked} facts confirmed on the site's own page.`,
         'Facts were read on the date shown in sources and may have changed since.',
         ...(missing.length ? ['Some facts are unconfirmed (null). Unconfirmed does not mean "no".'] : []),
       ],

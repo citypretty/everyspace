@@ -458,7 +458,7 @@
       "post": {
         "operationId": "block_dates_dry_run",
         "summary": "Preview blocking dates (changes nothing)",
-        "description": "DRY RUN ONLY: shows what blocking dates WOULD do and returns a summary to show the user. It never blocks, writes or sends anything, and there is no tool here that does. end_date is exclusive.",
+        "description": "DRY RUN ONLY: shows what blocking dates WOULD do and returns a summary to show the user. It never blocks, writes or sends anything, and there is no tool here that does. end_date is exclusive. An idempotency_key can be replayed for the last 200 previews; an older one is refused as expired, so use a new key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -586,7 +586,28 @@
             ]
           },
           "scope": {
-            "type": "string"
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "description",
+              "bbox"
+            ],
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "bbox": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
           },
           "generated_at": {
             "type": "string"
@@ -603,21 +624,26 @@
               "type": "object",
               "additionalProperties": false,
               "required": [
-                "name",
+                "id",
+                "title",
                 "url",
-                "retrieved"
+                "license",
+                "fetched_at"
               ],
               "properties": {
-                "name": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
                   "type": "string"
                 },
                 "url": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
+                  "type": "string"
                 },
-                "retrieved": {
+                "license": {
+                  "type": "string"
+                },
+                "fetched_at": {
                   "type": [
                     "string",
                     "null"
@@ -633,12 +659,12 @@
             }
           },
           "confidence": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 1
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
           },
           "uncertainty": {
             "type": "object",

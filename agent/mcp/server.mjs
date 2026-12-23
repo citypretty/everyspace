@@ -19,29 +19,33 @@ const toolList = () => TOOLS.map((t) => ({
 }));
 
 const ok = (id, result) => ({ jsonrpc: '2.0', id, result });
-const err = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { code, message, ...(data ? { data } : {}) } });
+// id null means it could not be read: the MCP schema wants no id at all then.
+const err = (id, code, message, data) => ({ jsonrpc: '2.0', ...(id === null ? {} : { id }), error: { code, message, ...(data ? { data } : {}) } });
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** @returns {(line: string) => object|null} one message in, one reply out (null: no reply) */
 export function createHandler() {
   const store = createStore();
-  return function handle(line) {
+  function handle(line) {
     let msg;
     try { msg = JSON.parse(line); } catch { return err(null, -32700, 'Parse error'); }
     if (!isObject(msg) || msg.jsonrpc !== '2.0') return err(null, -32600, 'Invalid request');
     if (typeof msg.method !== 'string') return 'result' in msg || 'error' in msg ? null : err(null, -32600, 'Invalid request');
     if (!('id' in msg)) return null; // notification
     const { id, method } = msg;
-    if (typeof id !== 'string' && typeof id !== 'number') return err(null, -32600, 'Invalid request id');
+    if (typeof id !== 'string' && !Number.isInteger(id)) return err(null, -32600, 'Invalid request id');
     const params = msg.params ?? {};
     if (!isObject(params)) return err(id, -32602, 'params must be an object');
 
     const version = isObject(params._meta) ? params._meta[`${META}protocolVersion`] : undefined;
     const modern = version !== undefined;
+    if (modern && typeof version !== 'string') return err(id, -32602, 'protocolVersion must be a string');
     if (modern && version !== MODERN) {
-      return err(id, -32022, 'Unsupported protocol version', { supported: [MODERN, ...LEGACY], requested: String(version).slice(0, 40) });
+      return err(id, -32022, 'Unsupported protocol version', { supported: [MODERN, ...LEGACY], requested: version.slice(0, 40) });
     }
-    const done = (result) => ok(id, modern ? { resultType: 'complete', ...result } : result);
+    if (method === 'server/discover' && !modern) return err(id, -32602, '_meta with protocolVersion and clientCapabilities is required');
+    if (modern && !isObject(params._meta[`${META}clientCapabilities`])) return err(id, -32602, 'clientCapabilities is required');
+    const done = (result) => ok(id, modern ? { resultType: 'complete', ...result, _meta: { [`${META}serverInfo`]: SERVER_INFO } } : result);
 
     switch (method) {
       case 'initialize': {
@@ -51,21 +55,22 @@ export function createHandler() {
           capabilities: { tools: {} }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS,
         });
       }
-      case 'ping': return done({});
+      case 'ping': return modern ? err(id, -32601, 'Method not found') : done({}); // removed in 2026-07-28
       case 'server/discover':
-        return ok(id, {
-          resultType: 'complete', supportedVersions: [MODERN], capabilities: { tools: {} }, instructions: INSTRUCTIONS,
-          ttlMs: 3600000, cacheScope: 'public', _meta: { [`${META}serverInfo`]: SERVER_INFO },
-        });
+        return done({ supportedVersions: [MODERN], capabilities: { tools: {} }, instructions: INSTRUCTIONS, ttlMs: 3600000, cacheScope: 'public' });
       case 'tools/list': return done({ tools: toolList(), ...(modern ? { ttlMs: 3600000, cacheScope: 'public' } : {}) });
       case 'tools/call': {
         if (typeof params.name !== 'string') return err(id, -32602, 'name is required');
         const answer = callTool(params.name, params.arguments ?? {}, { store });
-        if (!answer) return err(id, -32602, `Unknown tool: ${params.name.slice(0, 64)}`);
+        if (!answer) return err(id, -32602, 'Unknown tool');
         return done({ content: [{ type: 'text', text: JSON.stringify(answer) }], structuredContent: answer, isError: answer.error !== null });
       }
       default: return err(id, -32601, 'Method not found');
     }
+  }
+  // Last line of defence: no message may stop the server.
+  return (line) => {
+    try { return handle(line); } catch { return err(null, -32603, 'Internal error'); }
   };
 }
 
@@ -76,6 +81,16 @@ export function serve(input = process.stdin, output = process.stdout) {
   let parts = [];
   let size = 0;
   let skipping = false;
+  const flush = () => {
+    if (!skipping) {
+      const line = Buffer.concat(parts).toString('utf8').trim();
+      if (line) send(handle(line));
+    }
+    parts = [];
+    size = 0;
+    skipping = false;
+  };
+  input.on('end', flush); // a last line without a newline
   input.on('data', (chunk) => {
     let from = 0;
     while (from < chunk.length) {
@@ -90,13 +105,7 @@ export function serve(input = process.stdin, output = process.stdout) {
         } else parts.push(chunk.subarray(from, end));
       }
       if (nl === -1) break;
-      if (!skipping) {
-        const line = Buffer.concat(parts).toString('utf8').trim();
-        if (line) send(handle(line));
-      }
-      parts = [];
-      size = 0;
-      skipping = false;
+      flush();
       from = nl + 1;
     }
   });

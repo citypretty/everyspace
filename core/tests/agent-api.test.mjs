@@ -16,7 +16,8 @@ const ask = (name, args, store = createStore()) => {
 test('unconfirmed facts are null and unavailable, never guessed', () => {
   const a = ask('compare_platforms', { platforms: ['craigslist'] });
   assert.equal(a.status, 'unavailable');
-  assert.deepEqual(a.result.value[0].calendar_export, { value: null, status: 'unavailable' });
+  assert.equal(a.result.value, null);
+  assert.ok(a.missing_inputs.includes('craigslist.calendar_export'));
   assert.equal(a.sources.length, 0);
   const d = ask('compare_platforms', { platforms: ['direct'] });
   assert.equal(d.status, 'assumed', 'a definition without a source is not verified');

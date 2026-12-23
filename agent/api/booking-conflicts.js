@@ -31,6 +31,11 @@ export const bookingConflicts = {
       return envelope({ now, status: 'unsupported', scope: 'Caller-provided bookings only.',
         error: { code: 'invalid_input', message: `bookings[${bad}]: the dates must exist and end must be after start.`, retryable: false } });
     }
+    if (cleaning_minutes > 0 && bookings.some((b) => b.start.length === 10 || b.end.length === 10)) {
+      return envelope({ now, status: 'unsupported', scope: 'Caller-provided bookings only.',
+        missing_inputs: ['check-in and check-out times'],
+        error: { code: 'invalid_input', message: 'With cleaning_minutes, every start and end needs a time and zone, for example 2027-01-05T11:00Z.', retryable: false } });
+    }
     const model = { spaces: [{ id: 's', cleanupMinutes: cleaning_minutes }], reservations: /** @type {any} */ (rows) };
     const found = [];
     let total = 0;
@@ -48,6 +53,7 @@ export const bookingConflicts = {
       value: { untrusted_labels: true, checked: rows.length, conflict_count: total, conflicts: found },
       unit: 'booking pairs',
       status: 'owner_provided',
+      confidence: 'medium',
       scope: 'Overlaps among the bookings passed in, for one single-unit space. No calendar was read.',
       assumptions: ['Date-only values are midnight UTC; do not mix them with timed values unless that is what you mean.'],
       warnings: [

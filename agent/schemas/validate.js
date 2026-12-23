@@ -46,7 +46,7 @@ export function validate(schema, value, at = '$') {
     for (const k of schema.required ?? []) if (!Object.hasOwn(value, k)) out.push(`${at}.${k}: required`);
     for (const k of Object.keys(value)) {
       if (Object.hasOwn(props, k)) out.push(...validate(props[k], value[k], `${at}.${k}`));
-      else if (schema.additionalProperties === false) out.push(`${at}: unknown field ${JSON.stringify(k.slice(0, 40))}`);
+      else if (schema.additionalProperties === false) out.push(`${at}: unknown field`);
     }
   }
   return out.slice(0, 10);

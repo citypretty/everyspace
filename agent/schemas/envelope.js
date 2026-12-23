@@ -17,12 +17,13 @@ export const ENVELOPE_SCHEMA = obj({
     currency: { type: ['string', 'null'] },
   }),
   status: { type: 'string', enum: [...STATUSES] },
-  scope: { type: 'string' },
+  scope: obj({ description: { type: 'string' }, bbox: { type: ['array', 'null'], minItems: 4, maxItems: 4, items: { type: 'number' } } }),
   generated_at: { type: 'string' },
   data_as_of: { type: ['string', 'null'] },
-  sources: { type: 'array', items: obj({ name: { type: 'string' }, url: { type: ['string', 'null'] }, retrieved: { type: ['string', 'null'] } }) },
+  sources: { type: 'array', items: obj({ id: { type: 'string' }, title: { type: 'string' }, url: { type: 'string' }, license: { type: 'string' },
+    fetched_at: { type: ['string', 'null'] } }) },
   assumptions: strings,
-  confidence: { type: ['number', 'null'], minimum: 0, maximum: 1 },
+  confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
   uncertainty: obj({ low: { type: ['number', 'null'] }, high: { type: ['number', 'null'] }, method: { type: ['string', 'null'] } }),
   missing_inputs: strings,
   warnings: strings,
@@ -34,20 +35,23 @@ export const ENVELOPE_SCHEMA = obj({
 
 /**
  * @param {{value?:any, unit?:string|null, currency?:string|null, status:string, scope:string, now:string, data_as_of?:string|null,
- *   sources?:Array<{name:string,url:string|null,retrieved:string|null}>, assumptions?:string[], confidence?:number|null,
- *   missing_inputs?:string[], warnings?:string[], error?:{code:string,message:string,retryable:boolean}|null, next_actions?:string[]}} f
+ *   sources?:Array<{id:string,title:string,url:string,license:string,fetched_at:string|null}>, assumptions?:string[],
+ *   confidence?:'high'|'medium'|'low', missing_inputs?:string[], warnings?:string[],
+ *   error?:{code:string,message:string,retryable:boolean}|null, next_actions?:string[]}} f
  */
 export function envelope(f) {
+  // These statuses carry no value in the contract.
+  const value = ['unavailable', 'unsupported', 'requires_authorization'].includes(f.status) ? null : f.value ?? null;
   return {
     contract: CONTRACT,
-    result: { value: f.value ?? null, unit: f.unit ?? null, currency: f.currency ?? null },
+    result: { value, unit: f.unit ?? null, currency: f.currency ?? null },
     status: f.status,
-    scope: f.scope,
+    scope: { description: f.scope, bbox: null },
     generated_at: f.now,
     data_as_of: f.data_as_of ?? null,
     sources: f.sources ?? [],
     assumptions: f.assumptions ?? [],
-    confidence: f.confidence ?? null,
+    confidence: value === null ? 'low' : f.confidence ?? 'low',
     uncertainty: { low: null, high: null, method: null },
     missing_inputs: f.missing_inputs ?? [],
     warnings: f.warnings ?? [],

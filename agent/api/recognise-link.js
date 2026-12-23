@@ -18,6 +18,7 @@ export const recogniseListingLink = {
       now,
       value: known ? { untrusted: true, kind: r.kind, platform: r.channel, listing_id: r.listingId, url: r.url } : null,
       status: known ? 'estimated' : 'unavailable',
+      confidence: known ? 'medium' : 'low',
       scope: 'The text of one link. No page was opened.',
       missing_inputs: known ? [] : ['a link from a supported rental site'],
       warnings: [

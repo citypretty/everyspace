@@ -43,7 +43,7 @@ export const rentableIdeas = {
     const sources = new Map();
     const ideas = all.slice(0, MAX_IDEAS).map((o) => {
       const rules = (o.feasibility.rules ?? []).filter((r) => r.verified && r.sourceUrl).slice(0, 2);
-      for (const r of rules) sources.set(r.sourceUrl, { name: r.ruleId, url: r.sourceUrl ?? null, retrieved: r.verifiedAt ?? null });
+      for (const r of rules) sources.set(r.sourceUrl, { id: r.ruleId, title: r.ruleId, url: r.sourceUrl ?? '', license: 'unclear', fetched_at: r.verifiedAt ?? null });
       return {
         id: o.id, label: o.label, needs: o.basis, rule_status: o.feasibility.status,
         requirements: (o.feasibility.requirements ?? []).slice(0, 3),

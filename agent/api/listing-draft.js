@@ -49,6 +49,7 @@ export const listingDraft = {
       },
       currency: a.price_usd === undefined ? null : 'USD',
       status: 'owner_provided',
+      confidence: 'medium',
       scope: 'Text arranged from the caller\'s words. Nothing was posted or sent.',
       missing_inputs: kit.missing.map((m) => (m === 'price' ? 'price_usd and price_unit' : m)),
       warnings: [

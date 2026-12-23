@@ -45,7 +45,7 @@ test('initialize, tools/list, every tool call, ping', async () => {
   assert.deepEqual(names, ['compare_platforms', 'rentable_ideas', 'listing_draft', 'recognise_listing_link', 'booking_conflicts', 'block_dates_dry_run']);
   const answers = replies.slice(2, 8).map(answerOf);
   for (const a of answers) assert.equal(a.error, null, JSON.stringify(a.error));
-  assert.deepEqual(answers.map((a) => a.status), ['verified', 'estimated', 'owner_provided', 'estimated', 'owner_provided', 'requires_authorization']);
+  assert.deepEqual(answers.map((a) => a.status), ['assumed', 'estimated', 'owner_provided', 'estimated', 'owner_provided', 'requires_authorization']);
   assert.ok(answers[1].result.value.ideas.some((i) => i.id === 'pool'));
   assert.equal(answers[4].result.value.conflict_count, 1);
   assert.deepEqual(replies[8].result, {});
@@ -100,7 +100,8 @@ test('dry run: same key gives the same answer, a reused key is refused, nothing 
     call(4, 'block_dates_dry_run', { ...args, idempotency_key: undefined }),
   ]);
   assert.deepEqual(answerOf(a), answerOf(b));
-  assert.equal(a.result.structuredContent.result.value.written, false);
+  assert.equal(a.result.structuredContent.result.value, null);
+  assert.match(a.result.structuredContent.next_actions[0], /Nothing has been changed/);
   assert.equal(answerOf(c).error.code, 'idempotency_conflict');
   assert.equal(answerOf(d).error.code, 'invalid_input');
 });

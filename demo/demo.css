@@ -1,0 +1,165 @@
+/* "See how it works". Loaded on demand by demo.js. Colours, type and the .card/.btn/.chip/.callout/.logo pieces come from
+   ../estimate/app.css, already on the page; site colours and the month view follow ../host/index.html. */
+.xd {
+  --xd-airbnb: #e0475e; --xd-vrbo: #2a5bd7; --xd-booking: #0b3d91;
+  margin-top: 1.5rem;
+  padding: clamp(.625rem, 2vw, 1.25rem);
+  border: 1px solid var(--accent-line);
+  border-radius: 1.25rem;
+  /* the lot map's survey grid */
+  background:
+    linear-gradient(var(--accent-soft) 1px, transparent 1px) 0 0 / 100% 24px,
+    linear-gradient(90deg, var(--accent-soft) 1px, transparent 1px) 0 0 / 24px 100%,
+    var(--surface-2);
+}
+.xd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* browser frame */
+.xd-frame { max-width: 52rem; margin-inline: auto; overflow: hidden; border: 1px solid var(--line); border-radius: .875rem; background: var(--bg); box-shadow: var(--shadow); }
+.xd-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; border-bottom: 1px solid var(--line); background: var(--surface); font-size: .875rem; }
+.xd-dots { display: flex; gap: 5px; }
+.xd-dots i { width: 9px; height: 9px; border: 1.5px solid var(--muted); border-radius: 2px; }
+.xd-url { flex: 1; min-width: 0; overflow: hidden; padding: .125rem .75rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.xd-tag { flex: none; padding: .125rem .625rem; border: 1px dashed var(--accent); border-radius: 999px; color: var(--accent); font-weight: 700; }
+.xd-screen { position: relative; height: 30rem; overflow: hidden; }
+.xd-view { height: 100%; overflow: hidden; animation: xd-in .3s ease-out; }
+@keyframes xd-in { from { opacity: 0; } }
+
+/* pointer: its tip is at the element's own origin */
+.xd-pointer { position: absolute; left: -5px; top: -3px; z-index: 5; width: 30px; height: 30px; transform: translate(600px, 400px); transition: transform .9s cubic-bezier(.45, .05, .2, 1); pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+.xd-pointer path { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; stroke-linejoin: round; }
+.xd-view .is-hit { outline: 3px solid var(--accent); outline-offset: 3px; animation: xd-tap .6s ease-out; }
+@keyframes xd-tap { from { box-shadow: 0 0 0 0 var(--accent); } to { box-shadow: 0 0 0 16px transparent; } }
+.xd-view [data-after] { visibility: hidden; }
+.xd-view [data-after].is-on { visibility: visible; animation: xd-in .35s ease-out; }
+
+/* caption: a survey tag */
+.xd-say { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .25rem .75rem; min-height: 4.25rem; margin: .5rem auto 0; max-width: 52rem; text-align: center; }
+.xd-count { padding: .125rem .625rem; border-radius: .375rem; background: var(--accent); color: var(--accent-ink); font-size: .875rem; font-weight: 700; }
+.xd-caption { color: var(--ink); font: 700 1.1875rem/1.3 var(--display); letter-spacing: -.02em; }
+
+/* steps: a row of adjoining lots */
+.xd-strip { display: flex; overflow-x: auto; margin: .25rem auto 0; padding: 4px; max-width: max-content; scrollbar-width: thin; overscroll-behavior-x: contain; }
+.xd-step { position: relative; display: inline-flex; flex: none; align-items: center; gap: .375rem; min-height: 44px; margin-left: -1px; padding: .375rem .75rem; border: 1px solid var(--accent-line); background: var(--surface); color: var(--ink-2); font-size: .875rem; font-weight: 650; cursor: pointer; }
+.xd-step:first-child { margin-left: 0; border-radius: .625rem 0 0 .625rem; }
+.xd-step:last-child { border-radius: 0 .625rem .625rem 0; }
+.xd-mark { width: .625rem; height: .625rem; border: 1.5px solid currentColor; border-radius: 2px; }
+.xd-step[data-done] { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 -4px 0 var(--accent); }
+.xd-step[data-done] .xd-mark { width: .375rem; height: .6875rem; margin-inline: .125rem; border-width: 0 2px 2px 0; border-radius: 0; transform: rotate(45deg) translate(-1px, -1px); }
+.xd-step[aria-current="step"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.xd-step[aria-current="step"] .xd-mark { background: currentColor; }
+.xd[data-playing="true"] .xd-step[aria-current="step"]::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 4px; height: 3px; border-radius: 2px; background: currentColor; transform-origin: left; animation: xd-run var(--xd-ms) linear both; }
+@keyframes xd-run { from { transform: scaleX(0); } }
+
+.xd-controls { display: flex; justify-content: center; gap: .625rem; margin-top: .75rem; }
+.xd-ctl { display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-width: 48px; min-height: 48px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--surface); color: var(--ink); font-weight: 700; cursor: pointer; }
+.xd-ctl svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.xd-play { min-width: 8rem; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.xd-ctl:focus-visible, .xd-step:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; z-index: 1; }
+.xd-note { margin-top: .625rem; color: var(--muted); font-size: .875rem; text-align: center; }
+
+/* ---- the mock screens ---- */
+.xd-view { font-size: .875rem; line-height: 1.4; }
+.xd-view p { margin: 0; }
+.xd-view em { color: var(--accent); font-style: normal; }
+.xd-view .chip { font-size: .875rem; }
+.xd-view .callout { padding: .625rem .875rem; }
+.xd-view .card { padding: .875rem; }
+.xd-view .btn { font-size: .875rem; min-height: 40px; cursor: default; }
+.xs-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 3rem; padding: .25rem 1rem; border-bottom: 1px solid var(--line); background: var(--surface); }
+.xd-view .logo { font-size: 1rem; }
+.xd-view .logo .xs-brand { display: inline; font-size: 1rem; letter-spacing: -.04em; }
+.xd-view .logo .xs-brand span { font-size: .875rem; letter-spacing: 0; }
+.xs-nav, .xs-tabs { display: flex; gap: .25rem; }
+.xs-pill, .xs-tab { display: inline-flex; align-items: center; gap: 2px; padding: .25rem .625rem; border-radius: 999px; color: var(--ink-2); font-weight: 650; white-space: nowrap; }
+.xs-pill { border: 1px solid var(--line); }
+.xs-pill.on, .xs-tab.on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); }
+.xs-who { align-self: center; margin-left: .375rem; color: var(--muted); }
+.xs-tab svg { display: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.xs-body { display: grid; align-content: start; gap: .625rem; max-width: 40rem; margin-inline: auto; padding: 1rem; }
+.xs-hero { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: 1.25rem; max-width: none; padding: 2.5rem 1.5rem; }
+.xs-hero > div { display: grid; gap: .625rem; }
+.xs-h1 { font: 700 2.125rem/1.05 var(--display); letter-spacing: -.05em; }
+.xs-h2 { font: 700 1.5rem/1.15 var(--display); letter-spacing: -.04em; }
+.xs-h3 { font: 700 1rem/1.25 var(--display); }
+.xs-lede { color: var(--ink-2); font-size: 1rem; }
+.xs-label { color: var(--ink-2); font-weight: 600; }
+.xs-note { color: var(--muted); }
+.xs-entry { display: grid; gap: .5rem; }
+.xs-input { display: block; min-height: 38px; padding: .5rem .75rem; border: 1px solid var(--muted); border-radius: 10px; background: var(--surface); }
+.xs-input.typed::after { content: ''; display: inline-block; width: 2px; height: 1em; margin-left: 2px; vertical-align: -2px; background: var(--accent); }
+.xs-lot { width: 100%; height: auto; }
+.xs-lot rect { stroke: var(--accent); stroke-width: 1.5; }
+.xs-lot .lot { fill: var(--accent-soft); stroke-dasharray: 7 4; }
+.xs-lot .house { fill: var(--surface); }
+.xs-lot .part { fill: var(--surface); stroke: var(--accent-line); }
+.xs-lot text { fill: var(--ink-2); font: 600 14px var(--font); text-anchor: middle; }
+.xs-facts { margin: .5rem 0 .75rem; border-top: 1px solid var(--line); }
+.xs-fact { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; align-items: center; gap: .5rem; padding: .25rem 0; border-bottom: 1px solid var(--line); }
+.xs-fact .xs-input { min-height: 32px; padding-block: .25rem; border-color: var(--line); }
+.xs-wide { width: 100%; }
+.xs-ideas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .625rem; }
+.xs-idea { display: grid; gap: .5rem; align-content: space-between; }
+.xs-idea .chip { padding-block: 0; }
+.xs-idea strong { display: block; font: 700 1.125rem/1.3 var(--display); }
+.xs-handoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .625rem; border-color: var(--accent-line); }
+.xs-auth { display: grid; gap: .5rem; width: min(100%, 24rem); margin-inline: auto; }
+.xs-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.xs-cal { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.xs-wds, .xs-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.xs-wds { padding: .25rem 0; background: var(--surface-2); color: var(--muted); font-weight: 700; text-align: center; }
+.xs-week { grid-template-rows: 1.5rem 1.375rem .375rem; border-top: 1px solid var(--line); }
+.xs-day { grid-row: 1 / -1; padding: .125rem .375rem; color: var(--ink-2); }
+.xs-day + .xs-day { border-left: 1px solid var(--line); }
+.xs-day.out { background: var(--surface-2); }
+.xs-bar { grid-row: 2; z-index: 1; min-width: 0; overflow: hidden; margin-inline: 2px; padding: 0 .375rem; border-radius: 999px; color: #fff; font-weight: 700; line-height: 1.375rem; white-space: nowrap; text-overflow: ellipsis; }
+.xs-bar[data-site="airbnb"] { background: color-mix(in srgb, var(--xd-airbnb) 82%, #000); }
+.xs-bar[data-site="vrbo"] { background: var(--xd-vrbo); }
+.xs-bar[data-site="booking_com"] { background: var(--xd-booking); }
+.xs-site { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.xs-site::before { content: ''; width: 9px; height: 9px; border-radius: 3px; background: var(--xd-booking); }
+.xs-site[data-site="airbnb"]::before { background: var(--xd-airbnb); }
+.xs-site[data-site="vrbo"]::before { background: var(--xd-vrbo); }
+.xs-req { display: flex; flex-wrap: wrap; gap: .75rem; margin: .5rem 0 .75rem; }
+.xs-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .625rem; }
+
+/* ---- phone: a phone frame showing the phone version of the same screens ---- */
+@media (max-width: 640px) {
+  .xd { padding: .5rem; }
+  .xd-frame { max-width: 22.5rem; border: 6px solid var(--ink); border-radius: 2rem; }
+  .xd-bar { justify-content: center; }
+  .xd-dots { display: none; }
+  .xd-url { flex: 0 1 auto; }
+  .xd-screen { height: 38rem; }
+  .xs-top { padding-inline: .625rem; }
+  .xd-view .logo .xs-brand span { display: inline; }
+  .xs-nav .xs-pill:not(.on) { display: none; }
+  .xs-tabs { position: absolute; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0; padding: .25rem 0 .5rem; border-top: 1px solid var(--line); background: var(--surface); }
+  .xs-tab { flex-direction: column; padding: .25rem 0; border-radius: 10px; font-size: .875rem; letter-spacing: -.03em; }
+  .xs-tab svg { display: block; }
+  .xs-tab.on { background: transparent; }
+  .xs-who { display: none; }
+  .xs-body { padding: .75rem .625rem; }
+  .xs-hero { grid-template-columns: minmax(0, 1fr); gap: .75rem; padding-block: 1rem; }
+  .xs-h1 { font-size: 1.875rem; }
+  .xs-lot { max-width: 13rem; justify-self: center; }
+  .xs-ideas, .xs-cards { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+  .xs-idea, .xd-view .xs-cards .card { padding: .5rem .75rem; }
+  .xs-idea { gap: .125rem; }
+  .xs-idea strong { display: inline; }
+  .xs-body { gap: .5rem; }
+  .xs-handoff .btn { width: 100%; }
+  .xs-cards .card p { display: inline-block; margin-right: .5rem; }
+  .xs-cards .xs-h3 { font-size: .875rem; }
+  .xs-fact { grid-template-columns: minmax(0, 1fr) 7.5rem; }
+  .xs-wds, .xs-day { font-size: .875rem; }
+  .xs-day { padding-inline: .25rem; }
+  .xs-bar { margin-inline: 1px; padding-inline: .25rem; letter-spacing: -.03em; }
+  .xd-say { flex-direction: column; min-height: 6rem; justify-content: center; }
+  .xd-strip { max-width: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xd *, .xd *::after { animation: none !important; transition: none !important; }
+  .xd[data-playing="true"] .xd-step[aria-current="step"]::after { content: none; }
+}

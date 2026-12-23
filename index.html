@@ -133,6 +133,27 @@
     </ol>
   </section>
 
+  <section id="how-it-works-demo" class="home-section" aria-labelledby="demo-title" style="scroll-margin-top:4.5rem">
+    <h2 id="demo-title">See how it works</h2>
+    <p class="home-section-intro">Seven short steps, shown with made-up sample data.</p>
+    <div data-demo-mount>
+      <div class="card" style="margin-top:1.5rem;min-height:14rem;display:grid;place-content:center;justify-items:center;gap:1rem;text-align:center">
+        <svg class="home-icon" style="width:4rem;height:4rem;color:var(--accent)" aria-hidden="true"><use href="#icon-lot"/></svg>
+        <button class="btn primary" type="button" data-demo-play style="min-height:48px" hidden>Play the walkthrough</button>
+        <noscript><p>The walkthrough needs JavaScript.</p></noscript>
+      </div>
+    </div>
+    <script type="module">
+    // the walkthrough is fetched only when this section nears the screen, or on Play
+    const section = document.getElementById('how-it-works-demo');
+    const play = section.querySelector('[data-demo-play]');
+    const load = (options) => import('./demo/demo.js').then((m) => m.mount(section.querySelector('[data-demo-mount]'), options)).catch(() => {});
+    play.hidden = false;
+    play.addEventListener('click', () => load({ play: true }));
+    new IntersectionObserver((entries, observer) => { if (entries.some((e) => e.isIntersecting)) { observer.disconnect(); load(); } }, { rootMargin: '300px' }).observe(section);
+    </script>
+  </section>
+
   <section class="home-section home-earnings" aria-labelledby="earnings-title">
     <h2 id="earnings-title">What can earn</h2>
     <p class="home-section-intro">Works for houses, condos and apartment buildings.</p>

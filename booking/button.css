@@ -23,4 +23,4 @@
 
 /* estimator: only once the estimate itself is on screen */
 .bk-estimate { display: none; }
-#view-earn:not([hidden]):has(#earn-headline) ~ .bk-estimate { display: flex; width: max-content; max-width: 100%; margin-inline: auto; }
+#view-earn:not([hidden]):has(#earn-headline) ~ .bk-estimate { display: flex; width: max-content; max-width: 100%; margin: 0 auto 2rem; }

@@ -10,3 +10,4 @@
 @media (max-width: 600px) {
   .bk-page { min-height: 100vh; min-height: 100dvh; margin: 0; }
 }
+.bk-page h2[tabindex="-1"]:focus-visible { outline: none; } /* focused by the page so it is read out; it is not a control */

@@ -471,7 +471,7 @@ await scenario('homepage: after a suggestion is chosen, submitting (Enter again)
   assert.equal(await page.inputValue('#address'), '200 N Spring #1, Los Angeles, CA');
 }, { mode: null, allowConsole: /Failed to load resource/ });
 
-await scenario('homepage: a chosen suggestion that carries a point passes it to the estimator in the URL fragment', PAGES[0][1], async (page) => {
+await scenario('homepage: a chosen suggestion that carries a point passes it to the estimator in a note kept in this tab, never in the web address', PAGES[0][1], async (page) => {
   // stop at the hand-off: the estimator page itself is covered by tests/estimate.e2e.mjs
   await page.route('**/estimate/', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>stub</title><input id="address">' }));
   const a = page.locator('#address');
@@ -481,9 +481,11 @@ await scenario('homepage: a chosen suggestion that carries a point passes it to 
   await a.press('Enter');
   await a.press('Enter');
   await page.waitForURL(/\/estimate\//);
-  const frag = new URLSearchParams(new URL(page.url()).hash.slice(1));
-  assert.equal(frag.get('address'), '121 North LaSalle Street, Chicago, IL 60602');
-  assert.ok(Math.abs(Number(frag.get('lat')) - 41.88383) < 1e-5 && Math.abs(Number(frag.get('lng')) + 87.63195) < 1e-5, `point passed: ${page.url()}`);
+  const to = new URL(page.url());
+  assert.equal(to.search + to.hash, '', 'nothing typed is in the web address');
+  const note = JSON.parse(await page.evaluate(() => sessionStorage.getItem('everyspace-estimate-address')));
+  assert.equal(note.address, '121 North LaSalle Street, Chicago, IL 60602');
+  assert.ok(Math.abs(note.lat - 41.88383) < 1e-5 && Math.abs(note.lng + 87.63195) < 1e-5, `point passed: ${JSON.stringify(note)}`);
 }, { mode: () => ({ status: 200, delay: 0, body: { suggestions: [] } }), photon: () => ({ status: 200, delay: 0, body: { features: CHI } }), allowConsole: /Failed to load resource/ });
 
 for (const [label, url] of PAGES) {

@@ -877,9 +877,33 @@ function noteView() {
   viewFresh = false;
 }
 const tabIn = (state) => { const [kind, name] = String(state?.esView ?? '').split(':'); return kind === 'tab' && (name === 'account' || tabList().some(([k]) => k === name)) ? name : null; };
+// What the host has typed and not saved. Only fields they edited count, so prefilled forms never warn. The add panel redraws its own
+// fields, so anything typed in it counts for as long as the panel lives.
+const TYPED = new Set();
+const noteTyped = (e) => { if (e.isTrusted && e.target.matches?.('input, textarea, select')) TYPED.add([ADD.dialog?.root, ADD.inline?.root].find((r) => r?.contains(e.target)) ?? e.target); };
+document.addEventListener('input', noteTyped, true);
+document.addEventListener('change', noteTyped, true);
+const differs = (el) => (el === ADD.dialog?.root || el === ADD.inline?.root ? true
+  : el.tagName === 'DIV' ? false // a panel that is gone
+    : el.type === 'checkbox' || el.type === 'radio' ? el.checked !== el.defaultChecked
+      : el.tagName === 'SELECT' ? el.selectedIndex !== Math.max(0, [...el.options].findIndex((o) => o.defaultSelected))
+        : el.value !== el.defaultValue);
+// leaving: the whole page goes, so the add panel parked on another tab counts too; Back inside the console keeps that one.
+const unsaved = (leaving) => Boolean(S.user) && [...TYPED].some((el) => (el === ADD.inline?.root ? leaving || el.isConnected : el.isConnected && (dlg().open || !dlg().contains(el))) && differs(el));
+const keepAsSaved = (form) => { for (const el of form.elements) { TYPED.delete(el); if (el.tagName === 'SELECT') for (const o of el.options) o.defaultSelected = o.selected; else if (el.type === 'checkbox' || el.type === 'radio') el.defaultChecked = el.checked; else if (el.type !== 'file' && 'defaultValue' in el) el.defaultValue = el.value; } };
+addEventListener('beforeunload', (e) => { if (unsaved(true)) { e.preventDefault(); e.returnValue = ''; } });
 function onHistory(e) {
   const view = e.state?.esView;
   if (!view || S.recovering || S.authMode === 'newpw') return;
+  if (S.user) {
+    const stay = () => history.pushState({ esView: `tab:${S.tab}` }, ''); // Back has already happened: put this view on top again
+    if (unsaved()) {
+      if (!confirm('Leave without saving? What you typed will be lost.')) { stay(); return; }
+      TYPED.clear();
+    } else if (dlg().open) { // nothing typed: Back only closes the dialog, and an address from the estimator is kept
+      stay(); delete dlg().dataset.pending; closeDialog(); return;
+    }
+  }
   viewFresh = true;
   if (S.user) S.tab = tabIn(e.state) ?? S.tab;
   else if (['auth:signin', 'auth:signup', 'auth:reset'].includes(view)) { S.authMode = view.slice(5); notify(null); }
@@ -2373,6 +2397,7 @@ function closeDialog() { dlg().close(); }
 // Closing the dialog ends the add panel in it. Closing the one that came from the estimator (Cancel or Escape) drops the handed-over address.
 $('#dlg').addEventListener('close', () => {
   dlg().classList.remove('wide');
+  for (const el of TYPED) if (dlg().contains(el)) TYPED.delete(el); // closed: what was typed there is gone with it
   if (ADD.dialog) { try { ADD.dialog.handle.destroy(); } catch { /* already gone */ } ADD.dialog = null; }
   if (dlg().dataset.pending) { delete dlg().dataset.pending; clearPending(); }
   FOCUS.back = FOCUS.opener; FOCUS.opener = null; FOCUS.until = Date.now() + 3000; refocus();
@@ -2556,6 +2581,14 @@ async function check(holdId) {
   await loadAll(); render(); $('#verdict')?.focus();
 }
 
+// "See what it could earn": hand the address to the estimator as a note in this tab, so it is never part of a web address.
+document.addEventListener('click', (e) => {
+  const a = e.target.closest('a[data-earn]');
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  try { sessionStorage.setItem('everyspace-estimate-address', JSON.stringify({ address: new URLSearchParams(a.hash.slice(1)).get('address') })); }
+  catch { return; } // storage off: the link works as it is
+  e.preventDefault(); location.href = a.pathname;
+});
 document.addEventListener('click', async (e) => {
   const t = e.target.closest('[data-tab], [data-act]');
   if (!t) return;
@@ -2901,18 +2934,20 @@ document.addEventListener('submit', async (e) => {
     } else if (kind === 'editspace') {
       const title = clean(fd.get('title'), 120); if (!title) return;
       must(await sb.from('spaces').update({ title, category: fd.get('category'), quantity: Math.min(500, Math.max(1, Number(fd.get('quantity')) || 1)) }).eq('id', f.dataset.id));
+      keepAsSaved(f);
       await loadAll(); render(); // the editor stays open: the other two parts may hold something not saved yet
       const head = dlg().querySelector('[data-editor-title]'); if (head) head.textContent = `Edit “${title}”`;
       savedNote('basics', 'Saved.');
     } else if (kind === 'details') {
       const dollars = f.elements.price.value.trim();
       if (dollars !== '' && !(Number(dollars) >= 0)) { savedNote('details', 'The price should be a number, like 120.', 'bad'); f.elements.price.focus(); return; }
-      const kept = keepDetails(f); render();
+      const kept = keepDetails(f); if (kept) keepAsSaved(f); render();
       savedNote('details', kept ? 'Saved on this device.' : 'This browser would not keep it, so it is not saved. A private window does that.', kept ? '' : 'bad');
     } else if (kind === 'siteurl') {
       const id = f.dataset.id; const raw = String(fd.get('url') ?? '').trim(); let url = null;
       if (raw) { try { const u = new URL(raw); if (u.protocol !== 'https:' || !u.hostname.includes('.')) throw new Error('x'); url = u.href; } catch { savedNote(`site-${id}`, 'That web address does not look right. It should start with https://', 'bad'); f.elements.url.focus(); return; } }
       must(await sb.from('channel_listings').update({ url }).eq('id', id));
+      keepAsSaved(f);
       await loadAll(); render(); refreshEditorSites();
       savedNote(`site-${id}`, url ? 'Saved.' : 'Saved. No web address is kept for this site.');
       dlg().querySelector(`form[data-form="siteurl"][data-id="${CSS.escape(id)}"] input`)?.focus();
@@ -2992,7 +3027,9 @@ function start() {
     // Back from an email link or Google: use the session once, then listen, so the first thing drawn is already the right screen.
     $('#app').innerHTML = statusView();
     const { access_token, refresh_token } = link;
-    sb.auth.setSession({ access_token, refresh_token }).then(({ error }) => error, (error) => error ?? {}).then((error) => {
+    sb.auth.setSession({ access_token, refresh_token }).then(({ error }) => error, (error) => error ?? {}).then(async (error) => {
+      // The link may stay in the browser's saved history: renew now, so the refresh token written there no longer works.
+      if (!error) await sb.auth.refreshSession?.().catch(() => {});
       if (error) notify(error.name === 'AuthRetryableFetchError' ? OFFLINE : "That sign-in link couldn't be used. Sign in below, or use “Forgot your password?” to get a new link.");
       else if (link.type === 'recovery') { S.recovering = true; S.authMode = 'newpw'; }
       listen();

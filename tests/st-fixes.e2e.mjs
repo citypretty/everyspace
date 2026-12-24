@@ -29,9 +29,10 @@ const STUB = `window.supabase = { createClient(url, key, o) {
   let first = Promise.resolve(); const h = new URLSearchParams(location.hash.slice(1));
   if (o?.auth?.detectSessionInUrl !== false && h.get('access_token')) first = setSession({ access_token: h.get('access_token'), refresh_token: h.get('refresh_token') }).then(() => { location.hash = ''; if (h.get('type') === 'recovery') setTimeout(() => emit('PASSWORD_RECOVERY', read()), 0); });
   const query = (table) => { let one = false; const q = new Proxy({}, { get: (_, k) => k === 'then'
-    ? (res, rej) => Promise.resolve({ data: one ? (table === 'profiles' ? { id: 'u-1', full_name: 'Test Host' } : null) : [], error: null }).then(res, rej)
+    ? (res, rej) => Promise.resolve({ data: one ? (table === 'profiles' ? { id: 'u-1', full_name: 'Test Host' } : null) : JSON.parse(localStorage.getItem('mock-rows') || '{}')[table] || [], error: null }).then(res, rej)
     : () => { if (/single/i.test(k)) one = true; return q; } }); return q; };
-  return { from: query, rpc: async () => ({ data: null, error: null }), auth: { setSession,
+  const refreshSession = async () => { const r = await fetch(url + '/auth/v1/token?grant_type=refresh_token', { method: 'POST' }); const s = await r.json(); save(s); return { data: { session: s }, error: null }; };
+  return { from: query, rpc: async () => ({ data: null, error: null }), auth: { setSession, refreshSession,
     getSession: async () => ({ data: { session: read() } }),
     signOut: async () => { save(null); emit('SIGNED_OUT', null); return { error: null }; },
     onAuthStateChange(f) { on.push(f); first.then(() => f('INITIAL_SESSION', read())); return { data: { subscription: { unsubscribe() {} } } }; } } };
@@ -64,7 +65,7 @@ async function open(opts = {}) { // { realSignIn: true }: the vendored library i
     if (!u.hostname.endsWith('.supabase.co')) return route.abort();
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: CORS });
     if (u.pathname === '/auth/v1/user') return req.headers().authorization === `Bearer ${TOKEN}` ? json(200, USER) : json(403, { error_code: 'bad_jwt', msg: 'invalid JWT' });
-    if (u.pathname === '/auth/v1/token') return json(200, { access_token: TOKEN, refresh_token: REFRESH, token_type: 'bearer', expires_in: 3600, expires_at: EXP, user: USER });
+    if (u.pathname === '/auth/v1/token') return json(200, { access_token: TOKEN, refresh_token: u.search.includes('refresh_token') ? 'made-up-rotated' : REFRESH, token_type: 'bearer', expires_in: 3600, expires_at: EXP, user: USER });
     if (u.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers: CORS });
     if (/vnd\.pgrst\.object/.test(req.headers().accept ?? '')) return json(200, { id: USER.id, full_name: 'Test Host' });
     return json(200, u.pathname.endsWith('/profiles') ? [{ id: USER.id, full_name: 'Test Host' }] : []);
@@ -80,6 +81,12 @@ const back = async (page) => { await page.evaluate(() => history.back()); await 
 const forward = async (page) => { await page.evaluate(() => history.forward()); await page.waitForTimeout(500); };
 const step = async (name, fn) => { try { await fn(); } catch (e) { check(false, `${name}: ${String(e).split('\n')[0]}`); } };
 const signedIn = async () => { const o = await open(); await o.page.goto(`${base}/404.html`); await o.page.goto(HOST + hashFor('signup')); await o.page.waitForSelector('.tabs'); return o; };
+// Signed in, on Listings, with one made-up place, space and listed site; answers to "Leave without saving?" are recorded.
+const ROWS = { properties: [{ id: 'p-1', title: 'Test place', address: '1 Example Way', city: 'Testville', state: 'CA', postal_code: '90001', timezone: 'America/Los_Angeles' }], spaces: [{ id: 's-1', property_id: 'p-1', category: 'garage', title: 'Garage', quantity: 1 }], channel_listings: [{ id: 'l-1', space_id: 's-1', channel: 'airbnb', status: 'live', booking_mode: 'request' }] };
+const places = async () => {
+  const o = await signedIn(); await o.page.evaluate((r) => localStorage.setItem('mock-rows', JSON.stringify(r)), ROWS); await o.page.reload(); await o.page.waitForSelector('.tabs'); await goTab(o.page, 'places');
+  o.asked = []; o.answer = false; o.page.on('dialog', (d) => { o.asked.push(d.message()); return o.answer ? d.accept() : d.dismiss(); }); return o;
+};
 
 try {
   await step('ST-01', async () => {
@@ -137,7 +144,7 @@ try {
     check(!entries.some(leaks), `ST-02: no history entry holds a token (${entries.length} entries)`);
     await back(page); check(!leaks(page.url()), 'ST-02: Back does not show the tokens again');
     await back(page); check(!leaks(page.url()), 'ST-02: Back twice does not either');
-    check(!seen.logs.some(leaks), 'ST-02: no token in the console'); check(!seen.requests.some(leaks), 'ST-02: no token in a requested address or a referrer');
+    check(!seen.logs.some(leaks), 'ST-02: no token in the console'); check(!seen.requests.some((r) => leaks(r.replace('grant_type=refresh_token', ''))) /* that names the kind of request, not a token */, 'ST-02: no token in a requested address or a referrer');
     check(!seen.errors.length, `ST-02: no page errors ${seen.errors.join(' | ')}`);
     await context.close();
   });
@@ -171,6 +178,80 @@ try {
     const { context, page } = await signedIn(); await goTab(page, 'earnings'); await page.click('[data-act=signout]'); await page.waitForSelector('#authForm');
     await back(page); check(await page.locator('.tabs').count() === 0 && await page.locator('#authForm').count() === 1, 'ST-04: after signing out, Back shows no console');
     await context.close();
+  });
+
+  // A1: with no JavaScript (or the inline script blocked) nothing typed leaves the page.
+  await step('A1 no JavaScript', async () => {
+    for (const [at, button] of [['/', '#home-form button'], ['/estimate/', '#address-submit']]) {
+      const { context, page } = await open({ javaScriptEnabled: false }); await page.goto(base + at); hits.length = 0;
+      await page.fill('#address', '1 Example Way'); if (at !== '/') await page.fill('#listing-link', 'https://www.airbnb.com/rooms/1');
+      await page.press('#address', 'Enter'); await page.waitForTimeout(500);
+      await page.goto(base + at); await page.fill('#address', '1 Example Way'); await page.click(button); await page.waitForTimeout(500);
+      check(!hits.some((u) => /Example|rooms/i.test(u)) && !/Example|rooms/i.test(page.url()), `A1: ${at} with no JavaScript sends nothing typed to the server or the address bar`);
+      await page.goto(base + at); check(/needs JavaScript/i.test(await page.locator('body').innerText()), `A1: ${at} says it needs JavaScript`);
+      await context.close();
+    }
+  });
+
+  // A2: the address never becomes part of a web address the browser saves.
+  const kept = (page) => page.evaluate(() => window.navigation.entries().map((e) => e.url));
+  const bad = (u) => /address=|Example/i.test(u);
+  await step('A2 home', async () => {
+    const { context, page } = await open(); const visited = []; page.on('framenavigated', (f) => visited.push(f.url()));
+    await page.goto(`${base}/404.html`); await page.goto(`${base}/`); await page.fill('#address', '1 Example Way'); await page.click('#home-form button');
+    await page.waitForURL(/estimate/); await page.waitForFunction(() => document.querySelector('#address')?.value === '1 Example Way'); await page.waitForTimeout(800);
+    check(!visited.some(bad), `A2: from the home page no visited address holds it (${visited.filter(bad).join(' ') || 'none'})`);
+    await back(page); check(!bad(page.url()), 'A2: Back shows no address'); await forward(page);
+    check(!(await kept(page)).some(bad), 'A2: no history entry holds the address');
+    check(await page.evaluate(() => !JSON.stringify(sessionStorage).includes('Example')), 'A2: the hand-over note is deleted once read');
+    await context.close();
+  });
+  await step('A2 old link', async () => {
+    const { context, page, seen } = await open(); let release; const gate = new Promise((r) => { release = r; });
+    await page.route('**/estimate/app.js', async (r) => { await gate; await r.continue(); });
+    await page.goto(`${base}/estimate/#address=1%20Example%20Way`, { waitUntil: 'commit' }); await page.waitForSelector('footer', { state: 'attached' });
+    check(!bad(page.url()) && !(await kept(page)).some(bad), 'A2: an old #address= link is replaced before the estimator has loaded');
+    release(); await page.waitForLoadState('load'); await page.waitForTimeout(1000);
+    check(await page.inputValue('#address') === '1 Example Way' && seen.requests.some((r) => !r.startsWith(base) && /Example/i.test(r)), 'A2: and the lookup still starts');
+    await context.close();
+  });
+  await step('A2 console link', async () => {
+    const o = await places(); const visited = []; o.page.on('framenavigated', (f) => visited.push(f.url()));
+    await o.page.click('a[data-earn]'); await o.page.waitForURL(/estimate/); await o.page.waitForFunction(() => /Example/.test(document.querySelector('#address')?.value ?? ''));
+    check(!visited.some(bad), `A2: "See what it could earn" puts no address in a web address (${visited.filter(bad).join(' ') || 'none'})`);
+    await o.context.close();
+  });
+  await step('A2 tokens', async () => {
+    const { context, page } = await signedIn();
+    check(await page.evaluate(() => JSON.parse(localStorage.getItem('mock-session')).refresh_token) !== REFRESH, 'A2: the refresh token that was in the link is replaced at once');
+    await context.close();
+  });
+  await step('A4 query tokens', async () => {
+    const { context, page } = await open(); await page.goto(`${HOST}?keep=1&${hashFor('signup').slice(1)}`); await page.waitForSelector('.tabs', { timeout: 5000 });
+    check(!leaks(page.url()) && page.url().endsWith('?keep=1'), 'A4: tokens in the query sign in and leave a clean address');
+    await context.close();
+  });
+
+  // A3: Back and reload do not throw away typed text without asking.
+  const warns = (page) => page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; });
+  const isOpen = (page) => page.evaluate(() => document.querySelector('#dlg').open);
+  await step('A3 dialog', async () => {
+    const o = await places(); const { page } = o;
+    await page.click('[data-act=editplace]'); await page.waitForSelector('#dlg[open]');
+    check(!(await warns(page)), 'A3: an untouched form does not warn on leaving');
+    await back(page); check(!o.asked.length && !(await isOpen(page)) && await current(page) === 'places', 'A3: Back on an untouched dialog closes it only');
+    await page.click('[data-act=editplace]'); await page.fill('#dlg input[name=title]', 'Half typed');
+    check(await warns(page), 'A3: a half-filled form warns on leaving the page');
+    await back(page); check(o.asked.length === 1 && await isOpen(page) && await current(page) === 'places' && await page.inputValue('#dlg input[name=title]') === 'Half typed', 'A3: Back asks, and No keeps the dialog and the text');
+    o.answer = true; await back(page); check(o.asked.length === 2 && !(await isOpen(page)) && await current(page) === 'today', 'A3: Yes leaves');
+    check(!(await warns(page)), 'A3: nothing to warn about afterwards');
+    await o.context.close();
+  });
+  await step('A3 page form', async () => {
+    const o = await places(); const { page } = o; const box = page.locator('form[data-form=import] input').first();
+    await box.fill('https://example.test/cal.ics');
+    await back(page); check(o.asked.length === 1 && await current(page) === 'places' && await box.inputValue() === 'https://example.test/cal.ics', 'A3: text typed on the page itself is asked about too');
+    await o.context.close();
   });
 
   // SEC-4: the sign-in library comes from our own site, with an integrity hash.

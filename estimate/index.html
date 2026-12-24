@@ -121,27 +121,37 @@
     <div class="section-title"><h1 id="h-address" tabindex="-1">Your property</h1></div>
     <p class="muted">Type your address to see what is on your property and the ways it could earn. Free, no sign-up. Everyspace does not save your address or your answers; it keeps only an anonymous count of estimates shown.</p>
     <script>
-    // In place before the form exists. Until app.js has loaded, pressing the button would send the address as a plain form, which
-    // puts it in the web address (?address=), the browser history and the server's log. Instead it waits after the #, which stays in
-    // the browser: app.js starts the lookup from there as soon as it runs, then clears it (startFromUrl). Once app.js is there it
-    // handles the form itself first, and this does nothing.
+    // In place before the form exists. window.__esAddress is an address waiting for app.js to load: the home page's note (this tab
+    // only, deleted as it is read), an old #address= link (taken out of the address at once), or an early press of the button.
+    // The script after app.js looks it up. It is never put in the web address, so neither the server nor the history gets it.
+    // A link that also names a parcel or unit is left as it is: app.js reads those parts together.
     (function () {
-      var waiting = false;
-      function put(hash) { try { history.replaceState(history.state, '', location.pathname + location.search + hash); return true; } catch (err) { return false; } }
+      try {
+        var note = JSON.parse(sessionStorage.getItem('everyspace-estimate-address'));
+        sessionStorage.removeItem('everyspace-estimate-address');
+        if (note && note.address) window.__esAddress = note;
+      } catch (err) { /* storage off */ }
+      try {
+        var h = new URLSearchParams(location.hash.slice(1));
+        var plain = h.get('address') && Array.from(h.keys()).every(function (k) { return /^(address|lat|lng|precision|source)$/.test(k); })
+          && !/[?&](parcel|scope|unit|address)=/.test(location.search);
+        if (plain) {
+          history.replaceState(history.state, '', location.pathname + location.search);
+          window.__esAddress = Object.fromEntries(h);
+        }
+      } catch (err) { /* app.js reads the link itself */ }
       document.addEventListener('submit', function (e) {
         if (!e.target || e.target.id !== 'address-form' || e.defaultPrevented) return;
         e.preventDefault();
         var v = document.getElementById('address').value.trim();
-        if (!v || !put('#address=' + encodeURIComponent(v))) return;
-        waiting = true;
+        if (!v) return;
+        window.__esAddress = { address: v };
         var s = document.getElementById('status');
         if (s) s.textContent = 'Still loading. The lookup starts by itself in a moment.';
       });
-      document.addEventListener('input', function (e) { // changed after pressing: keep what is in the box and wait for a new press
-        if (!waiting || !e.target || e.target.id !== 'address') return;
-        waiting = false;
-        if (!/^#address=/.test(location.hash)) return;
-        put('');
+      document.addEventListener('input', function (e) { // changed by hand: keep what is in the box and wait for a new press
+        if (!window.__esAddress || !e.target || e.target.id !== 'address') return;
+        delete window.__esAddress;
         var s = document.getElementById('status');
         if (s) s.textContent = '';
       });
@@ -151,13 +161,13 @@
       <div>
         <label class="f" for="address">Property address</label>
         <div class="suggest-wrap">
-          <input id="address" name="address" type="text" autocomplete="street-address" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="123 Main St, Los Angeles, CA 90001" aria-describedby="address-help">
+          <input id="address" type="text" autocomplete="street-address" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="123 Main St, Los Angeles, CA 90001" aria-describedby="address-help">
         </div>
         <p id="address-help" class="tiny muted">Start typing and pick your address</p>
       </div>
       <div>
         <label class="f" for="listing-link">Already renting it out? <span class="muted">(optional)</span></label>
-        <input id="listing-link" name="listing" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="600" placeholder="Paste your Airbnb, Vrbo or other listing link" aria-describedby="listing-help listing-status">
+        <input id="listing-link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="600" placeholder="Paste your Airbnb, Vrbo or other listing link" aria-describedby="listing-help listing-status">
         <p id="listing-help" class="tiny muted">Searching the web cannot tell if an address is listed, because sites hide it. A link can. It is read in your browser only: Everyspace does not open it.</p>
         <p id="listing-status" class="tiny" role="status" aria-live="polite" data-state="none" hidden></p>
       </div>
@@ -166,6 +176,7 @@
         <button class="btn ghost" id="manual-start" type="button">Skip and enter details myself</button>
       </div>
     </form>
+    <script>if (window.__esAddress) document.getElementById('address').value = window.__esAddress.address;</script>
     <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
   </section>
 
@@ -193,5 +204,20 @@
   </div>
 </footer>
 <script type="module" src="./app.js"></script>
+<script type="module">
+// Runs after app.js: looks up the waiting address as if the button had been pressed, with a chosen suggestion's coordinates.
+import { setPickedLocation } from './address-suggest.js';
+import { keptSearch } from '../core/url-switches.js';
+const note = window.__esAddress;
+delete window.__esAddress;
+if (note) {
+  history.replaceState(null, '', location.pathname + keptSearch(location.search)); // only the page switches stay, as for any arriving address
+  const input = document.getElementById('address');
+  const text = String(note.address).trim().slice(0, input.maxLength);
+  input.value = text;
+  if (note.lat != null && note.lng != null) setPickedLocation({ text, lat: Number(note.lat), lng: Number(note.lng), precision: note.precision, source: note.source });
+  if (text) document.getElementById('address-form').requestSubmit();
+}
+</script>
 </body>
 </html>

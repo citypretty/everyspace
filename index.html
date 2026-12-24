@@ -90,30 +90,33 @@
       <h1 id="home-title">What could your property <span>earn?</span></h1>
       <p class="home-lede">See what’s on your property and explore the ways it could earn.</p>
       <script>
-      // In place before the form exists, so there is no moment when pressing the button sends the address as a plain form,
-      // which would put it in the web address (?address=), the browser history and the server's log. After the # it stays in the browser.
+      // The address is handed to the estimator as a note kept in this tab only (read once, then deleted), so it is never part of a
+      // web address: not sent to the server, not saved in the browser's history. The box has no name, so without this script a
+      // press sends nothing typed. Only when the browser refuses storage does the address travel after the #, which stays in the browser.
       document.addEventListener('submit', function (e) {
         if (!e.target || e.target.id !== 'home-form') return;
         e.preventDefault();
         var v = document.getElementById('address').value.trim();
         if (!v) return;
-        var to = 'estimate/#address=' + encodeURIComponent(v);
+        var note = { address: v };
         try {
           var p = window.everyspacePicked && window.everyspacePicked(v); // set by the module at the end of the page; not there yet on a slow connection
           if (p && isFinite(p.lat) && isFinite(p.lng)) {
-            to += '&lat=' + Number(p.lat).toFixed(6) + '&lng=' + Number(p.lng).toFixed(6);
-            if (p.precision) to += '&precision=' + encodeURIComponent(p.precision);
-            if (p.source) to += '&source=' + encodeURIComponent(p.source);
+            note.lat = Number(Number(p.lat).toFixed(6)); note.lng = Number(Number(p.lng).toFixed(6));
+            if (p.precision) note.precision = p.precision;
+            if (p.source) note.source = p.source;
           }
         } catch (err) { /* fall back to the address alone */ }
-        location.href = to;
+        try { sessionStorage.setItem('everyspace-estimate-address', JSON.stringify(note)); location.href = 'estimate/'; }
+        catch (err) { location.href = 'estimate/#' + new URLSearchParams(note).toString().replace(/\+/g, '%20'); }
       }, true);
       </script>
       <form id="home-form" action="estimate/" method="get">
+        <noscript><p><strong>The estimator needs JavaScript.</strong> Turn it on to look up an address.</p></noscript>
         <label class="f" for="address">Property address</label>
         <div class="home-address-entry">
           <div class="suggest-wrap">
-            <input id="address" name="address" type="text" autocomplete="street-address" required maxlength="300" pattern=".*\S.*" title="Type your street address" placeholder="Street address, city, state" aria-describedby="address-help">
+            <input id="address" type="text" autocomplete="street-address" required maxlength="300" pattern=".*\S.*" title="Type your street address" placeholder="Street address, city, state" aria-describedby="address-help">
           </div>
           <button class="btn primary" type="submit">Find my property</button>
         </div>

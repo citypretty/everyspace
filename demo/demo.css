@@ -1,62 +1,65 @@
-/* "See how it works". Loaded on demand by demo.js. Colours, type and the .card/.btn/.chip/.callout/.logo pieces come from
-   ../estimate/app.css, already on the page; site colours and the month view follow ../host/index.html. */
+/* The demo player. Loaded on demand by demo.js; home.css reserves its height, so nothing moves when it arrives. Colours, type
+   and the .card/.btn/.chip/.callout/.logo pieces come from ../estimate/app.css; site colours and the month view follow
+   ../host/index.html. */
 .xd {
   --xd-airbnb: #e0475e; --xd-vrbo: #2a5bd7; --xd-booking: #0b3d91;
-  margin-top: 1.5rem;
-  padding: clamp(.625rem, 2vw, 1.25rem);
-  border: 1px solid var(--accent-line);
-  border-radius: 1.25rem;
-  /* the lot map's survey grid */
-  background:
-    linear-gradient(var(--accent-soft) 1px, transparent 1px) 0 0 / 100% 24px,
-    linear-gradient(90deg, var(--accent-soft) 1px, transparent 1px) 0 0 / 24px 100%,
-    var(--surface-2);
+  display: flex; flex-direction: column; gap: .5rem; height: 100%; min-width: 0;
 }
 .xd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* browser frame */
-.xd-frame { max-width: 52rem; margin-inline: auto; overflow: hidden; border: 1px solid var(--line); border-radius: .875rem; background: var(--bg); box-shadow: var(--shadow); }
-.xd-bar { display: flex; align-items: center; gap: .75rem; padding: .5rem .75rem; border-bottom: 1px solid var(--line); background: var(--surface); font-size: .875rem; }
-.xd-dots { display: flex; gap: 5px; }
-.xd-dots i { width: 9px; height: 9px; border: 1.5px solid var(--muted); border-radius: 2px; }
+/* what is happening, and why */
+.xd-say { flex: none; height: 4rem; overflow: hidden; }
+.xd-say p { margin: 0; }
+.xd-title { color: var(--ink); font: 750 1.1875rem/1.3 var(--display); letter-spacing: -.02em; }
+.xd-line { color: var(--ink-2); font-size: .9375rem; line-height: 1.35; }
+.xd-count { color: var(--muted); white-space: nowrap; }
+
+/* browser window */
+.xd-frame { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--line); border-radius: .875rem; background: var(--bg); box-shadow: var(--shadow); }
+.xd-bar { display: flex; flex: none; align-items: center; gap: .625rem; padding: .375rem .75rem; border-bottom: 1px solid var(--line); background: var(--surface); font-size: .875rem; }
+.xd-dots { display: flex; flex: none; gap: 5px; }
+.xd-dots i { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); opacity: .6; }
 .xd-url { flex: 1; min-width: 0; overflow: hidden; padding: .125rem .75rem; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
-.xd-tag { flex: none; padding: .125rem .625rem; border: 1px dashed var(--accent); border-radius: 999px; color: var(--accent); font-weight: 700; }
-.xd-screen { position: relative; height: 28rem; overflow: hidden; }
+.xd-tag { flex: none; padding: .0625rem .5rem; border: 1px dashed var(--accent); border-radius: 999px; color: var(--accent); font-weight: 700; }
+.xd-screen { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .xd-view { display: flex; flex-direction: column; height: 100%; overflow: hidden; animation: xd-in .3s ease-out; }
 @keyframes xd-in { from { opacity: 0; } }
 
 /* pointer: its tip is at the element's own origin */
-.xd-pointer { position: absolute; left: -5px; top: -3px; z-index: 5; width: 30px; height: 30px; transform: translate(600px, 400px); transition: transform .9s cubic-bezier(.45, .05, .2, 1); pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+.xd-pointer { position: absolute; top: -3px; left: -5px; z-index: 5; width: 28px; height: 28px; transform: translate(360px, 320px); transition: transform .9s cubic-bezier(.45, .05, .2, 1); pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
 .xd-pointer path { fill: var(--ink); stroke: var(--surface); stroke-width: 1.5; stroke-linejoin: round; }
 .xd-view .is-hit { outline: 3px solid var(--accent); outline-offset: 3px; animation: xd-tap .6s ease-out; }
 @keyframes xd-tap { from { box-shadow: 0 0 0 0 var(--accent); } to { box-shadow: 0 0 0 16px transparent; } }
 .xd-view [data-after] { visibility: hidden; }
 .xd-view [data-after].is-on { visibility: visible; animation: xd-in .35s ease-out; }
+.xd-still * { animation: none !important; transition: none !important; }
 
-/* caption: a survey tag */
-.xd-say { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .25rem .75rem; min-height: 4.25rem; margin: .5rem auto 0; max-width: 52rem; text-align: center; }
-.xd-count { padding: .125rem .625rem; border-radius: .375rem; background: var(--accent); color: var(--accent-ink); font-size: .875rem; font-weight: 700; }
-.xd-caption { color: var(--ink); font: 700 1.1875rem/1.3 var(--display); letter-spacing: -.02em; }
-
-/* steps: a row of adjoining lots */
-.xd-strip { display: flex; overflow-x: auto; margin: .25rem auto 0; padding: 4px; max-width: max-content; scrollbar-width: thin; overscroll-behavior-x: contain; }
-.xd-step { position: relative; display: inline-flex; flex: none; align-items: center; gap: .375rem; min-height: 44px; margin-left: -1px; padding: .375rem .75rem; border: 1px solid var(--accent-line); background: var(--surface); color: var(--ink-2); font-size: .875rem; font-weight: 650; cursor: pointer; }
-.xd-step:first-child { margin-left: 0; border-radius: .625rem 0 0 .625rem; }
-.xd-step:last-child { border-radius: 0 .625rem .625rem 0; }
-.xd-mark { width: .625rem; height: .625rem; border: 1.5px solid currentColor; border-radius: 2px; }
-.xd-step[data-done] { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 -4px 0 var(--accent); }
-.xd-step[data-done] .xd-mark { width: .375rem; height: .6875rem; margin-inline: .125rem; border-width: 0 2px 2px 0; border-radius: 0; transform: rotate(45deg) translate(-1px, -1px); }
-.xd-step[aria-current="step"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-.xd-step[aria-current="step"] .xd-mark { background: currentColor; }
-.xd[data-playing="true"] .xd-step[aria-current="step"]::after { content: ''; position: absolute; left: 6px; right: 6px; bottom: 4px; height: 3px; border-radius: 2px; background: currentColor; transform-origin: left; animation: xd-run var(--xd-ms) linear both; }
-@keyframes xd-run { from { transform: scaleX(0); } }
-
-.xd-controls { display: flex; justify-content: center; gap: .625rem; margin-top: .75rem; }
-.xd-ctl { display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-width: 48px; min-height: 48px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--surface); color: var(--ink); font-weight: 700; cursor: pointer; }
+/* controls: Back, a bar for each step, Next; then Pause and Full screen */
+.xd-controls { display: grid; flex: none; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "back strip next" ". play full"; align-items: center; gap: .25rem .375rem; }
+.xd-back { grid-area: back; } .xd-next { grid-area: next; } .xd-strip { grid-area: strip; }
+.xd-play { grid-area: play; justify-self: center; min-width: 7.5rem; } .xd-full { grid-area: full; }
+.xd-ctl { display: inline-flex; align-items: center; justify-content: center; gap: .375rem; min-width: 44px; min-height: 44px; padding: 0 .5rem; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--surface); color: var(--ink); font-weight: 700; cursor: pointer; }
+.xd-ctl[hidden] { display: none; }
 .xd-ctl svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.xd-play { min-width: 8rem; border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
-.xd-ctl:focus-visible, .xd-step:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; z-index: 1; }
-.xd-note { margin-top: .625rem; color: var(--muted); font-size: .875rem; text-align: center; }
+.xd-strip { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(4.25rem, 1fr); gap: .25rem; min-width: 0; overflow-x: auto; padding: 3px; scrollbar-width: none; overscroll-behavior-x: contain; }
+.xd-step { display: flex; flex-direction: column; justify-content: flex-start; gap: .25rem; min-width: 44px; min-height: 52px; padding: .25rem 0 0; border: 0; background: transparent; color: var(--muted); font-size: .875rem; font-weight: 650; line-height: 1.15; letter-spacing: -.02em; cursor: pointer; }
+.xd-track { display: block; width: 100%; height: 5px; overflow: hidden; border-radius: 3px; background: var(--line); }
+.xd-fill { display: block; width: 100%; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: left; }
+.xd-step[aria-current="step"] { color: var(--ink); font-weight: 750; }
+.xd-ctl:focus-visible, .xd-step:focus-visible { outline: 3px solid var(--ink); outline-offset: -1px; }
+.xd-note { flex: none; margin: 0; text-align: center; color: var(--muted); font-size: .875rem; line-height: 1.3; }
+
+/* phone: the step bars get the whole width, the buttons sit together under them */
+@media (max-width: 560px) {
+  .xd-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "strip strip strip strip" "back play next full"; justify-items: center; }
+  .xd-strip { justify-self: stretch; }
+  .xd-play { min-width: 0; width: 100%; }
+}
+
+/* full screen, and the large in-page view where there is no full screen */
+.xd:fullscreen { padding: 1rem max(1rem, calc(50vw - 30rem)); background: var(--bg); }
+.xd-large { position: fixed; inset: 0; z-index: 100; height: auto; padding: 1rem max(1rem, calc(50vw - 30rem)); overflow: auto; background: var(--bg); }
+.xd-noscroll { overflow: hidden; }
 
 /* ---- the mock screens ---- */
 .xd-view { font-size: .875rem; line-height: 1.4; }
@@ -77,10 +80,10 @@
 .xs-who { align-self: center; margin-left: .375rem; color: var(--muted); }
 .xs-tab svg { display: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 /* the page sits in the middle of the frame, so a short screen leaves no empty band under it */
-.xs-body { display: grid; flex: 1; align-content: center; gap: .625rem; width: 100%; max-width: 40rem; min-height: 0; margin-inline: auto; padding: 1rem; }
-.xs-hero { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); align-items: center; gap: 1.25rem; max-width: none; padding: 1.5rem; }
+.xs-body { display: grid; flex: 1; align-content: center; gap: .5rem; width: 100%; max-width: 40rem; min-height: 0; margin-inline: auto; padding: .75rem; }
+.xs-hero { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: center; gap: 1rem; max-width: none; }
 .xs-hero > div { display: grid; gap: .625rem; }
-.xs-h1 { font: 700 2.125rem/1.05 var(--display); letter-spacing: -.05em; }
+.xs-h1 { font: 700 1.875rem/1.05 var(--display); letter-spacing: -.05em; }
 .xs-h2 { font: 700 1.5rem/1.15 var(--display); letter-spacing: -.04em; }
 .xs-h3 { font: 700 1rem/1.25 var(--display); }
 .xs-lede { color: var(--ink-2); font-size: 1rem; }
@@ -104,12 +107,11 @@
 .xs-idea .chip { padding-block: 0; }
 .xs-idea strong { display: block; font: 700 1.125rem/1.3 var(--display); }
 .xs-handoff { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .625rem; border-color: var(--accent-line); }
-.xs-auth { display: grid; gap: .5rem; width: min(100%, 24rem); margin-inline: auto; }
 .xs-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .xs-cal { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .xs-wds, .xs-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .xs-wds { padding: .25rem 0; background: var(--surface-2); color: var(--muted); font-weight: 700; text-align: center; }
-.xs-week { grid-template-rows: 1.5rem 1.375rem .375rem; border-top: 1px solid var(--line); }
+.xs-week { grid-template-rows: 1.25rem 1.375rem .25rem; border-top: 1px solid var(--line); }
 .xs-day { grid-row: 1 / -1; padding: .125rem .375rem; color: var(--ink-2); }
 .xs-day + .xs-day { border-left: 1px solid var(--line); }
 .xs-day.out { background: var(--surface-2); }
@@ -124,16 +126,25 @@
 .xs-req { display: flex; flex-wrap: wrap; gap: .75rem; margin: .5rem 0 .75rem; }
 .xs-go { justify-self: start; margin-top: .625rem; }
 
-/* ---- phone: a phone frame showing the phone version of the same screens ---- */
-@media (max-width: 640px) {
-  .xd { padding: .5rem; }
-  .xd-frame { max-width: 22.5rem; border: 6px solid var(--ink); border-radius: 2rem; }
-  .xd-bar { justify-content: center; }
-  .xd-dots { display: none; }
-  .xd-url { flex: 0 1 auto; }
-  .xd-screen { height: 36rem; }
+.xs-week [data-from="1"] { grid-column-start: 1; }
+.xs-week [data-from="2"] { grid-column-start: 2; } .xs-week [data-to="2"] { grid-column-end: 2; }
+.xs-week [data-from="3"] { grid-column-start: 3; } .xs-week [data-to="3"] { grid-column-end: 3; }
+.xs-week [data-from="4"] { grid-column-start: 4; } .xs-week [data-to="4"] { grid-column-end: 4; }
+.xs-week [data-from="5"] { grid-column-start: 5; } .xs-week [data-to="5"] { grid-column-end: 5; }
+.xs-week [data-from="6"] { grid-column-start: 6; } .xs-week [data-to="6"] { grid-column-end: 6; }
+.xs-week [data-from="7"] { grid-column-start: 7; } .xs-week [data-to="7"] { grid-column-end: 7; }
+.xs-week [data-from="8"] { grid-column-start: 8; } .xs-week [data-to="8"] { grid-column-end: 8; }
+
+/* ---- a narrow window (phone, or a slim column): the phone version of the same screens ---- */
+.xs-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 1rem; }
+.xs-fact { grid-template-columns: minmax(0, 1fr) auto; }
+
+@container (max-width: 33rem) {
+  .xs-facts { grid-template-columns: minmax(0, 1fr); }
+  .xs-handoff .xs-h3 { display: none; }
+  .xs-handoff { padding: .5rem; }
   .xd-view .logo .xs-brand { line-height: 1.2; white-space: nowrap; }
-  .xs-top:has(.xs-tabs) + .xs-body { padding-bottom: 4.5rem; }
+  .xs-top:has(.xs-tabs) + .xs-body { padding-bottom: 4rem; }
   .xs-top { padding-inline: .625rem; }
   .xd-view .logo .xs-brand span { display: block; line-height: 1.2; }
   .xs-nav .xs-pill:not(.on) { display: none; }
@@ -147,7 +158,7 @@
   .xs-h1 { font-size: 1.875rem; }
   .xs-lot { max-width: 13rem; justify-self: center; }
   .xs-ideas { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
-  .xs-idea { padding: .5rem .75rem; }
+  .xs-idea { padding: .375rem .75rem; }
   .xs-idea { gap: .125rem; }
   .xs-idea strong { display: inline; }
   .xs-body { gap: .5rem; }
@@ -156,11 +167,18 @@
   .xs-wds, .xs-day { font-size: .875rem; }
   .xs-day { padding-inline: .25rem; }
   .xs-bar { margin-inline: 1px; padding-inline: .25rem; letter-spacing: -.03em; }
-  .xd-say { flex-direction: column; min-height: 6rem; justify-content: center; }
-  .xd-strip { max-width: none; }
+  .xs-lot { display: none; }
+  .xs-h1 { font-size: 1.625rem; }
+  .xs-h2 { font-size: 1.25rem; }
+  .xs-body { gap: .375rem; padding-block: .5rem; }
+  .xd-view .xs-idea, .xd-view .xs-handoff { padding-block: .25rem; }
+  .xs-idea p { line-height: 1.25; }
+  .xs-week { grid-template-rows: 1.125rem 1.25rem .125rem; }
+  .xs-bar { line-height: 1.25rem; }
+  .xs-cal + .callout { padding-block: .375rem; }
+  .xs-row .btn { min-height: 32px; padding-block: .25rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .xd *, .xd *::after { animation: none !important; transition: none !important; }
-  .xd[data-playing="true"] .xd-step[aria-current="step"]::after { content: none; }
+  .xd * { animation: none !important; transition: none !important; }
 }

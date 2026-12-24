@@ -30,17 +30,28 @@
 .home main { padding-block: 0 2.625rem; }
 .home main > section { margin-top: 0; }
 
+/* first screen: the title across the top, then the demo player on the left and the address box, the main action, on the
+   right. In the page the address box comes first, so it is also first for the keyboard. */
 .home-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1fr);
-  gap: clamp(1.75rem, 3.9vw, 3.125rem);
-  align-items: center;
-  padding-block: 3.5rem 4rem;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  grid-template-areas: "head head" "demo entry" "demo map";
+  gap: 1.25rem clamp(1.5rem, 3.5vw, 2.75rem);
+  align-items: start;
+  padding-block: 1.5rem 3rem;
 }
+.home-hero-head { grid-area: head; min-width: 0; }
+.home-entry { grid-area: entry; min-width: 0; padding: 1.5rem; border: 2px solid var(--accent); border-radius: 1.125rem; background: var(--surface); box-shadow: var(--shadow); }
+.home-demo { grid-area: demo; min-width: 0; scroll-margin-top: 4.5rem; }
+/* the height is fixed before the player arrives, so nothing on the page moves when it does */
+.home-demo-mount { height: 42rem; }
+.home-demo-wait { display: grid; place-content: center; justify-items: center; gap: 1rem; height: 100%; border: 1px dashed var(--accent-line); border-radius: .875rem; color: var(--accent); text-align: center; }
+.home-demo-wait .home-icon { width: 4rem; height: 4rem; }
+.home-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .home-hero h1 {
-  max-width: 15ch;
-  font-size: var(--display-hero);
+  font-size: clamp(2.25rem, 4.6vw, 3.5rem);
   line-height: var(--display-leading);
   letter-spacing: var(--display-tracking);
   text-wrap: balance;
@@ -49,18 +60,16 @@
 .home-hero h1 span { color: var(--accent); }
 
 .home-lede {
-  max-width: 36ch;
-  margin-top: 1.125rem;
+  margin-top: .625rem;
   color: var(--ink-2);
   font-size: clamp(1.0625rem, 1.5vw, 1.1875rem);
 }
 
-.home-hero form { margin-top: 1.5rem; }
-.home-hero label.f { margin-bottom: .4375rem; font-size: .9375rem; }
+.home-hero label.f { margin-bottom: .4375rem; font-size: 1.0625rem; font-weight: 700; }
 
 .home-address-entry {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   gap: .5rem;
 }
 
@@ -82,6 +91,7 @@
 .home #address-help { margin-top: .125rem; }
 
 .home-lot-map {
+  grid-area: map;
   display: block;
   width: 100%;
   height: auto;
@@ -164,24 +174,23 @@
 
 .home footer { padding-block: 1.5rem 1.875rem; }
 
-@media (max-width: 900px) {
-  .home-address-entry { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 999px) {
+  .home-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: "head" "entry" "demo" "map";
+  }
+  .home-entry { padding: 0; border: 0; background: none; box-shadow: none; }
 }
 
 @media (max-width: 760px) {
   .home-brand { padding-block: 1rem 0; }
   .home main { padding-bottom: 1.75rem; }
 
-  .home-hero {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1.5rem;
-    padding-block: 2.25rem 1.75rem;
-  }
-
+  .home-hero { gap: 1.25rem; padding-block: 1.5rem 1.75rem; }
   .home-hero h1 { font-size: clamp(2.25rem, 11.3vw, 3.25rem); }
-  .home-lede { margin-top: .875rem; }
-  .home-hero form { margin-top: 1.125rem; }
   .home-address-entry input, .home-address-entry .btn { min-height: 3.25rem; }
+  .home-demo-mount { height: 45rem; }
 
   .home-section { padding-block: 1.75rem; }
   .home-ideas, .home-steps { grid-template-columns: minmax(0, 1fr); }

@@ -2,9 +2,11 @@
 // Nothing here is a real control: the screen is inert and hidden from screen readers; `alt` says what each one shows.
 // Only features that work on the live site today belong here. Entering payouts (Money) needs database changes that are not
 // applied to the live project yet, so there is no earnings step.
+// No style attributes: a strict Content-Security-Policy blocks them, so grid places are data attributes (demo.css).
 //   data-target  what the drawn pointer goes to        data-after  what appears once it gets there
+//   data-type    text the player types letter by letter
 
-export const SAMPLE = { owner: 'Sam Sample', email: 'sam@example.com', address: '12 Sample St, Los Angeles, CA 90000', street: '12 Sample St' };
+export const SAMPLE = { owner: 'Sam Sample', address: '12 Sample St, Los Angeles, CA 90000', street: '12 Sample St' };
 
 const LOGO = '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 11h7v9m0-9 4-3 5 4"/></svg>';
 const TAB_ICONS = {
@@ -36,11 +38,11 @@ function month() {
     const first = w * 7 - lead + 1;
     const cells = Array.from({ length: 7 }, (_, c) => {
       const d = first + c;
-      return `<span class="xs-day${d < 1 ? ' out' : ''}" style="grid-column:${c + 1}">${d < 1 ? '' : d}</span>`;
+      return `<span class="xs-day${d < 1 ? ' out' : ''}" data-from="${c + 1}">${d < 1 ? '' : d}</span>`;
     }).join('');
     const rowBars = bars.filter(([, , a, b]) => a <= first + 6 && b >= first).map(([k, n, a, b]) => {
       const from = Math.max(a, first) - first + 1, to = Math.min(b, first + 6) - first + 2;
-      return `<span class="xs-bar" data-site="${k}" style="grid-column:${from}/${to}">${n}</span>`;
+      return `<span class="xs-bar" data-site="${k}" data-from="${from}" data-to="${to}">${n}</span>`;
     }).join('');
     return `<div class="xs-week">${cells}${rowBars}</div>`;
   }).join('');
@@ -48,8 +50,8 @@ function month() {
 
 export const STEPS = [
   {
-    id: 'address', label: 'Address', ms: 5500, url: 'everyspace',
-    caption: 'Type your address. It’s free, with no sign-up.',
+    id: 'address', label: 'Address', title: 'Type your address', ms: 6500, url: 'everyspace',
+    caption: 'It’s free, with no sign-up.',
     alt: `Home page. ${SAMPLE.address} is typed in the property address box.`,
     html: () => `${top('', siteNav('Estimate'))}
       <div class="xs-body xs-hero">
@@ -57,15 +59,15 @@ export const STEPS = [
           <div class="xs-h1">What could your property <em>earn?</em></div>
           <p class="xs-lede">See what’s on your property and explore the ways it could earn.</p>
           <div class="xs-label">Property address</div>
-          <div class="xs-entry"><span class="xs-input typed">${SAMPLE.address}</span><span class="btn primary" data-target>Find my property</span></div>
-          <p class="xs-note">Free · No sign-up · Your address is not saved</p>
+          <div class="xs-entry"><span class="xs-input typed"><span data-type="${SAMPLE.address}">${SAMPLE.address}</span></span><span class="btn primary" data-target>Find my property</span></div>
+          <p class="xs-note">Free, with no sign-up.</p>
           <p class="xs-note xs-after" data-after>Looking up your property…</p>
         </div>
         ${LOT}
       </div>`,
   },
   {
-    id: 'spaces', label: 'Spaces', ms: 6000, url: 'everyspace / estimate',
+    id: 'spaces', label: 'Spaces', title: 'Check your spaces', ms: 6000, url: 'everyspace / estimate',
     caption: 'Check what we found. Fix anything that’s wrong.',
     alt: `The property page for ${SAMPLE.street}: lot size, pool, garage, parking and bedrooms, each one editable.`,
     html: () => `${top('Income estimator', siteNav('Estimate'))}
@@ -82,7 +84,7 @@ export const STEPS = [
       </div>`,
   },
   {
-    id: 'estimate', label: 'Estimate', ms: 7000, url: 'everyspace / estimate',
+    id: 'estimate', label: 'Estimate', title: 'See what it could earn', ms: 7000, url: 'everyspace / estimate',
     caption: 'See what your spaces could earn, as a range.',
     alt: 'What your property could earn. Sample ranges a year: pool $2,000 to $4,500, driveway parking $900 to $2,200, spare room $5,000 to $9,000. A planning estimate, not a promise.',
     html: () => `${top('Income estimator', siteNav('Estimate'))}
@@ -97,23 +99,7 @@ export const STEPS = [
       </div>`,
   },
   {
-    id: 'signin', label: 'Sign in', ms: 5500, url: 'everyspace / host',
-    caption: 'Sign in with email to keep your spaces together.',
-    alt: `Host Console sign-in with email and password, waiting to add ${SAMPLE.street}.`,
-    html: () => `${top('Host', '')}
-      <div class="xs-body">
-        <div class="card xs-auth">
-          <div class="callout ok">Sign in to add <strong>${SAMPLE.street}</strong> to your places.</div>
-          <div class="xs-h2">Sign in</div>
-          <p class="xs-note">Run Airbnb, Vrbo and every other site from one place.</p>
-          <div class="xs-label">Email</div><span class="xs-input typed">${SAMPLE.email}</span>
-          <div class="xs-label">Password</div><span class="xs-input">••••••••••</span>
-          <span class="btn primary xs-wide" data-target>Sign in</span>
-        </div>
-      </div>`,
-  },
-  {
-    id: 'calendar', label: 'Calendar', ms: 6500, url: 'everyspace / host',
+    id: 'calendar', label: 'Calendar', title: 'One calendar for every site', ms: 6000, url: 'everyspace / host',
     caption: 'Bookings from several sites land in one calendar.',
     alt: 'Host Console calendar for June: Airbnb, Vrbo and Booking.com bookings in one month view of the guest room.',
     html: () => `${top('Host', hostNav('Calendar'))}
@@ -125,7 +111,7 @@ export const STEPS = [
       </div>`,
   },
   {
-    id: 'clash', label: 'Clash avoided', ms: 7000, url: 'everyspace / host',
+    id: 'clash', label: 'Clash avoided', title: 'A double booking is caught', ms: 7000, url: 'everyspace / host',
     caption: 'Vrbo asks for nights Airbnb already booked. We say decline.',
     alt: 'A Vrbo request for June 14 to 17 is added. Airbnb already booked those nights, so Everyspace says to decline the Vrbo request.',
     html: () => `${top('Host', hostNav('Inbox'))}
@@ -141,7 +127,7 @@ export const STEPS = [
       </div>`,
   },
   {
-    id: 'booking', label: 'Booking', ms: 6500, url: 'everyspace / host',
+    id: 'booking', label: 'Booking', title: 'Close the dates, then accept', ms: 6500, url: 'everyspace / host',
     caption: 'Close those nights on Airbnb. Then it says “Safe to accept.”',
     alt: 'A Vrbo request for June 19 to 21. Everyspace says to close those dates on Airbnb first. After checking again, it says safe to accept.',
     html: () => `${top('Host', hostNav('Inbox'))}

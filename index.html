@@ -75,9 +75,12 @@
 
 <main class="wrap" id="main">
   <section class="home-hero" aria-labelledby="home-title">
-    <div>
+    <div class="home-hero-head">
+      <div id="book-call-slot"></div>
       <h1 id="home-title">What could your property <span>earn?</span></h1>
       <p class="home-lede">See what’s on your property and explore the ways it could earn.</p>
+    </div>
+    <div class="home-entry">
       <form id="home-form" action="estimate/" method="get">
         <label class="f" for="address">Property address</label>
         <div class="home-address-entry">
@@ -90,6 +93,15 @@
         <p id="address-help" class="home-address-help">Start typing and pick your address</p>
       </form>
     </div>
+    <section id="how-it-works-demo" class="home-demo" aria-labelledby="demo-title">
+      <h2 id="demo-title" class="home-sr">See how it works</h2>
+      <div class="home-demo-mount" data-demo-mount>
+        <div class="home-demo-wait">
+          <svg class="home-icon" aria-hidden="true"><use href="#icon-lot"/></svg>
+          <noscript><p>The walkthrough needs JavaScript.</p></noscript>
+        </div>
+      </div>
+    </section>
     <img class="home-lot-map" src="./assets/home-lot-map.svg" width="512" height="412" alt="Example lot with a home, front yard, backyard, pool and driveway marked.">
   </section>
 
@@ -133,27 +145,6 @@
     </ol>
   </section>
 
-  <section id="how-it-works-demo" class="home-section" aria-labelledby="demo-title" style="scroll-margin-top:4.5rem">
-    <h2 id="demo-title">See how it works</h2>
-    <p class="home-section-intro">Seven short steps, shown with made-up sample data.</p>
-    <div data-demo-mount>
-      <div class="card" style="margin-top:1.5rem;min-height:14rem;display:grid;place-content:center;justify-items:center;gap:1rem;text-align:center">
-        <svg class="home-icon" style="width:4rem;height:4rem;color:var(--accent)" aria-hidden="true"><use href="#icon-lot"/></svg>
-        <button class="btn primary" type="button" data-demo-play style="min-height:48px" hidden>Play the walkthrough</button>
-        <noscript><p>The walkthrough needs JavaScript.</p></noscript>
-      </div>
-    </div>
-    <script type="module">
-    // the walkthrough is fetched only when this section nears the screen, or on Play
-    const section = document.getElementById('how-it-works-demo');
-    const play = section.querySelector('[data-demo-play]');
-    const load = (options) => import('./demo/demo.js').then((m) => m.mount(section.querySelector('[data-demo-mount]'), options)).catch(() => {});
-    play.hidden = false;
-    play.addEventListener('click', () => load({ play: true }));
-    new IntersectionObserver((entries, observer) => { if (entries.some((e) => e.isIntersecting)) { observer.disconnect(); load(); } }, { rootMargin: '300px' }).observe(section);
-    </script>
-  </section>
-
   <section class="home-section home-earnings" aria-labelledby="earnings-title">
     <h2 id="earnings-title">What can earn</h2>
     <p class="home-section-intro">Works for houses, condos and apartment buildings.</p>
@@ -181,6 +172,7 @@
     <p id="attribution">Property data: Los Angeles County public GIS services. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon).</p>
   </div>
 </footer>
+<script type="module" src="./demo/load.js"></script>
 <script type="module">
 import { attachAddressSuggest, getPickedLocation } from './estimate/address-suggest.js';
 import { placeInCoverage } from './core/property-identity.js';

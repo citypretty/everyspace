@@ -17,9 +17,6 @@
 .bk-open:focus-visible { outline: 3px solid var(--accent, #0f766e); outline-offset: 2px; }
 .bk-open svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: var(--accent, #0f766e); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
-/* home page: above the main title */
-.bk-home { margin-bottom: 1.25rem; }
-
 /* host console: only on the sign-in / create-account view */
 .bk-host { display: none; }
 #app:has(.auth-layout) ~ .bk-host { display: flex; width: max-content; max-width: calc(100% - 2rem); margin: 0 auto 2.5rem; }

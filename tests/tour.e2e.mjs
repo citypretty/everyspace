@@ -101,8 +101,11 @@ for (const viewport of [DESKTOP, PHONE]) {
     assert.ok(await page.evaluate(() => window.cls) <= .05, `CLS ${await page.evaluate(() => window.cls)}`);
     await page.evaluate(() => scrollTo(0, 0));
     const box = (s) => page.locator(s).boundingBox();
-    const [slot, title, entry, demo] = [await box('#book-call-slot') ?? await page.locator('#book-call-slot').evaluate((e) => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; }), await box('h1'), await box('.home-entry'), await box('#how-it-works-demo')];
-    assert.ok(slot.y <= title.y && slot.height === 0, 'the empty booking slot sits above the title');
+    const [slot, title, entry, demo] = [await box('#book-call-slot'), await box('h1'), await box('.home-entry'), await box('#how-it-works-demo')];
+    assert.ok(slot.height >= 44 && slot.y + slot.height <= title.y, 'the booking slot sits above the title');
+    assert.equal(await page.locator('[data-booking-open]').count(), 1, 'one booking button on the page');
+    const button = await box('#book-call-slot > [data-booking-open]');
+    assert.ok(button.height >= 44 && button.height <= slot.height, 'the button fits the height kept for it');
     if (viewport === PHONE) assert.ok(title.y < entry.y && entry.y + entry.height <= demo.y, 'title, address box, player');
     else {
       assert.ok(demo.x + demo.width < entry.x && Math.abs(demo.y - entry.y) < 2, 'player left, address box right');

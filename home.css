@@ -42,6 +42,8 @@
   padding-block: 1.5rem 3rem;
 }
 .home-hero-head { grid-area: head; min-width: 0; }
+/* the "Book a call" button; its height is fixed here, so the title never moves whatever happens to the button's own styles */
+#book-call-slot { display: flex; align-items: center; height: 2.75rem; margin-bottom: 1rem; }
 .home-entry { grid-area: entry; min-width: 0; padding: 1.5rem; border: 2px solid var(--accent); border-radius: 1.125rem; background: var(--surface); box-shadow: var(--shadow); }
 .home-demo { grid-area: demo; min-width: 0; scroll-margin-top: 4.5rem; }
 /* the height is fixed before the player arrives, so nothing on the page moves when it does */
@@ -195,4 +197,12 @@
   .home-section { padding-block: 1.75rem; }
   .home-ideas, .home-steps { grid-template-columns: minmax(0, 1fr); }
   .home-steps { gap: 1.125rem; }
+}
+
+/* wide screens: a little tighter, so the whole demo player stays on a 900 px tall first screen with the button above the title */
+@media (min-width: 1000px) {
+  .home-hero { row-gap: 1rem; padding-top: 1rem; }
+  #book-call-slot { margin-bottom: .5rem; }
+  .home-lede { margin-top: .375rem; }
+  .home-demo-mount { height: 41.5rem; }
 }

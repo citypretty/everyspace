@@ -472,6 +472,9 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
   </div></header>
   <div class="wrap auth"><p class="card muted auth-status">Loading…</p></div>
 </div>
+<button type="button" class="bk-open bk-host" data-booking-open aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16v14H4zM4 10.5h16M8 3.5v4M16 3.5v4"/></svg>Book a 15-minute call</button>
+<link rel="stylesheet" href="../booking/button.css">
+<script type="module" src="../booking/button.js"></script>
 <dialog id="dlg"></dialog>
 
 <!-- Here and not in <head>, so the loading screen shows before they arrive. No defer: the script below uses both at once. -->

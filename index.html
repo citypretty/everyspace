@@ -31,6 +31,8 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./estimate/app.css">
 <link rel="stylesheet" href="./home.css">
+<link rel="stylesheet" href="./booking/button.css">
+<script type="module" src="./booking/button.js"></script>
 <!-- Every module behind the address box, so they download together, not one import level at a time. Kept equal to the real import graph by tests/st-fixes.e2e.mjs. -->
 <link rel="modulepreload" href="./estimate/address-suggest.js">
 <link rel="modulepreload" href="./estimate/unit-adapter.js">
@@ -87,7 +89,7 @@
 <main class="wrap" id="main">
   <section class="home-hero" aria-labelledby="home-title">
     <div class="home-hero-head">
-      <div id="book-call-slot"></div>
+      <div id="book-call-slot"><button type="button" class="bk-open bk-home" data-booking-open aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16v14H4zM4 10.5h16M8 3.5v4M16 3.5v4"/></svg>Book a 15-minute call</button></div>
       <h1 id="home-title">What could your property <span>earn?</span></h1>
       <p class="home-lede">See what’s on your property and explore the ways it could earn.</p>
     </div>

@@ -6,8 +6,8 @@
 //  * A working day is a day in settings.days that is not a day off. The window is the first N working days that still have a start
 //    at least min_notice_hours away, so today counts only while it can still be booked.
 //  * Days are cut and labelled in the VISITOR's zone: 2:45 PM Friday in Los Angeles is a Saturday for a visitor in Tokyo.
-//  * "this" week = the Monday-to-Sunday week that holds the visitor's today. Every later day is "next", also when 10 working days
-//    reach into a third week (the contract has only these two words; the label always carries the full date).
+//  * "this" week = the Monday-to-Sunday week that holds the visitor's today. The week after is "next", and anything
+//    beyond is "later" (10 working days usually reach a third week).
 //  * A time the calendar shows as busy is left out. A time another visitor holds, or a day with no calls left, is `taken: true`.
 import { DAY, HOUR, MINUTE, addDays, dateIn, dayLabel, iso, mondayOf, timeLabel, wallToUtc, weekday } from './time.ts';
 
@@ -16,10 +16,12 @@ export type Settings = {
   hours: { start: string; end: string }[]; tz: string; days_off: string[]; paused: boolean;
   email_texts: Record<string, { subject?: string; body?: string }>; owner_emails: string[]; contact_email: string | null;
   mail_cap_reached: boolean;
+  /** Emails the jobs have given up on (3 failures, or a day old). */
+  mails_not_sent?: number;
 };
 export type Busy = { start: string; end: string };
 export type Slot = { start: number; taken: boolean };
-export type SlotDay = { date: string; label: string; week: 'this' | 'next'; times: { start_utc: string; label: string; taken: boolean }[] };
+export type SlotDay = { date: string; label: string; week: 'this' | 'next' | 'later'; times: { start_utc: string; label: string; taken: boolean }[] };
 
 const toMinutes = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
 const toHm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
@@ -55,12 +57,13 @@ export function openSlots(s: Settings, now: number, busy: Busy[], takenStarts: s
 }
 
 export function groupForVisitor(slots: Slot[], now: number, tz: string): SlotDay[] {
-  const thisWeek = mondayOf(dateIn(now, tz));
+  const thisWeek = mondayOf(dateIn(now, tz)); const nextWeek = addDays(thisWeek, 7);
+  const weekOf = (date: string) => { const m = mondayOf(date); return m === thisWeek ? 'this' : m === nextWeek ? 'next' : 'later'; };
   const days = new Map<string, SlotDay>();
   for (const { start, taken } of slots) {
     const date = dateIn(start, tz);
     let day = days.get(date);
-    if (!day) days.set(date, day = { date, label: dayLabel(start, tz), week: mondayOf(date) === thisWeek ? 'this' : 'next', times: [] });
+    if (!day) days.set(date, day = { date, label: dayLabel(start, tz), week: weekOf(date), times: [] });
     day.times.push({ start_utc: iso(start), label: timeLabel(start, tz), taken });
   }
   return [...days.values()];

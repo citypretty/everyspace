@@ -13,7 +13,8 @@ where not exists (select 1 from cron.job where jobname = 'call-bookings-free-hol
 
 -- Every 5 minutes, the work that sends emails: the reminder to the owners 12 hours after a request, the kind "we ran out of
 -- time" email with a link to pick again when a request is still unanswered 2 hours before the call, another try for
--- emails that failed, and calendar events still to be removed.
+-- emails that failed or got stuck (after 5, then 30 minutes; stuck ones after 10; after 3 failures the Calls tab shows a warning),
+-- and calendar events still to be removed.
 select cron.schedule('call-bookings-jobs', '*/5 * * * *', $$
   select net.http_post(
     url := 'https://hnzcwfvxpfsyjpbebevp.supabase.co/functions/v1/booking-admin',
@@ -24,7 +25,7 @@ select cron.schedule('call-bookings-jobs', '*/5 * * * *', $$
 $$)
 where not exists (select 1 from cron.job where jobname = 'call-bookings-jobs');
 
--- Once a day (3:41 AM Los Angeles in winter): delete bookings 12 months after the call, and picks never confirmed after a day.
+-- Once a day (3:41 AM Los Angeles in winter): delete bookings 12 months after the call, and picks never confirmed after 2 days.
 select cron.schedule('call-bookings-delete-old', '41 11 * * *', $$ select public.call_booking_rpc('purge', '{}'::jsonb); $$)
 where not exists (select 1 from cron.job where jobname = 'call-bookings-delete-old');
 

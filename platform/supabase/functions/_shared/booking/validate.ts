@@ -8,7 +8,7 @@ const ERRORS = {
   HOLD_EXPIRED: [410, 'We could only keep that time for 10 minutes. Please pick a time again.', true],
   CODE_WRONG: [400, 'That code is not right.', true],
   CODE_EXPIRED: [410, 'That code no longer works. Please ask for a new one.', true],
-  TOO_MANY_CODES: [429, 'We already sent 3 codes to this address. Please try again in an hour.', false],
+  TOO_MANY_CODES: [429, 'We already sent you several codes. Please use the last one, or try again later.', false],
   TOO_MANY_REQUESTS: [429, 'You already have 2 calls open. Cancel one to book another.', false],
   RATE_LIMITED: [429, 'Too many tries. Please wait a little and try again.', true],
   VALIDATION: [400, 'Please check this field.', false],
@@ -45,6 +45,7 @@ export type Input = Record<string, unknown>;
 export function text(v: unknown, field: string, max: number, opts: { optional?: boolean; lines?: boolean } = {}): string | null {
   if (v === undefined || v === null || v === '') { if (opts.optional) return null; throw invalid(field, 'This field is needed.'); }
   if (typeof v !== 'string') throw invalid(field);
+  if (/\p{Surrogate}/u.test(v)) throw invalid(field); // half a character: the database cannot store it
   if (v.length > max) throw invalid(field, `Please keep this under ${max} characters.`);
   const clean = opts.lines ? manyLines(v) : oneLine(v);
   if (!clean) { if (opts.optional) return null; throw invalid(field, 'This field is needed.'); }
@@ -96,7 +97,7 @@ export function settingsPatch(body: Input, emailKinds: readonly string[]): Parti
     if (k === 'slot_minutes') { if (v !== 15) throw invalid(k, 'Calls last 15 minutes.'); }
     else if (k === 'days') out.days = [...new Set(list(v, k, 7).map((d) => int(d, k, 1, 7)))].sort();
     else if (k === 'window_working_days') out[k] = int(v, k, 1, 60);
-    else if (k === 'min_notice_hours') out[k] = int(v, k, 0, 336);
+    else if (k === 'min_notice_hours') out[k] = int(v, k, 3, 336);
     else if (k === 'max_per_day') out[k] = int(v, k, 1, 50);
     else if (k === 'hours') {
       out.hours = list(v, k, 6).map((h) => {

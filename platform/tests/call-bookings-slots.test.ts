@@ -63,7 +63,7 @@ test('visitors in Paris, New York and Tokyo see their own dates, labels and week
   assert.deepEqual([tokyo[0].date, tokyo[0].label, tokyo[0].times[0].label], ['2026-12-31', 'Thursday, December 31', '5:00 AM']);
   // Friday in Los Angeles is Saturday in Tokyo.
   assert.equal(tokyo[2].label, 'Saturday, January 2');
-  assert.deepEqual(tokyo.map((d) => d.week), ['this', 'this', 'this', ...Array(7).fill('next')]);
+  assert.deepEqual(tokyo.map((d) => d.week), ['this', 'this', 'this', ...Array(5).fill('next'), 'later', 'later']);
 });
 
 test('"this week" follows the visitor\'s Monday, not the owner\'s', () => {
@@ -98,8 +98,8 @@ test('emails: visitor text stays plain, is escaped in HTML, and is never read as
   assert.equal(compose('new_request', { ...PERSON, first_name: 'A\r\nBcc: x@example.com' }, S, LINKS).subject, 'New call request: A Bcc: x@example.com Test');
 });
 
-test('emails: every visitor email has the link, also when the owner writes their own words', () => {
-  for (const kind of ['code', 'request_received', 'accepted', 'another_time', 'declined', 'expired', 'cancelled'] as const) {
+test('emails: every visitor email except the code has the link, also when the owner writes their own words', () => {
+  for (const kind of ['request_received', 'accepted', 'another_time', 'declined', 'expired', 'cancelled'] as const) {
     for (const opts of [{ code: '123456' }, { code: '123456', written: 'Short.' }]) {
       const m = compose(kind, PERSON, { ...S, email_texts: { [kind]: { body: 'Own words' } } }, LINKS, opts);
       assert.equal(m.text.split(`Change or cancel: ${LINK}`).length, 2, kind);
@@ -108,7 +108,10 @@ test('emails: every visitor email has the link, also when the owner writes their
     }
   }
   assert.ok(compose('code', PERSON, { ...S, email_texts: { code: { subject: 'Hello', body: 'No number' } } }, LINKS, { code: '123456' }).text.includes('123456'));
-  assert.ok(!compose('code', PERSON, S, LINKS, { code: '123456' }).text.includes('Ana'), 'nothing typed goes to an unproven address');
+  for (const texts of [{}, { code: { body: '{code} {manage_url} {rebook_url}' } }]) {
+    const m = compose('code', PERSON, { ...S, email_texts: texts }, LINKS, { code: '123456' });
+    assert.ok(!/Ana|manage=/.test(m.subject + m.text + m.html), 'nothing typed and no link goes to an unproven address');
+  }
   assert.ok(compose('request_received', PERSON, S, LINKS).text.includes('Tuesday, December 29 at 9:15 PM (Europe/Paris time)'));
   assert.ok(!toHtml('https://evil.test/', 'https://site.test/call/').includes('<a'));
 });
@@ -116,13 +119,14 @@ test('emails: every visitor email has the link, also when the owner writes their
 test('input: line breaks, bad emails, dates, zones and settings are refused or cleaned', () => {
   assert.equal(oneLine(' A\r\nB\u202e\u0000 C '), 'A B C');
   assert.equal(text('a\r\nb', 'note', 10, { lines: true }), 'a\nb');
+  assert.throws(() => text('A\ud800', 'first_name', 10), { code: 'VALIDATION' }); assert.equal(text('Zo\u00eb \ud83d\ude00', 'first_name', 10), 'Zo\u00eb \ud83d\ude00');
   assert.equal(email(' Ana@Example.com '), 'ana@example.com');
   for (const bad of ['a@b', 'a b@example.com', 'a@example.com\r\nBcc: b@example.com', '<a@example.com>', 'a@example.com,b@example.com', `${'a'.repeat(250)}@example.com`, 5, null]) assert.throws(() => email(bad), { code: 'VALIDATION' }, String(bad));
   assert.equal(instant('2026-12-29T21:15:00+01:00'), '2026-12-29T20:15:00.000Z');
   for (const bad of ['2026-12-29', '2026-02-31T10:00:00Z', 'tomorrow', '2026-12-29T25:00:00Z', 1, '2026-12-29T20:15:00']) assert.throws(() => instant(bad), { code: 'VALIDATION' }, String(bad));
   assert.ok(isTimeZone('Europe/Paris')); for (const bad of ['Mars/Base', '', '../etc', 'x'.repeat(70), 3]) assert.ok(!isTimeZone(bad));
   assert.deepEqual(settingsPatch({ slot_minutes: 15, days: [5, 1, 1], paused: true }, []), { days: [1, 5], paused: true });
-  for (const bad of [{ slot_minutes: 30 }, { days: [8] }, { hours: [{ start: '12:10', end: '15:00' }] }, { hours: [{ start: '15:00', end: '12:00' }] }, { tz: 'Mars' }, { days_off: ['2026-02-31'] }, { paused: 'yes' }, { typo: 1 }, { max_per_day: 0 }, { email_texts: { nope: {} } }]) {
+  for (const bad of [{ slot_minutes: 30 }, { days: [8] }, { hours: [{ start: '12:10', end: '15:00' }] }, { hours: [{ start: '15:00', end: '12:00' }] }, { tz: 'Mars' }, { days_off: ['2026-02-31'] }, { paused: 'yes' }, { typo: 1 }, { max_per_day: 0 }, { min_notice_hours: 2 }, { email_texts: { nope: {} } }]) {
     assert.throws(() => settingsPatch(bad, ['code']), { code: 'VALIDATION' }, JSON.stringify(bad));
   }
 });

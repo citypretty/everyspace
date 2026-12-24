@@ -28,17 +28,17 @@ function fromLa(day, hour, minute) {
 export function slotDays(tz, taken, now = new Date()) {
   const thisWeek = monday(ymd(now, tz));
   const days = new Map();
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0, working = 0; working < 10; i++) { // the contract's window: 10 working days, so up to three calendar weeks
     const la = ymd(new Date(now.getTime() + i * 86400000), 'America/Los_Angeles');
     const weekday = new Date(`${la}T00:00:00Z`).getUTCDay();
     if (weekday === 0 || weekday === 6) continue;
+    working += 1;
     for (const [h, m] of HOURS_LA) {
       const start = fromLa(la, h, m);
       if (start.getTime() < now.getTime() + 12 * 3600000) continue;
       const date = ymd(start, tz);
       const weeks = Math.round((monday(date) - thisWeek) / (7 * 86400000));
-      if (weeks > 1) continue;
-      if (!days.has(date)) days.set(date, { date, label: new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(start), week: weeks === 0 ? 'this' : 'next', times: [] });
+      if (!days.has(date)) days.set(date, { date, label: new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(start), week: ['this', 'next', 'later'][Math.min(weeks, 2)], times: [] });
       const iso = start.toISOString();
       days.get(date).times.push({ start_utc: iso, label: new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(start).replace(/ /g, ' '), taken: taken(iso, days.get(date).times.length) });
     }
@@ -47,15 +47,32 @@ export function slotDays(tz, taken, now = new Date()) {
 }
 
 export function createMock({ csp = () => true } = {}) {
-  const fresh = () => ({ paused: false, unavailable: false, noTimes: false, takeNextHold: false, fail: 0, holdMs: 600000, resendS: 30, code: '123456', contact: 'calls@example.com', tries: 5, holds: new Map(), booked: new Set(), log: [] });
+  const fresh = () => ({ paused: false, unavailable: false, noTimes: false, takeNextHold: false, fail: 0, holdMs: 600000, resendS: 30, code: '123456', contact: 'calls@example.com', tries: 5, nextHold: 1, holds: new Map(), calls: new Map(), booked: new Set(), log: [] });
   const state = fresh();
   const reset = (over = {}) => Object.assign(state, fresh(), over);
   const error = (code, extra = {}) => ({ error: { code, message: code, retryable: false, ...extra } });
+
+  // the "change or cancel" link: state.calls maps a link's token to its call
+  function manage({ action, manage_token: token, start_utc, tz }) {
+    const call = state.calls.get(token);
+    if (!call) return error('VALIDATION', { field: 'manage_token' });
+    const canCancel = ['requested', 'accepted'].includes(call.status);
+    const canRebook = !call.rebooked && (canCancel || call.status === 'expired' || (call.status === 'declined' && call.reason === 'reschedule_offered'));
+    if (action === 'manage_get') return { status: call.status, start_utc: call.start_utc, tz: call.tz, first_name: call.first_name, can_cancel: canCancel, can_rebook: canRebook };
+    if (action === 'manage_cancel') { if (canCancel) call.status = 'cancelled'; return { status: call.status }; }
+    if (!canRebook) return error('VALIDATION', { field: 'status' });
+    if (state.takeNextHold) { state.takeNextHold = false; state.booked.add(start_utc); return error('SLOT_TAKEN'); }
+    const next = `${token}-next`;
+    state.calls.set(next, { status: 'requested', start_utc, tz, first_name: call.first_name });
+    Object.assign(call, { status: 'cancelled', rebooked: true });
+    return { status: 'requested', start_utc, manage_url: `https://example.com/booking/manage.html#manage=${next}` };
+  }
 
   function handle(body) {
     const { action } = body;
     state.log.push(body);
     if (action === 'track') return {};
+    if (action?.startsWith('manage_')) return manage(body);
     if (state.paused || state.unavailable) return { [state.paused ? 'paused' : 'unavailable']: true, contact_email: state.contact };
     if (action === 'slots') {
       const taken = (iso, index) => state.noTimes || index === 1 || state.booked.has(iso) || [...state.holds.values()].some((h) => h.start === iso && h.expires > Date.now());
@@ -63,8 +80,10 @@ export function createMock({ csp = () => true } = {}) {
     }
     if (action === 'hold') {
       if (state.takeNextHold) { state.takeNextHold = false; state.booked.add(body.start_utc); return error('SLOT_TAKEN'); }
-      const id = `hold-${state.holds.size + 1}`;
-      const hold = { token: `token-${id}`, start: body.start_utc, expires: Date.now() + state.holdMs, tries: state.tries };
+      if (body.browser_token !== undefined && !/^[0-9a-f]{32}$/.test(body.browser_token)) return error('VALIDATION', { field: 'browser_token' });
+      if (body.browser_token) for (const [key, h] of state.holds) if (h.browser === body.browser_token) state.holds.delete(key); // one active hold per browser
+      const id = `hold-${state.nextHold++}`;
+      const hold = { browser: body.browser_token, token: `token-${id}`, start: body.start_utc, expires: Date.now() + state.holdMs, tries: state.tries };
       state.holds.set(id, hold);
       return { hold_id: id, hold_token: hold.token, hold_expires_at: new Date(hold.expires).toISOString() };
     }

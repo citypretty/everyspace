@@ -1,10 +1,9 @@
 // "Book a 15-minute call": a modal window with the open times, a short form, an emailed 6-digit code and a receipt.
 // Everything typed lives in memory only. The server decides what is free; this file only shows its answers.
-import { api, track } from './api.js';
+import { api, contactEmail, isOpen, track } from './api.js';
 import { currentEstimate } from './estimate.js';
+import { detectZone, esc, svg, timesList, when, zonePicker } from './times.js';
 
-const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const svg = (d, cls = '') => `<svg class="bk-icon ${cls}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 const ICONS = {
   close: 'M6 6l12 12M18 6 6 18',
   ask: 'M4 5h16v11H9l-5 4zM10 9a2 2 0 1 1 2.5 2v1M12.5 14h0',
@@ -14,18 +13,22 @@ const ICONS = {
   lot: 'M4 4h16v16H4zM4 11h7v9m0-9 4-3 5 4',
 };
 const ROLES = [['homeowner', 'Homeowner'], ['property_manager', 'Property manager'], ['host', 'Host already renting'], ['other', 'Other']];
-const FALLBACK_ZONES = ['America/Los_Angeles', 'America/Denver', 'America/Chicago', 'America/New_York', 'Europe/London', 'Europe/Paris', 'Asia/Tokyo', 'Australia/Sydney', 'UTC'];
 const NOTE_MAX = 500;
 
+// A random number that tells the server "same browser as before", so a new hold frees this browser's previous one and nobody else's.
+// Kept in sessionStorage only (this tab); it says nothing about the visitor.
+const BROWSER_KEY = 'everyspace.booking-browser';
+let browserId = null;
+function browserToken() {
+  try { browserId ??= sessionStorage.getItem(BROWSER_KEY); } catch { /* storage off: it lasts as long as the page */ }
+  if (!/^[0-9a-f]{32}$/.test(browserId ?? '')) {
+    browserId = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    try { sessionStorage.setItem(BROWSER_KEY, browserId); } catch { /* same */ }
+  }
+  return browserId;
+}
+
 const emptyForm = () => ({ first_name: '', last_name: '', email: '', role: '', note: '', share: false, website: '' });
-const detectZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Los_Angeles'; } catch { return 'America/Los_Angeles'; } };
-const zoneName = (tz) => tz.split('/').pop().replace(/_/g, ' ');
-const when = (iso, tz) => {
-  const date = new Date(iso);
-  const day = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'long', month: 'long', day: 'numeric' }).format(date);
-  const time = new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(date).replace(/ /g, ' ');
-  return `${day}, ${time} (${zoneName(tz)})`;
-};
 
 let S = null; // the state of the open window
 let dialog = null;
@@ -48,16 +51,17 @@ export function open(button) {
   if (dialog) return;
   opener = button;
   const tz = detectZone();
-  S = { tz, view: 'times', slots: null, loading: true, busy: false, form: emptyForm(), errors: {}, hold: null, code: '', triesLeft: null, resendAt: 0, notice: '', failure: null, confirming: false, seq: 0, estimate: null };
+  const isReady = isOpen(); // false until the booking service has an address: then the window only says so, and calls nothing
+  S = { tz, view: isReady ? 'times' : 'soon', slots: null, loading: isReady, busy: false, form: emptyForm(), errors: {}, hold: null, code: '', triesLeft: null, resendAt: 0, notice: '', failure: null, confirming: false, seq: 0, estimate: null };
   build();
   document.documentElement.classList.add('bk-locked');
   dialog.showModal();
   document.dispatchEvent(new CustomEvent('everyspace:booking-open'));
-  track('button_click');
+  if (isReady) track('button_click');
   render();
   focus('#bk-title');
   tick = setInterval(onTick, 500);
-  loadSlots();
+  if (isReady) loadSlots();
 }
 
 function close() {
@@ -98,7 +102,7 @@ function build() {
         <div>
           <div class="bk-logo"><i aria-hidden="true">${svg(ICONS.lot)}</i>Everyspace</div>
           <h2 id="bk-title" tabindex="-1">Book a call with EverySpace</h2>
-          <p class="bk-lede">It's a 15-minute video call. Pick any open time below.</p>
+          <p class="bk-lede">It's a 15-minute video call.${S.view === 'soon' ? '' : ' Pick any open time below.'}</p>
         </div>
         <button type="button" class="bk-close" data-bk="close" aria-label="Close">${svg(ICONS.close)}</button>
       </header>
@@ -161,43 +165,7 @@ function renderConfirm() {
 
 const notice = () => (S.notice ? `<p class="bk-notice" id="bk-notice" tabindex="-1">${esc(S.notice)}</p>` : '');
 const failure = () => (S.failure ? `<div class="bk-notice bk-bad"><p>We couldn't reach the booking service. Check your connection. Nothing you typed is lost.</p><button type="button" class="bk-btn" data-bk="retry" id="bk-retry">Try again</button></div>` : '');
-const mail = () => {
-  const address = S.slots?.contact_email;
-  return address ? `<p>Email us at <a href="mailto:${esc(address)}">${esc(address)}</a> and we'll find a time.</p>` : '<p>Please try again later.</p>';
-};
-
-function zonePicker() {
-  let zones;
-  try { zones = Intl.supportedValuesOf('timeZone'); } catch { zones = FALLBACK_ZONES; }
-  if (!zones.includes(S.tz)) zones = [S.tz, ...zones];
-  return `<div class="bk-zone">
-    <p>Times are shown in your time zone, <strong data-zone>${esc(zoneName(S.tz))}</strong></p>
-    <label for="bk-tz" class="bk-sr">Change time zone</label>
-    <select id="bk-tz">${zones.map((z) => `<option value="${esc(z)}"${z === S.tz ? ' selected' : ''}>${esc(z.replace(/_/g, ' '))}</option>`).join('')}</select>
-  </div>`;
-}
-
 const ownHold = (start) => S.hold && S.hold.start_utc === start && S.hold.expires > Date.now();
-
-function timesList() {
-  if (S.loading) return `<div class="bk-skeleton" role="status"><span class="bk-sr">Loading open times</span>${'<div class="bk-skel-row" aria-hidden="true"><i></i><i></i><i></i><i></i></div>'.repeat(4)}</div>`;
-  if (!S.slots) return '';
-  if (S.slots.paused || S.slots.unavailable) return `<div class="bk-empty" data-state="paused"><h3>Online booking is ${S.slots.paused ? 'paused' : 'unavailable'} right now</h3>${mail()}</div>`;
-  const days = S.slots.days ?? [];
-  if (!days.some((d) => d.times.some((t) => !t.taken || ownHold(t.start_utc)))) return `<div class="bk-empty" data-state="full"><h3>No times left in the next two weeks</h3>${mail()}</div>`;
-  const groups = [['this', 'This week'], ['next', 'Next week']];
-  return groups.map(([key, title]) => {
-    const mine = days.filter((d) => d.week === key && d.times.length);
-    if (!mine.length) return '';
-    return `<section class="bk-week" data-week="${key}"><h3>${title}</h3>${mine.map((d) => `
-      <div class="bk-day" role="group" aria-label="${esc(d.label)}" data-date="${esc(d.date)}">
-        <h4>${esc(d.label)}</h4>
-        <div class="bk-times">${d.times.map((t) => (t.taken && !ownHold(t.start_utc)
-    ? `<button type="button" class="bk-time bk-taken" aria-disabled="true" data-taken><span>${esc(t.label)}</span><span class="bk-sr"> taken</span></button>`
-    : `<button type="button" class="bk-time" data-bk="pick" data-start="${esc(t.start_utc)}">${esc(t.label)}</button>`)).join('')}</div>
-      </div>`).join('')}</section>`;
-  }).join('');
-}
 
 const err = (name) => (S.errors[name] ? `<p class="bk-error" id="bk-${name}-error">${esc(S.errors[name])}</p>` : '');
 const invalid = (name, extra = '') => `aria-describedby="${[S.errors[name] ? `bk-${name}-error` : '', extra].filter(Boolean).join(' ')}" aria-invalid="${S.errors[name] ? 'true' : 'false'}"`;
@@ -252,11 +220,17 @@ function codeView() {
   </form>`;
 }
 
+function soonView() {
+  const contact = contactEmail();
+  return `<div class="bk-empty" data-state="soon"><h3>Booking opens soon.</h3>${contact ? `<p>Write to us at <a href="mailto:${esc(contact)}">${esc(contact)}</a>.</p>` : '<p>Please check back soon.</p>'}<button type="button" class="bk-btn bk-primary" data-bk="close">Close</button></div>`;
+}
+
 function render() {
   if (!dialog) return;
   const body = $('.bk-body');
   dialog.dataset.view = S.view;
-  if (S.view === 'times') body.innerHTML = `${notice()}${zonePicker()}${failure()}<div class="bk-slots" aria-busy="${S.loading || S.busy}">${timesList()}</div>`;
+  if (S.view === 'times') body.innerHTML = `${notice()}${zonePicker(S.tz)}${failure()}<div class="bk-slots" aria-busy="${S.loading || S.busy}">${timesList({ slots: S.slots, loading: S.loading, own: ownHold })}</div>`;
+  else if (S.view === 'soon') body.innerHTML = soonView();
   else if (S.view === 'form') body.innerHTML = formView();
   else if (S.view === 'code') body.innerHTML = codeView();
   else body.innerHTML = `<div class="bk-empty bk-sent">${svg(ICONS.done, 'bk-big')}<h3 id="bk-sent" tabindex="-1">Request sent. We confirm by email.</h3><p>${esc(when(S.hold.start_utc, S.tz))}</p><button type="button" class="bk-btn bk-primary" data-bk="close">Done</button></div>`;
@@ -342,7 +316,7 @@ function pick(start) {
   if (ownHold(start)) { showForm(); return; }
   track('time_picked');
   run(async (session) => {
-    const held = await api('hold', { start_utc: start, tz: session.tz });
+    const held = await api('hold', { start_utc: start, tz: session.tz, browser_token: browserToken() });
     if (S !== session) return;
     session.hold = { id: held.hold_id, token: held.hold_token, expires: Date.parse(held.hold_expires_at), start_utc: start };
     session.code = ''; session.triesLeft = null; session.errors = {};

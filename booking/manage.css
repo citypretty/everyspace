@@ -1,0 +1,12 @@
+/* The "change or cancel" page: the booking window's look (booking.css) as an ordinary page. */
+.bk-page { height: auto; min-height: 24rem; margin: 2rem auto; overflow: visible; }
+.bk-page .bk-main { height: auto; overflow: visible; }
+.bk-page .bk-logo { width: max-content; min-height: 44px; color: inherit; text-decoration: none; }
+.bk-page #bk-title { margin-bottom: 0; }
+.bk-page .bk-body > * + * { margin-top: 14px !important; }
+.bk-page .bk-body h2 { font-size: 20px; letter-spacing: -.02em; }
+.bk-page .bk-acts { display: flex; flex-wrap: wrap; gap: 12px; }
+.bk-page a.bk-btn { display: inline-flex; align-items: center; text-decoration: none; }
+@media (max-width: 600px) {
+  .bk-page { min-height: 100vh; min-height: 100dvh; margin: 0; }
+}

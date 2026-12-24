@@ -74,7 +74,7 @@ await scenario('lazy: the page ships only the button; the window files come on f
   assert.ok((await page.getByRole('button', { name: 'Book a 15-minute call' }).boundingBox()).height >= 44);
 });
 
-await scenario('happy path to "Request sent", events, tracking, honeypot, no storage', async (page, ctx) => {
+await scenario('happy path to "Request sent", events, tracking, honeypot, nothing typed is stored', async (page, ctx) => {
   await page.evaluate(() => { window.seen = []; for (const e of ['open', 'close']) document.addEventListener(`everyspace:booking-${e}`, () => window.seen.push(e)); });
   await openWindow(page);
   await freeTimes(page).first().waitFor();
@@ -112,7 +112,7 @@ await scenario('happy path to "Request sent", events, tracking, honeypot, no sto
   await page.getByRole('button', { name: 'Done' }).click();
   await dialog(page).waitFor({ state: 'detached' });
   assert.deepEqual(await page.evaluate(() => window.seen), ['open', 'close']);
-  assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0);
+  assert.deepEqual(await page.evaluate(() => [Object.keys(sessionStorage), localStorage.length, document.cookie]), [['everyspace.booking-browser'], 0, ''], 'only the random browser token is kept, for this tab');
   assert.equal((await ctx.cookies()).length, 0);
 });
 
@@ -293,6 +293,151 @@ await scenario('phone: full screen, rows of 3, no sideways scroll on any screen'
 }, { viewport: { width: 390, height: 844 } });
 
 const useMock = 'window.EVERYSPACE_BOOKING_URL = "/functions/v1/booking";';
+
+await scenario('a third calendar week shows under "Later", after the others', async (page) => {
+  let last = '';
+  await page.route('**/functions/v1/booking', async (route) => { // whatever today is, make the last day a third-week one
+    const response = await route.fetch(); const data = await response.json();
+    if (data.days?.length) { data.days.at(-1).week = 'later'; last = data.days.at(-1).date; }
+    await route.fulfill({ response, json: data });
+  });
+  await openWindow(page);
+  await page.locator('.bk-week[data-week="later"]').waitFor();
+  assert.equal(await page.locator('.bk-week h3').last().innerText(), 'Later');
+  assert.equal(await page.locator('.bk-week').last().locator('.bk-day').last().getAttribute('data-date'), last);
+  await page.locator('.bk-week[data-week="later"] .bk-time[data-bk="pick"]').first().click();
+  await page.locator('#bk-first_name').waitFor();
+});
+
+await scenario('a hold carries a random browser token: one per browser, in sessionStorage only', async (page) => {
+  await toForm(page);
+  await page.getByRole('button', { name: 'Change time' }).click();
+  await freeTimes(page).nth(2).click();
+  await page.locator('#bk-first_name').waitFor();
+  const first = sent('hold').map((b) => b.browser_token);
+  assert.equal(first.length, 2);
+  assert.match(first[0], /^[0-9a-f]{32}$/);
+  assert.equal(first[1], first[0], 'the same browser keeps its token');
+  assert.equal(mock.state.holds.size, 1, 'the new hold freed the one before');
+  await page.reload();
+  await toForm(page);
+  assert.equal(sent('hold').at(-1).browser_token, first[0], 'also after a reload');
+  assert.ok(mock.state.log.every((b) => b.action === 'hold' || !('browser_token' in b)), 'sent with a hold only');
+  assert.deepEqual(await page.evaluate(() => [Object.values(sessionStorage), localStorage.length, document.cookie]), [[first[0]], 0, '']);
+  await page.evaluate(() => sessionStorage.clear());
+  await page.reload();
+  await toForm(page);
+  assert.notEqual(sent('hold').at(-1).browser_token, first[0], 'another browser gets another token');
+});
+
+// ------------------------------------------------------------------ before the service has an address (the state it ships in)
+for (const [name, where, selector] of [['home page', '/', '.bk-home'], ['Host Console', '/host/', '.bk-host']]) {
+  await scenario(`placeholder address, ${name}: "Booking opens soon", nothing sent, nothing thrown`, async (page) => {
+    if (where === '/host/') {
+      await page.waitForFunction(() => !document.querySelector('#app .auth-status'));
+      await page.evaluate(() => { document.getElementById('app').innerHTML = '<div class="wrap auth auth-layout"><div class="card">Sign in</div></div>'; });
+    }
+    await page.evaluate(() => { window.unhandled = []; addEventListener('unhandledrejection', (e) => window.unhandled.push(String(e.reason))); });
+    const asked = [];
+    page.on('request', (r) => { if (/functions\/v1|YOUR-PROJECT/i.test(r.url())) asked.push(r.url()); });
+    for (let i = 0; i < 2; i++) {
+      await page.locator(selector).click();
+      await page.getByRole('heading', { name: 'Booking opens soon.' }).waitFor();
+      assert.equal(await page.locator('.bk-zone, .bk-skeleton, .bk-time').count(), 0);
+      assert.doesNotMatch(await dialog(page).innerText(), /YOUR-|Pick any open time/);
+      await page.waitForTimeout(700); // past a tick of the window's clock
+      if (i) await page.locator('.bk-empty').getByRole('button', { name: 'Close' }).click(); else await page.keyboard.press('Escape');
+      await dialog(page).waitFor({ state: 'detached' });
+    }
+    assert.deepEqual(asked, []);
+    assert.deepEqual(await page.evaluate(() => window.unhandled), []);
+  }, { url: `${ORIGIN}${where}`, networkErrors: where === '/host/' });
+}
+
+await scenario('placeholder address: every call is refused quietly in the page; a filled-in contact address is shown', async (page) => {
+  const out = await page.evaluate(async () => {
+    const m = await import('/booking/api.js');
+    m.track('button_click');
+    return { open: m.isOpen(), code: await m.api('slots').catch((e) => e.code) };
+  });
+  assert.deepEqual(out, { open: false, code: 'NOT_OPEN' });
+  await page.locator('.bk-home').click();
+  assert.equal(await page.getByRole('link', { name: 'calls@example.com' }).getAttribute('href'), 'mailto:calls@example.com');
+}, { url: `${ORIGIN}/`, init: 'window.EVERYSPACE_BOOKING_CONTACT = "calls@example.com";' });
+
+// ------------------------------------------------------------------ the "change or cancel" page
+const TOKEN = 'made-up-key-1';
+const manageUrl = (extra = '') => `${ORIGIN}/booking/manage.html#manage=${TOKEN}${extra}`;
+const oneCall = (over = {}) => ({ calls: new Map([[TOKEN, { status: 'accepted', start_utc: '2027-01-05T20:15:00.000Z', tz: 'Europe/Paris', first_name: 'Test', ...over }]]) });
+async function manageScenario(name, fn, { state = oneCall(), extra = '', ...options } = {}) {
+  await scenario(`change or cancel: ${name}`, async (page) => {
+    const asked = [];
+    page.on('request', (r) => asked.push({ url: r.url(), referer: r.headers().referer }));
+    await page.goto(manageUrl(extra));
+    await page.waitForFunction(() => !['', 'loading', undefined].includes(document.getElementById('manage').dataset.view));
+    await fn(page);
+    assert.equal(page.url(), `${ORIGIN}/booking/manage.html`, 'the key is out of the address');
+    assert.ok(asked.every((r) => r.url.startsWith(ORIGIN) && !r.referer), 'only our own site is asked, with no referrer');
+    assert.ok(asked.slice(1).every((r) => !r.url.includes(TOKEN)), 'the key is in no other address');
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length + document.cookie.length), 0, 'the key is not stored');
+    assert.equal(await page.evaluate(() => '__esManage' in window), false);
+  }, { url: null, init: useMock, state, ...options });
+}
+
+await manageScenario('shows the call, asks before cancelling, cancels', async (page) => {
+  assert.equal(await page.locator('meta[name="robots"]').getAttribute('content'), 'noindex, nofollow');
+  await page.getByRole('heading', { name: 'Your call is confirmed.' }).waitFor();
+  assert.match(await page.locator('.bk-when').innerText(), /Tuesday, January 5, 9:15 PM \(Paris\)/);
+  await page.getByRole('button', { name: 'Cancel this call' }).click();
+  assert.equal(sent('manage_cancel').length, 0, 'one press does not cancel');
+  await page.getByRole('button', { name: 'Keep my call' }).click();
+  await page.getByRole('button', { name: 'Cancel this call' }).click();
+  await page.getByRole('button', { name: 'Yes, cancel it' }).click();
+  await page.getByRole('heading', { name: 'This call is cancelled.' }).waitFor();
+  assert.deepEqual(sent('manage_cancel'), [{ action: 'manage_cancel', manage_token: TOKEN }]);
+  assert.equal(await page.locator('[data-bk]').count(), 0);
+});
+
+await manageScenario('&rebook=1 opens the times; a taken one is handled; the new time replaces the old', async (page) => {
+  await page.getByRole('heading', { name: 'Pick another time' }).waitFor();
+  mock.state.takeNextHold = true;
+  await freeTimes(page).first().click();
+  await page.getByRole('button', { name: 'Yes, ask for this time' }).click();
+  await page.locator('.bk-notice', { hasText: 'That time was just taken.' }).waitFor();
+  const target = freeTimes(page).nth(2);
+  const start = await target.getAttribute('data-start');
+  await target.click();
+  await page.getByRole('button', { name: 'Yes, ask for this time' }).click();
+  await page.getByRole('heading', { name: 'We have your request.' }).waitFor();
+  assert.equal(sent('manage_rebook').at(-1).start_utc, start);
+  await page.getByRole('button', { name: 'Cancel this call' }).click();
+  await page.getByRole('button', { name: 'Yes, cancel it' }).click();
+  await page.getByRole('heading', { name: 'This call is cancelled.' }).waitFor();
+  assert.equal(sent('manage_cancel')[0].manage_token, `${TOKEN}-next`, 'the new link is used from then on');
+}, { state: oneCall({ status: 'declined', reason: 'reschedule_offered' }), extra: '&rebook=1' });
+
+await manageScenario('an unknown link says what to do', async (page) => {
+  await page.getByRole('heading', { name: 'Open the link in your email again' }).waitFor();
+}, { state: { calls: new Map() } });
+
+await manageScenario('a network error offers a retry; the visitor\'s name is plain text', async (page) => {
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.getByText('Hi <img src=x>,', { exact: false }).waitFor();
+  assert.equal(await page.locator('#manage img').count(), 0);
+}, { state: { ...oneCall({ first_name: '<img src=x>' }), fail: 1 }, networkErrors: true });
+
+await manageScenario('before the service has an address it says booking opens soon', async (page) => {
+  await page.getByRole('heading', { name: 'Booking opens soon.' }).waitFor();
+  assert.equal(mock.state.log.length, 0);
+}, { init: undefined });
+
+await manageScenario('phone: no sideways scroll, 44 px targets', async (page) => {
+  for (const next of ['Pick another time', null]) {
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= 390));
+    assert.deepEqual(await page.locator('.bk-page button, .bk-page a, .bk-page select').evaluateAll((els) => els.filter((e) => e.getBoundingClientRect().height < 43.5).map((e) => e.outerHTML)), []);
+    if (next) { await page.getByRole('button', { name: next }).click(); await freeTimes(page).first().waitFor(); }
+  }
+}, { viewport: { width: 390, height: 844 } });
 
 await scenario('home page: button above the title, works under the /everyspace/ sub-path', async (page) => {
   const button = page.getByRole('button', { name: 'Book a 15-minute call' });

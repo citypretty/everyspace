@@ -40,13 +40,15 @@ export function compose(kind: EmailKind, b: Person, s: Settings, links: Links, o
     first_name: b.first_name ?? '', full_name: `${b.first_name ?? ''} ${b.last_name ?? ''}`.trim(), email: b.email, role: ROLES[b.role] ?? b.role,
     note: b.note || '(none)', estimate: estimate ? `\nTheir estimate: ${estimate}` : '',
     time: fullLabel(at, b.visitor_tz), owner_time: fullLabel(at, s.tz), code: opts.code ?? '', contact_email: s.contact_email ?? '', ...links,
+    // The code goes to an address nobody has proven yet: a link there could hand a stranger the booking.
+    ...(kind === 'code' ? { manage_url: '', rebook_url: '' } : {}),
   };
   const fill = (t: string) => t.replace(/\{([a-z_]+)\}/g, (all, name) => (Object.hasOwn(values, name) ? values[name] : all));
   const own = s.email_texts?.[kind] ?? {};
   const subject = oneLine(fill(own.subject || DEFAULTS[kind].subject)).slice(0, 200);
   let text = opts.written || fill(own.body || DEFAULTS[kind].body);
   if (kind === 'code' && !text.includes(opts.code ?? '')) text += `\n\nYour code: ${opts.code}`;
-  if (!TO_OWNER.includes(kind)) { // always there, whatever the owner wrote
+  if (kind !== 'code' && !TO_OWNER.includes(kind)) { // always there, whatever the owner wrote
     if (['another_time', 'expired'].includes(kind) && !text.includes(links.rebook_url)) text += `\n\nPick another time: ${links.rebook_url}`;
     if (!text.includes(`Change or cancel: ${links.manage_url}`)) text += `\n\nChange or cancel: ${links.manage_url}`;
   }

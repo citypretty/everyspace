@@ -10,9 +10,17 @@
 --     hour and a call lasts 15 minutes, so a different start never overlaps;
 --   * the status machine: trigger bookings_status_guard;
 --   * an accepted booking always has a calendar event and a video link: check constraint bookings_accepted_has_invitation;
---   * limits (codes per hour, tries, open requests, calls a day, emails a day): counted under a lock.
+--   * limits (codes, tries, holds, moves, open requests, calls a day, emails a day): counted under a lock. The numbers are in
+--     booking_settings. Locks are always taken in this order: visitor, day, booking row, email, network address.
 create schema if not exists call_booking;
 revoke all on schema call_booking from public, anon, authenticated, service_role;
+
+-- One inbox, one key: "+tag" is dropped everywhere, dots too at Gmail. Only for counting; mail goes to the address as typed.
+create or replace function call_booking.email_key(p_email text) returns text language sql immutable set search_path = '' as $$
+  select case when x.host in ('gmail.com', 'googlemail.com') then replace(x.name, '.', '') || '@gmail.com' else x.name || '@' || x.host end
+  from (select coalesce(nullif(split_part(split_part(lower(p_email), '@', 1), '+', 1), ''), split_part(lower(p_email), '@', 1)) as name,
+    split_part(lower(p_email), '@', 2) as host) x
+$$;
 
 -- ---------------------------------------------------------------- tables
 create table if not exists call_booking.booking_settings (
@@ -20,7 +28,7 @@ create table if not exists call_booking.booking_settings (
   slot_minutes int not null default 15 check (slot_minutes = 15),
   days int[] not null default '{1,2,3,4,5}',                           -- 1 = Monday ... 7 = Sunday
   window_working_days int not null default 10 check (window_working_days between 1 and 60),
-  min_notice_hours int not null default 12 check (min_notice_hours between 0 and 336),
+  min_notice_hours int not null default 12 check (min_notice_hours between 3 and 336),
   max_per_day int not null default 6 check (max_per_day between 1 and 50),
   hours jsonb not null default '[{"start":"12:00","end":"15:00"}]',
   tz text not null default 'America/Los_Angeles',
@@ -30,6 +38,17 @@ create table if not exists call_booking.booking_settings (
   owner_emails text[] not null default '{}',                           -- who hears about a new request (never in the code)
   contact_email text,                                                  -- shown to visitors when booking is paused or down
   max_emails_per_day int not null default 100 check (max_emails_per_day between 0 and 100),
+  emails_reserved int not null default 40 check (emails_reserved between 0 and 100), -- of those, never used for codes: 100 - 40 = 60 codes a day
+  codes_per_hour int not null default 20 check (codes_per_hour between 1 and 100),   -- all visitors together
+  codes_per_hold int not null default 3 check (codes_per_hold between 1 and 10),
+  codes_per_email_hour int not null default 3 check (codes_per_email_hour between 1 and 10),
+  codes_per_email_day int not null default 5 check (codes_per_email_day between 1 and 20),
+  codes_per_ip_hour int not null default 5 check (codes_per_ip_hour between 1 and 50),
+  codes_per_ip_day int not null default 10 check (codes_per_ip_day between 1 and 50),
+  requests_per_email_day int not null default 5 check (requests_per_email_day between 1 and 20), -- new requests and moves together
+  requests_per_ip_day int not null default 6 check (requests_per_ip_day between 1 and 50),
+  moves_per_booking int not null default 3 check (moves_per_booking between 0 and 10),
+  holds_without_ip int not null default 3 check (holds_without_ip between 1 and 50), -- at once, for everyone whose address is unknown
   mail_cap_day date,                                                   -- the last UTC day on which the email limit was hit
   updated_at timestamptz not null default now(),
   updated_by text
@@ -46,12 +65,15 @@ create table if not exists call_booking.bookings (
   first_name text check (length(first_name) <= 80),
   last_name text check (length(last_name) <= 80),
   email text check (length(email) <= 254 and email !~ '[[:cntrl:][:space:]]'),
+  email_key text generated always as (call_booking.email_key(email)) stored,
   role text check (role in ('homeowner', 'property_manager', 'host', 'other')),
   note text check (length(note) <= 500),
   estimate_address text check (length(estimate_address) <= 300),       -- only when the visitor ticked "Share my estimate"
   estimate_summary text check (length(estimate_summary) <= 1000),
   hold_token_hash text,
   hold_expires_at timestamptz,
+  holder_hash text,                                                    -- who holds it (hash of the network address); emptied when the hold ends
+  browser_hash text,                                                   -- the same for the browser's own random token, when it sends one
   manage_id uuid not null unique default gen_random_uuid(),            -- the emailed link carries this id and a signature
   created_at timestamptz not null default now(),
   requested_at timestamptz,
@@ -68,6 +90,7 @@ create table if not exists call_booking.bookings (
   moving_for uuid references call_booking.bookings (id) on delete cascade, -- a short hold made while the owner moves a call
   rebooked_from uuid references call_booking.bookings (id) on delete set null,
   rebooked boolean not null default false,                             -- this one was replaced by a newer request
+  rebook_count int not null default 0,                                 -- how many moves led here from the first booking
   constraint bookings_requested_has_person check (status in ('held', 'expired', 'cancelled')
     or (email is not null and first_name is not null and role is not null and requested_at is not null)),
   constraint bookings_held_has_expiry check (status <> 'held' or hold_expires_at is not null),
@@ -76,7 +99,9 @@ create table if not exists call_booking.bookings (
 );
 create unique index if not exists bookings_one_active_per_start on call_booking.bookings (start_utc)
   where status in ('held', 'requested', 'accepted');
-create index if not exists bookings_email on call_booking.bookings (email) where status in ('requested', 'accepted');
+create index if not exists bookings_email on call_booking.bookings (email_key, requested_at) where email_key is not null;
+create index if not exists bookings_holder on call_booking.bookings (holder_hash) where status = 'held';
+create index if not exists bookings_browser on call_booking.bookings (browser_hash) where status = 'held';
 create index if not exists bookings_status_start on call_booking.bookings (status, start_utc);
 create index if not exists bookings_moving_for on call_booking.bookings (moving_for) where moving_for is not null;
 create index if not exists bookings_rebooked_from on call_booking.bookings (rebooked_from) where rebooked_from is not null;
@@ -85,6 +110,7 @@ create table if not exists call_booking.booking_email_codes (
   id uuid primary key default gen_random_uuid(),
   booking_id uuid not null references call_booking.bookings (id) on delete cascade,
   email text not null,
+  email_key text generated always as (call_booking.email_key(email)) stored,
   salt text not null,
   code_hash text not null,                                             -- never the code itself
   tries int not null default 0,
@@ -92,7 +118,7 @@ create table if not exists call_booking.booking_email_codes (
   expires_at timestamptz not null,
   used_at timestamptz
 );
-create index if not exists booking_email_codes_email on call_booking.booking_email_codes (email, created_at);
+create index if not exists booking_email_codes_email on call_booking.booking_email_codes (email_key, created_at);
 create index if not exists booking_email_codes_booking on call_booking.booking_email_codes (booking_id, created_at);
 
 create table if not exists call_booking.booking_outbox (
@@ -108,6 +134,7 @@ create table if not exists call_booking.booking_outbox (
   day date not null,                                                   -- UTC day it counts against
   dedupe text unique,                                                  -- the same message is never sent twice
   created_at timestamptz not null,
+  last_try_at timestamptz,                                             -- still 'queued' long after this = the server stopped while sending
   sent_at timestamptz
 );
 create index if not exists booking_outbox_day on call_booking.booking_outbox (day) where channel = 'mail';
@@ -209,6 +236,7 @@ begin
   if new.status <> old.status and not call_booking.status_allowed(old.status, new.status) then
     raise exception 'illegal status change % -> %', old.status, new.status using errcode = '23514';
   end if;
+  if new.status <> 'held' then new.holder_hash := null; new.browser_hash := null; end if;
   return new;
 end $$;
 drop trigger if exists bookings_status_guard on call_booking.bookings;
@@ -244,11 +272,39 @@ language sql stable set search_path = '' as $$
 $$;
 
 -- "Open" = waiting for an answer, or accepted and still to come.
-create or replace function call_booking.open_requests(p_email text, p_now timestamptz, p_skip uuid) returns int
+create or replace function call_booking.open_requests(p_email_key text, p_now timestamptz, p_skip uuid) returns int
 language sql stable set search_path = '' as $$
   select count(*)::int from call_booking.bookings b
-  where b.email = p_email and b.id is distinct from p_skip and b.status in ('requested', 'accepted') and b.start_utc > p_now
+  where b.email_key = p_email_key and b.id is distinct from p_skip and b.status in ('requested', 'accepted') and b.start_utc > p_now
 $$;
+
+-- Counts per fixed window (an hour, a UTC day): how many so far, and one more.
+create or replace function call_booking.used(p_key text, p_now timestamptz, p_seconds int) returns int
+language sql stable set search_path = '' as $$
+  select coalesce((select r.n from call_booking.booking_rate_limits r
+    where r.key = p_key and r.window_start = to_timestamp(floor(extract(epoch from p_now) / p_seconds) * p_seconds)), 0)
+$$;
+create or replace function call_booking.use_one(p_key text, p_now timestamptz, p_seconds int) returns int
+language sql volatile set search_path = '' as $$
+  insert into call_booking.booking_rate_limits as r (key, window_start, n)
+  values (p_key, to_timestamp(floor(extract(epoch from p_now) / p_seconds) * p_seconds), 1)
+  on conflict (key, window_start) do update set n = r.n + 1 returning r.n
+$$;
+
+-- May this inbox and this network address start one more request today? A move counts as one. Every request sends an email to the
+-- visitor and one to each owner, so this is what keeps one person from using up the emails. The caller has locked the inbox.
+create or replace function call_booking.use_request(p_email_key text, p_holder text, p_now timestamptz) returns boolean
+language plpgsql volatile set search_path = '' as $$
+declare s call_booking.booking_settings; v_key text := 'requests:' || coalesce(p_holder, 'no-address');
+begin
+  select * into s from call_booking.booking_settings;
+  if (select count(*) from call_booking.bookings b where b.email_key = p_email_key and b.requested_at > p_now - interval '24 hours')
+      >= s.requests_per_email_day then return false; end if;
+  perform call_booking.lock_on('address:' || v_key);
+  if call_booking.used(v_key, p_now, 86400) >= s.requests_per_ip_day then return false; end if;
+  perform call_booking.use_one(v_key, p_now, 86400);
+  return true;
+end $$;
 
 create or replace function call_booking.free_stale_hold(p_start timestamptz, p_now timestamptz) returns void
 language sql volatile set search_path = '' as $$
@@ -259,12 +315,8 @@ $$;
 -- ---------------------------------------------------------------- visitor operations
 create or replace function call_booking.op_rate_hit(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
-declare v_s int := (a ->> 'window_s')::int; v_n int;
 begin
-  insert into call_booking.booking_rate_limits as r (key, window_start, n)
-  values (a ->> 'key', to_timestamp(floor(extract(epoch from call_booking.at(a)) / v_s) * v_s), 1)
-  on conflict (key, window_start) do update set n = r.n + 1 returning r.n into v_n;
-  return jsonb_build_object('ok', v_n <= (a ->> 'limit')::int);
+  return jsonb_build_object('ok', call_booking.use_one(a ->> 'key', call_booking.at(a), (a ->> 'window_s')::int) <= (a ->> 'limit')::int);
 end $$;
 
 create or replace function call_booking.op_track(a jsonb) returns jsonb
@@ -275,26 +327,40 @@ begin
   return '{}'::jsonb;
 end $$;
 
+-- Leaves out what the asker would give up anyway: their own hold (holder, browser) or the call they are moving (manage_id).
 create or replace function call_booking.op_taken(a jsonb) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object('starts', coalesce(jsonb_agg(b.start_utc order by b.start_utc), '[]'::jsonb))
   from call_booking.bookings b
   where b.start_utc >= (a ->> 'from')::timestamptz - interval '1 day' and b.start_utc < (a ->> 'to')::timestamptz + interval '1 day'
     and (b.status in ('requested', 'accepted') or (b.status = 'held' and b.hold_expires_at > call_booking.at(a)))
+    and not (b.status = 'held' and coalesce(b.holder_hash = a ->> 'holder', false))
+    and not (b.status = 'held' and coalesce(b.browser_hash = a ->> 'browser', false))
+    and b.manage_id is distinct from (a ->> 'manage_id')::uuid
 $$;
 
 -- Holds a start time. No "is it free?" check: the unique index decides, whatever arrives at the same moment.
+-- One visitor holds one time: a new pick frees the one before, in the same step, so a refused pick changes nothing. Visitors whose
+-- address is unknown ('no-address') share a small number of holds instead, so that strangers do not free each other's.
 create or replace function call_booking.op_hold(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); v_start timestamptz := (a ->> 'start_utc')::timestamptz; b call_booking.bookings;
+  v_holder text := coalesce(a ->> 'holder', 'no-address'); v_browser text := a ->> 'browser';
 begin
   if (select s.paused from call_booking.booking_settings s) then return call_booking.err('PAUSED'); end if;
+  perform call_booking.lock_on('holder:' || v_holder);
+  if v_browser is not null then perform call_booking.lock_on('browser:' || v_browser); end if;
+  if v_holder = 'no-address' and (select count(*) from call_booking.bookings x where x.status = 'held' and x.holder_hash = v_holder
+      and x.hold_expires_at > v_now and (v_browser is null or x.browser_hash is distinct from v_browser))
+      >= (select s.holds_without_ip from call_booking.booking_settings s) then return call_booking.err('RATE_LIMITED'); end if;
   perform call_booking.lock_on('day:' || call_booking.owner_day(v_start));
   begin
+    update call_booking.bookings x set status = 'cancelled' where x.status = 'held' and x.moving_for is null
+      and ((x.holder_hash = v_holder and v_holder <> 'no-address') or x.browser_hash = v_browser);
     perform call_booking.free_stale_hold(v_start, v_now);
     if call_booking.day_full(v_start, v_now, null) then raise unique_violation; end if;
-    insert into call_booking.bookings (status, start_utc, visitor_tz, hold_token_hash, hold_expires_at, created_at)
-    values ('held', v_start, a ->> 'tz', a ->> 'token_hash', v_now + interval '10 minutes', v_now) returning * into b;
+    insert into call_booking.bookings (status, start_utc, visitor_tz, hold_token_hash, hold_expires_at, created_at, holder_hash, browser_hash)
+    values ('held', v_start, a ->> 'tz', a ->> 'token_hash', v_now + interval '10 minutes', v_now, v_holder, v_browser) returning * into b;
   exception when unique_violation then return call_booking.err('SLOT_TAKEN');
   end;
   return to_jsonb(b);
@@ -311,16 +377,25 @@ end $$;
 
 create or replace function call_booking.op_issue_code(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
-declare v_now timestamptz := call_booking.at(a); b call_booking.bookings;
+declare v_now timestamptz := call_booking.at(a); b call_booking.bookings; s call_booking.booking_settings;
+  v_key text := call_booking.email_key(a ->> 'email'); v_ip text := 'codes:' || coalesce(a ->> 'holder', 'no-address'); v_hour int; v_day int;
 begin
+  select * into s from call_booking.booking_settings;
   select * into b from call_booking.bookings
   where id = (a ->> 'hold_id')::uuid and hold_token_hash = a ->> 'token_hash' and moving_for is null for update;
   if not found or b.status <> 'held' or b.hold_expires_at <= v_now then return call_booking.err('HOLD_EXPIRED'); end if;
-  perform call_booking.lock_on('email:' || (a ->> 'email'));
-  if (select count(*) from call_booking.booking_email_codes c
-      where c.email = a ->> 'email' and c.created_at > v_now - interval '1 hour') >= 3 then
+  if (select count(*) from call_booking.booking_email_codes c where c.booking_id = b.id) >= s.codes_per_hold then
     return call_booking.err('TOO_MANY_CODES');
   end if;
+  perform call_booking.lock_on('email:' || v_key);
+  select count(*) filter (where c.created_at > v_now - interval '1 hour'), count(*) into v_hour, v_day
+  from call_booking.booking_email_codes c where c.email_key = v_key and c.created_at > v_now - interval '24 hours';
+  if v_hour >= s.codes_per_email_hour or v_day >= s.codes_per_email_day then return call_booking.err('TOO_MANY_CODES'); end if;
+  perform call_booking.lock_on('address:' || v_ip);
+  if call_booking.used(v_ip || ':h', v_now, 3600) >= s.codes_per_ip_hour or call_booking.used(v_ip || ':d', v_now, 86400) >= s.codes_per_ip_day then
+    return call_booking.err('RATE_LIMITED');
+  end if;
+  perform call_booking.use_one(v_ip || ':h', v_now, 3600); perform call_booking.use_one(v_ip || ':d', v_now, 86400);
   update call_booking.bookings set first_name = a ->> 'first_name', last_name = a ->> 'last_name', email = a ->> 'email',
     role = a ->> 'role', note = a ->> 'note', estimate_address = a ->> 'estimate_address', estimate_summary = a ->> 'estimate_summary'
   where id = b.id returning * into b;
@@ -347,6 +422,7 @@ begin
   return jsonb_build_object('code_id', c.id, 'salt', c.salt, 'code_hash', c.code_hash, 'tries_left', 5 - c.tries);
 end $$;
 
+-- The address is proven here, so this is also where the "Change or cancel" link begins to exist: any earlier id stops working.
 create or replace function call_booking.op_confirm_request(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); b call_booking.bookings;
@@ -356,21 +432,23 @@ begin
   if not found or b.status <> 'held' or b.hold_expires_at <= v_now then return call_booking.err('HOLD_EXPIRED'); end if;
   if not exists (select 1 from call_booking.booking_email_codes c where c.id = (a ->> 'code_id')::uuid
       and c.booking_id = b.id and c.email = b.email and c.used_at is null) then return call_booking.err('CODE_EXPIRED'); end if;
-  perform call_booking.lock_on('email:' || b.email);
-  if call_booking.open_requests(b.email, v_now, b.id) >= 2 then return call_booking.err('TOO_MANY_REQUESTS'); end if;
+  perform call_booking.lock_on('email:' || b.email_key);
+  if call_booking.open_requests(b.email_key, v_now, b.id) >= 2 then return call_booking.err('TOO_MANY_REQUESTS'); end if;
+  if not call_booking.use_request(b.email_key, a ->> 'holder', v_now) then return call_booking.err('DAY_LIMIT'); end if;
   update call_booking.booking_email_codes set used_at = v_now where id = (a ->> 'code_id')::uuid;
-  update call_booking.bookings set status = 'requested', requested_at = v_now where id = b.id returning * into b;
+  update call_booking.bookings set status = 'requested', requested_at = v_now, manage_id = gen_random_uuid() where id = b.id returning * into b;
   perform call_booking.bump('request', v_now);
   return to_jsonb(b);
 end $$;
 
 create or replace function call_booking.op_get(a jsonb) returns jsonb
 language sql stable set search_path = '' as $$
-  select coalesce((select to_jsonb(b) from call_booking.bookings b where b.moving_for is null and
+  select coalesce((select to_jsonb(b) || jsonb_build_object('moves_left', greatest(0, (select s.moves_per_booking from call_booking.booking_settings s) - b.rebook_count))
+    from call_booking.bookings b where b.moving_for is null and
     (b.id = (a ->> 'booking_id')::uuid or b.manage_id = (a ->> 'manage_id')::uuid)), call_booking.err('NOT_FOUND'))
 $$;
 
--- Cancel by the visitor (manage_id) or the owner (booking_id). An event that exists, or may exist, is marked for removal.
+-- Cancel by the visitor (manage_id; only before the call starts) or the owner (booking_id). An event that exists, or may exist, is marked for removal.
 create or replace function call_booking.op_cancel(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); b call_booking.bookings; v_was text;
@@ -380,7 +458,7 @@ begin
   if not found then return call_booking.err('NOT_FOUND'); end if;
   v_was := b.status;
   if v_was <> 'cancelled' then
-    if not call_booking.status_allowed(v_was, 'cancelled') then return call_booking.err('ILLEGAL'); end if;
+    if not call_booking.status_allowed(v_was, 'cancelled') or (a ? 'manage_id' and b.start_utc <= v_now) then return call_booking.err('ILLEGAL'); end if;
     update call_booking.bookings set status = 'cancelled', decided_at = v_now, decided_by = coalesce(a ->> 'by', 'visitor'),
       calendar_cancel_pending = (status = 'accepted' or accept_started_at is not null or calendar_maybe)
     where id = b.id returning * into b;
@@ -400,15 +478,18 @@ begin
   if not found then return call_booking.err('NOT_FOUND'); end if;
   if o.rebooked or o.requested_at is null or not (o.status in ('requested', 'accepted', 'expired')
       or (o.status = 'declined' and o.reason = 'reschedule_offered')) then return call_booking.err('ILLEGAL'); end if;
-  perform call_booking.lock_on('email:' || o.email);
-  if call_booking.open_requests(o.email, v_now, o.id) >= 2 then return call_booking.err('TOO_MANY_REQUESTS'); end if;
+  if o.status in ('requested', 'accepted') and o.start_utc <= v_now then return call_booking.err('ILLEGAL'); end if; -- it has started
+  if o.rebook_count >= (select s.moves_per_booking from call_booking.booking_settings s) then return call_booking.err('TOO_MANY_MOVES'); end if;
+  perform call_booking.lock_on('email:' || o.email_key);
+  if call_booking.open_requests(o.email_key, v_now, o.id) >= 2 then return call_booking.err('TOO_MANY_REQUESTS'); end if;
   begin
     perform call_booking.free_stale_hold(v_start, v_now);
     if call_booking.day_full(v_start, v_now, o.id) then raise unique_violation; end if;
+    if not call_booking.use_request(o.email_key, a ->> 'holder', v_now) then return call_booking.err('DAY_LIMIT'); end if; -- given back if the time is taken
     insert into call_booking.bookings (status, start_utc, visitor_tz, first_name, last_name, email, role, note,
-      estimate_address, estimate_summary, created_at, requested_at, rebooked_from)
+      estimate_address, estimate_summary, created_at, requested_at, rebooked_from, rebook_count)
     values ('requested', v_start, a ->> 'tz', o.first_name, o.last_name, o.email, o.role, o.note,
-      o.estimate_address, o.estimate_summary, v_now, v_now, o.id) returning * into b;
+      o.estimate_address, o.estimate_summary, v_now, v_now, o.id, o.rebook_count + 1) returning * into b;
   exception when unique_violation then return call_booking.err('SLOT_TAKEN');
   end;
   if o.status in ('requested', 'accepted') then
@@ -575,16 +656,20 @@ begin
   select * into b from call_booking.bookings where id = (a ->> 'booking_id')::uuid and moving_for is null for update;
   if not found then return call_booking.err('NOT_FOUND'); end if;
   if b.status = a ->> 'outcome' and b.action_key = a ->> 'key' then return to_jsonb(b); end if;
-  if b.status <> 'accepted' then return call_booking.err('ILLEGAL'); end if;
+  if b.status <> 'accepted' or b.start_utc > v_now then return call_booking.err('ILLEGAL'); end if;
   update call_booking.bookings set status = a ->> 'outcome', action_key = a ->> 'key', private_note = coalesce(a ->> 'private_note', private_note),
     decided_at = v_now, decided_by = a ->> 'by' where id = b.id returning * into b;
   if b.status = 'done' then perform call_booking.bump('done', v_now); end if;
   return to_jsonb(b);
 end $$;
 
+-- mails_not_sent is the flag for the owner: emails of the last 7 days that no job will try again (3 failures, or too old).
 create or replace function call_booking.op_settings_get(a jsonb) returns jsonb
 language sql stable set search_path = '' as $$
-  select to_jsonb(s) || jsonb_build_object('mail_cap_reached', coalesce(s.mail_cap_day = (call_booking.at(a) at time zone 'utc')::date, false))
+  select to_jsonb(s) || jsonb_build_object('mail_cap_reached', coalesce(s.mail_cap_day = (call_booking.at(a) at time zone 'utc')::date, false),
+    'mails_not_sent', (select count(*) from call_booking.booking_outbox o where o.status <> 'sent' and o.channel = 'mail' and o.kind <> 'code'
+      and o.created_at > call_booking.at(a) - interval '7 days' and (o.created_at <= call_booking.at(a) - interval '26 hours'
+        or (o.attempts >= 3 and (o.status = 'failed' or o.last_try_at <= call_booking.at(a) - interval '10 minutes')))))
   from call_booking.booking_settings s
 $$;
 
@@ -622,20 +707,26 @@ language sql stable set search_path = '' as $$
 $$;
 
 -- ---------------------------------------------------------------- emails
--- Writes the message down BEFORE it is sent. Refuses a second copy, and refuses past the daily limit (and raises the flag).
+-- Writes the message down BEFORE it is sent. Refuses a second copy, and refuses past the daily limit (and raises the flag). Codes go
+-- to addresses nobody has proven, so they have their own smaller limits: the last emails_reserved emails of a day are never codes.
 create or replace function call_booking.op_mail_reserve(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); v_day date := (v_now at time zone 'utc')::date; v_full boolean; v_id uuid; v_was text;
+  s call_booking.booking_settings; v_code boolean := a ->> 'kind' = 'code'; v_all int; v_codes int; v_codes_hour int;
 begin
   perform call_booking.lock_on('mail');
   select o.status into v_was from call_booking.booking_outbox o where o.dedupe = a ->> 'dedupe';
   if found then return jsonb_build_object('duplicate', true, 'sent', v_was = 'sent'); end if;
-  select count(*) >= (select s.max_emails_per_day from call_booking.booking_settings s) into v_full
-  from call_booking.booking_outbox o where o.day = v_day and o.channel = 'mail' and o.status <> 'blocked';
+  select * into s from call_booking.booking_settings;
+  select count(*) filter (where o.day = v_day), count(*) filter (where o.day = v_day and o.kind = 'code'),
+    count(*) filter (where o.kind = 'code' and o.created_at > v_now - interval '1 hour') into v_all, v_codes, v_codes_hour
+  from call_booking.booking_outbox o where o.day >= v_day - 1 and o.channel = 'mail' and o.status <> 'blocked';
+  v_full := v_all >= s.max_emails_per_day or (v_code and v_codes >= s.max_emails_per_day - s.emails_reserved);
   if v_full then update call_booking.booking_settings set mail_cap_day = v_day; end if;
-  insert into call_booking.booking_outbox (booking_id, kind, to_email, subject, body, status, day, dedupe, created_at)
+  v_full := v_full or (v_code and v_codes_hour >= s.codes_per_hour);
+  insert into call_booking.booking_outbox (booking_id, kind, to_email, subject, body, status, day, dedupe, created_at, last_try_at)
   values ((a ->> 'booking_id')::uuid, a ->> 'kind', a ->> 'to', a ->> 'subject', a ->> 'body',
-    case when v_full then 'blocked' else 'queued' end, v_day, a ->> 'dedupe', v_now) returning id into v_id;
+    case when v_full then 'blocked' else 'queued' end, v_day, a ->> 'dedupe', v_now, v_now) returning id into v_id;
   return jsonb_build_object('id', v_id, 'blocked', v_full);
 end $$;
 
@@ -643,11 +734,14 @@ create or replace function call_booking.op_mail_done(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 begin
   update call_booking.booking_outbox set status = case when (a ->> 'ok')::boolean then 'sent' else 'failed' end,
-    sent_at = case when (a ->> 'ok')::boolean then call_booking.at(a) end where id = (a ->> 'id')::uuid;
+    sent_at = case when (a ->> 'ok')::boolean then call_booking.at(a) end
+  where id = (a ->> 'id')::uuid and status <> 'sent'; -- a late "it failed" never causes a second copy
   return '{}'::jsonb;
 end $$;
 
--- Hands out failed and blocked messages for another go (never a code: it is too old by then). At most 3 goes, within a day.
+-- Hands out messages for another go (never a code: it is too old by then). At most 3 goes, within a day: 5 minutes after the first
+-- failure, 30 after the second. Blocked ones go as soon as the day has room. One still 'queued' after 10 minutes is one whose
+-- server stopped while sending; it may have left, so in rare cases somebody gets it twice, which is better than never.
 create or replace function call_booking.op_mail_retry(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); v_day date := (v_now at time zone 'utc')::date; v_room int; r jsonb;
@@ -656,8 +750,10 @@ begin
   select (select s.max_emails_per_day from call_booking.booking_settings s) - count(*) into v_room
   from call_booking.booking_outbox o where o.day = v_day and o.channel = 'mail' and o.status <> 'blocked';
   with again as (
-    update call_booking.booking_outbox o set status = 'queued', attempts = o.attempts + 1, day = v_day
-    where o.id in (select x.id from call_booking.booking_outbox x where x.status in ('failed', 'blocked') and x.channel = 'mail'
+    update call_booking.booking_outbox o set status = 'queued', attempts = o.attempts + (o.status <> 'blocked')::int, day = v_day, last_try_at = v_now
+    where o.id in (select x.id from call_booking.booking_outbox x where x.status <> 'sent' and x.channel = 'mail'
+      and (x.status = 'blocked' or x.last_try_at <= v_now - case when x.attempts > 1 then interval '30 minutes'
+        when x.status = 'queued' then interval '10 minutes' else interval '5 minutes' end)
       and x.kind <> 'code' and x.attempts < 3 and x.created_at > v_now - interval '26 hours' order by x.created_at limit greatest(v_room, 0))
     returning o.id, o.to_email, o.subject, o.body)
   select coalesce(jsonb_agg(to_jsonb(again)), '[]'::jsonb) into r from again;
@@ -713,15 +809,16 @@ begin
   return coalesce(to_jsonb(b), '{}'::jsonb);
 end $$;
 
--- Bookings go 12 months after the call (their emails go with them). A pick that was never confirmed goes after a day.
+-- Bookings go 12 months after the call (their emails go with them). A pick that was never confirmed goes after 2 days
+-- (its codes are still counted during the first).
 create or replace function call_booking.op_purge(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); n int;
 begin
   delete from call_booking.bookings b where b.start_utc < v_now - interval '12 months'
-    or (b.requested_at is null and b.status <> 'held' and b.created_at < v_now - interval '1 day');
+    or (b.requested_at is null and b.status <> 'held' and b.created_at < v_now - interval '2 days');
   get diagnostics n = row_count;
-  delete from call_booking.booking_email_codes where created_at < v_now - interval '1 day';
+  delete from call_booking.booking_email_codes where created_at < v_now - interval '2 days';
   delete from call_booking.booking_rate_limits where window_start < v_now - interval '2 days';
   delete from call_booking.booking_admin_replies where started_at < v_now - interval '30 days';
   delete from call_booking.booking_admin_log where at < v_now - interval '12 months';

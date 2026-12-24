@@ -44,6 +44,8 @@ export const endOf = (start: string) => iso(Date.parse(start) + CALL_MS);
 // ---------------------------------------------------------------- database answers
 const REFUSALS: Record<string, () => BookingError> = {
   KEY_REUSED: () => invalid('idempotency_key', 'This key was already used for something else.', 409),
+  TOO_MANY_MOVES: () => new BookingError('TOO_MANY_REQUESTS', {}, 'This call was already moved several times. You can still cancel it and book a new one.'),
+  DAY_LIMIT: () => new BookingError('TOO_MANY_REQUESTS', {}, 'That is enough changes for one day. Please try again tomorrow.'),
   ILLEGAL: () => invalid('status', 'This call can no longer be changed this way.', 409),
   IN_PROGRESS: () => new BookingError('UNAVAILABLE', {}, 'Someone is answering this request right now. Please try again in a minute.', 409),
 };
@@ -57,22 +59,24 @@ export async function ask(d: Deps, op: string, args: Input = {}): Promise<any> {
 export const settings = (d: Deps): Promise<Settings> => ask(d, 'settings_get');
 
 // ---------------------------------------------------------------- times
-export async function currentSlots(d: Deps, s: Settings): Promise<Slot[]> {
+/** What the asker would give up by picking a time: their own hold, or the call they are moving. It does not count against them. */
+export type Own = { holder?: string; browser?: string | null; manage_id?: string };
+export async function currentSlots(d: Deps, s: Settings, own: Own = {}): Promise<Slot[]> {
   const range = searchRange(s, d.now());
   if (!range) return [];
   const [busy, taken] = await Promise.all([
     d.calendar.freeBusy(range.from, range.to).catch(() => { d.log('calendar_down'); throw new BookingError('UNAVAILABLE'); }),
-    ask(d, 'taken', range),
+    ask(d, 'taken', { ...range, ...own }),
   ]);
   return openSlots(s, d.now(), busy, taken.starts);
 }
 export const slotDays = async (d: Deps, s: Settings, tz: string) => groupForVisitor(await currentSlots(d, s), d.now(), tz);
 
 /** Is this one of the times on offer? The database still decides between two people who both got a yes here. */
-export async function mustBeOnOffer(d: Deps, start: string): Promise<void> {
+export async function mustBeOnOffer(d: Deps, start: string, own: Own = {}): Promise<void> {
   const s = await settings(d);
   if (s.paused) throw new BookingError('PAUSED');
-  const slot = (await currentSlots(d, s)).find((x) => x.start === Date.parse(start));
+  const slot = (await currentSlots(d, s, own)).find((x) => x.start === Date.parse(start));
   if (!slot || slot.taken) throw new BookingError('SLOT_TAKEN');
 }
 
@@ -155,10 +159,26 @@ export function toError(e: unknown, log: (code: string) => void): BookingError {
   return new BookingError('UNAVAILABLE');
 }
 
-/** A salted hash that changes every day: enough to count tries, useless to find someone. */
-export async function visitorKey(d: Deps, req: Request): Promise<string | null> {
-  const ip = req.headers.get('cf-connecting-ip') ?? req.headers.get('x-real-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  return ip ? (await hmac(d.secret, `ip:${iso(d.now()).slice(0, 10)}:${ip}`)).slice(0, 32) : null;
+/** Everyone whose network address we cannot read shares this one name, and its limits. */
+export const NO_ADDRESS = 'no-address';
+/** An IPv4 address, or the /64 an IPv6 address is in (one home has at least that many, so it counts as one visitor). Else null. */
+export function addressBucket(raw: string): string | null {
+  const ip = raw.trim();
+  if (/^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?!$)|$)){4}$/.test(ip)) return ip;
+  if (!/^[0-9a-f:.]+$/i.test(ip) || !URL.canParse(`http://[${ip}]/`)) return null;
+  const [left, right] = new URL(`http://[${ip}]/`).hostname.slice(1, -1).split('::').map((x) => (x ? x.split(':') : []));
+  const g = right ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+  if (g.slice(0, 5).every((x) => x === '0') && g[5] === 'ffff') { // an IPv4 address written as IPv6
+    return g.slice(6).map((x) => parseInt(x, 16)).flatMap((n) => [n >> 8, n & 255]).join('.');
+  }
+  return `${g.slice(0, 4).join(':')}::/64`;
+}
+/** A salted hash that changes every day: enough to count tries, useless to find someone.
+ *  TO VERIFY ON STAGING: which header Supabase sets. We expect cf-connecting-ip (Cloudflare overwrites what a visitor sends). Without
+ *  it we take the LAST entry of x-forwarded-for, the one added closest to us; the first ones can be typed by the visitor. */
+export async function visitorKey(d: Deps, req: Request): Promise<string> {
+  const ip = addressBucket(req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',').at(-1) ?? '');
+  return ip ? (await hmac(d.secret, `ip:${iso(d.now()).slice(0, 10)}:${ip}`)).slice(0, 32) : NO_ADDRESS;
 }
 export const isServiceCall = (d: Deps, req: Request) => {
   const sent = /^Bearer (\S+)$/i.exec(req.headers.get('authorization') ?? '')?.[1] ?? '';

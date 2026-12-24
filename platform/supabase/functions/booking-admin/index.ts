@@ -31,8 +31,8 @@ const answerRequest = (reason: 'reschedule_offered' | 'declined', kind: 'another
   return { status: x.status, reason: x.reason, email_sent };
 };
 
-const publicSettings = ({ slot_minutes, days, window_working_days, min_notice_hours, max_per_day, hours, tz, days_off, paused, email_texts, owner_emails, contact_email, mail_cap_reached }:
-  Awaited<ReturnType<typeof settings>>) => ({ slot_minutes, days, window_working_days, min_notice_hours, max_per_day, hours, tz, days_off, paused, email_texts, owner_emails, contact_email, mail_cap_reached });
+const publicSettings = ({ slot_minutes, days, window_working_days, min_notice_hours, max_per_day, hours, tz, days_off, paused, email_texts, owner_emails, contact_email, mail_cap_reached, mails_not_sent }:
+  Awaited<ReturnType<typeof settings>>) => ({ slot_minutes, days, window_working_days, min_notice_hours, max_per_day, hours, tz, days_off, paused, email_texts, owner_emails, contact_email, mail_cap_reached, mails_not_sent });
 
 const ACTIONS: Record<string, Action> = {
   async list(d, b) {
@@ -131,8 +131,9 @@ const ACTIONS: Record<string, Action> = {
 
   async google_status(d) {
     const h = await d.calendar.health().catch(() => ({ ok: false, problem: 'The calendar did not answer.' }));
-    const { mail_cap_reached } = await settings(d);
-    const problem = h.problem ?? (mail_cap_reached ? 'The limit of 100 emails a day was reached. Emails start again tomorrow.' : undefined);
+    const { mail_cap_reached, mails_not_sent: lost } = await settings(d);
+    const problem = h.problem ?? (mail_cap_reached ? 'The daily email limit was reached. Emails start again tomorrow.'
+      : lost ? `${lost} email${lost === 1 ? '' : 's'} could not be sent in the last 7 days. Check the mailbox, then write to these visitors yourself.` : undefined);
     return { connected: h.ok, checked_at: iso(d.now()), ...(problem ? { problem } : {}) };
   },
 

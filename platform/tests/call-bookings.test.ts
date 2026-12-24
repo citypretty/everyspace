@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { freshDb, as } from './helpers/db.mjs';
 import * as pub from '../supabase/functions/booking/index.ts';
 import * as adm from '../supabase/functions/booking-admin/index.ts';
+import { NO_ADDRESS, visitorKey } from '../supabase/functions/_shared/booking/core.ts';
 import type { Deps } from '../supabase/functions/_shared/booking/core.ts';
 import { fakeCalendar, fakeMail } from '../supabase/functions/_shared/booking/ports.ts';
 import { STATUSES, canChange } from '../supabase/functions/_shared/booking/state.ts';
@@ -28,8 +29,9 @@ const db = (op: string, args: Any = {}) => pg.transaction(async (tx: Any) => {
   await tx.exec('set local role service_role');
   return (await tx.query('select public.call_booking_rpc($1, $2) as r', [op, args])).rows[0].r;
 });
+const known = (h: Any) => Object.fromEntries(Object.entries(h).filter(([, v]) => v !== undefined)) as Any; // undefined = leave the header out
 const send = async (action: string, body: Any = {}, headers: Any = {}) => {
-  const res = await pub.handle(new Request('https://fn.test/booking', { method: 'POST', headers: { origin: ORIGIN, 'cf-connecting-ip': `10.0.0.${ip}`, ...headers }, body: JSON.stringify({ action, ...body }) }), d);
+  const res = await pub.handle(new Request('https://fn.test/booking', { method: 'POST', headers: known({ origin: ORIGIN, 'cf-connecting-ip': `10.0.0.${ip}`, ...headers }), body: JSON.stringify({ action, ...body }) }), d);
   return { status: res.status, body: JSON.parse(await res.text()) as Any, headers: res.headers };
 };
 // A new idempotency key each time unless the test gives one.
@@ -91,10 +93,12 @@ test('from picking a time to a finished call', async () => {
   assert.equal((await outbox('calendar_create')).length, 1);
   assert.equal((await admin('list', { tab: 'upcoming' })).body.bookings.length, 1);
 
+  now = Date.parse(slot(1));
   assert.equal((await admin('mark', { booking_id: b.id, outcome: 'done', private_note: 'Nice' })).body.status, 'done');
   assert.equal((await admin('list', { tab: 'past' })).body.bookings[0].private_note, 'Nice');
   await send('track', { event: 'button_click' }); assert.deepEqual((await send('track', { event: 'time_picked' })).body, {});
-  assert.deepEqual((await admin('counts')).body.days, [{ date: '2026-12-27', button_clicks: 1, times_picked: 1, requests: 1, accepted: 1, done: 1 }]);
+  assert.deepEqual((await admin('counts')).body.days, [
+    { date: '2026-12-28', button_clicks: 1, times_picked: 1, requests: 0, accepted: 0, done: 1 }, { date: '2026-12-27', button_clicks: 0, times_picked: 0, requests: 1, accepted: 1, done: 0 }]);
   const log = await q('select action, outcome, admin_email from call_booking.booking_admin_log order by id');
   assert.ok(log.some((l) => l.action === 'accept' && l.outcome === 'ok' && l.admin_email === 'owner@example.com'));
 });
@@ -113,7 +117,7 @@ test('20 people pick the same time at once: 1 gets it, 19 are told it is taken',
 });
 
 test('a hold ends after 10 minutes and frees the time, with or without the job', async () => {
-  const h = await hold();
+  const h = await hold(); ip++;
   assert.equal(code(await send('hold', { start_utc: MONDAY_NOON, tz: 'UTC' })), 'SLOT_TAKEN');
   now += 10 * MINUTE;
   assert.equal(code(await send('request_code', { ...h, ...PERSON })), 'HOLD_EXPIRED');
@@ -139,6 +143,7 @@ test('release frees a hold at once and always answers {}', async () => {
 
 test('at most 6 calls a day; times outside the rules, busy times and paused booking are refused', async () => {
   for (let i = 0; i < 6; i++) await hold(slot(i));
+  ip++;
   assert.equal(code(await send('hold', { start_utc: slot(6), tz: 'UTC' })), 'SLOT_TAKEN');
   assert.equal((await db('hold', { now: new Date(now).toISOString(), start_utc: slot(6), tz: 'UTC', token_hash: 'x' })).error, 'SLOT_TAKEN', 'the database counts too');
   for (const bad of [slot(12, 1), slot(0, 5), '2026-12-29T20:05:00Z', slot(0, -7), slot(0, 90)]) assert.equal(code(await send('hold', { start_utc: bad, tz: 'UTC' })), 'SLOT_TAKEN', bad);
@@ -208,9 +213,8 @@ test('an old code is refused, and so is a stranger with the hold id but not its 
 });
 
 test('at most 3 codes per email per hour', async () => {
-  const h = await hold();
-  for (let i = 0; i < 3; i++) assert.equal((await send('request_code', { ...h, ...PERSON })).status, 200);
-  assert.equal(code(await send('request_code', { ...h, ...PERSON, email: 'ANA@example.com' })), 'TOO_MANY_CODES');
+  for (let i = 0; i < 3; i++) assert.equal((await send('request_code', { ...await hold(slot(i)), ...PERSON })).status, 200);
+  assert.equal(code(await send('request_code', { ...await hold(slot(3)), ...PERSON, email: 'ANA@example.com' })), 'TOO_MANY_CODES');
   now += HOUR + 1;
   assert.equal((await send('request_code', { ...await hold(), ...PERSON })).status, 200);
 });
@@ -252,7 +256,7 @@ test('100 emails a day: then nothing leaves, the owner sees a flag, and waiting 
   assert.equal((await admin('settings_get')).body.mail_cap_reached, false);
   assert.equal(code(await send('request_code', { ...await hold(slot(1)), ...PERSON })), 'UNAVAILABLE');
   assert.equal((await admin('settings_get')).body.mail_cap_reached, true);
-  assert.match((await admin('google_status')).body.problem, /limit of 100/);
+  assert.match((await admin('google_status')).body.problem, /daily email limit/);
   const r = await admin('decline', { booking_id: b.id });
   assert.deepEqual([r.body.status, r.body.email_sent, sent.length], ['declined', false, 0]);
   assert.equal((await outbox('declined'))[0].status, 'blocked');
@@ -274,6 +278,8 @@ test('a mailbox that fails: the request still counts, the email is tried again, 
   assert.equal((await send('verify_code', { ...h, code: c })).body.status, 'requested');
   assert.equal((await outbox('request_received'))[0].status, 'failed');
   down = false;
+  assert.equal((await admin('run_jobs')).body.emails_retried, 0, 'not at once');
+  now += 5 * MINUTE;
   assert.equal((await admin('run_jobs')).body.emails_retried, 2);
   assert.ok(mails.at(-1).html.includes('<br>')); assert.ok(!logs.join().includes('smtp'));
 });
@@ -354,6 +360,7 @@ test('every admin write needs an idempotency key and replays its answer without 
   // Between the two calls the call moved again: the replay repeats the old answer and moves nothing.
   await twice('move', { booking_id: a.id, start_utc: slot(5) }, () => admin('move', { booking_id: a.id, start_utc: slot(6) }));
   assert.equal((await admin('list', { tab: 'upcoming' })).body.bookings[0].start_utc, slot(6));
+  now = Date.parse(slot(7));
   await twice('mark', { booking_id: a.id, outcome: 'no_show' });
   await twice('cancel', { booking_id: e.id });
   await twice('settings_set', { max_per_day: 4 }, () => admin('settings_set', { max_per_day: 5 }));
@@ -581,6 +588,234 @@ test('visitors and signed-in users cannot reach the tables or the database door'
     await assert.rejects(q(`select call_booking.op_settings_get('{}')`), /permission denied/);
   });
   await assert.rejects(db('nope'), /unknown booking operation/); await assert.rejects(db('get(null); drop table x; --'), /unknown booking operation/);
+});
+
+// ---------------------------------------------------------------- one person cannot take everything
+const T0 = (at = now) => new Date(at).toISOString();
+const token = (r: Any) => r.body.manage_url.split('#manage=')[1] as string;
+const live = async () => (await q(`select start_utc from call_booking.bookings where status = 'held' order by start_utc`)).map((x) => x.start_utc.toISOString());
+
+test('a mistyped email address gets a code and nothing else: no link, and no way into the booking', async () => {
+  const h = await hold();
+  await send('request_code', { ...h, ...PERSON, email: 'stranger@example.com' });
+  const [first] = await q('select manage_id from call_booking.bookings');
+  now += 1000;
+  await admin('settings_set', { email_texts: { code: { body: 'Code {code}, link {manage_url} {rebook_url}' } } }); // not even if the owner asks for it
+  await send('request_code', { ...h, ...PERSON });
+  for (const m of await outbox('code')) assert.ok(!/manage=|https?:/.test(m.body), m.body);
+  const [last] = (await q('select body from call_booking.booking_outbox order by ctid desc limit 1'));
+  const r = await send('verify_code', { ...h, code: /Code (\d{6})/.exec(last.body)![1] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [after] = await q('select manage_id from call_booking.bookings');
+  assert.notEqual(after.manage_id, first.manage_id, 'the link is made only once the address is proven');
+  const { manageToken } = await import('../supabase/functions/_shared/booking/crypto.ts');
+  assert.equal((await send('manage_cancel', { manage_token: await manageToken(d.secret, first.manage_id) })).status, 404);
+  assert.ok((await outbox('request_received'))[0].body.includes(`#manage=${token(r)}`));
+});
+
+test('one hold sends at most 3 codes, whatever the addresses', async () => {
+  const h = await hold();
+  const all = []; for (let i = 0; i < 5; i++) all.push(await send('request_code', { ...h, ...PERSON, email: `p${i}@example.com` }));
+  assert.deepEqual(all.map((r) => code(r) ?? 'sent'), ['sent', 'sent', 'sent', 'TOO_MANY_CODES', 'TOO_MANY_CODES']);
+  assert.equal((await outbox('code')).length, 3);
+});
+
+test('one inbox is one inbox: +tags and Gmail dots do not get round the limits, and mail goes to the address as typed', async () => {
+  const typed = ['vic.tim@gmail.com', 'victim+1@gmail.com', 'v.i.c.t.i.m+2@googlemail.com', 'victim@gmail.com'];
+  const got = []; for (let i = 0; i < 4; i++) got.push(code(await send('request_code', { ...await hold(slot(i, i % 2)), ...PERSON, email: typed[i] })) ?? 'sent');
+  assert.deepEqual(got, ['sent', 'sent', 'sent', 'TOO_MANY_CODES']);
+  assert.deepEqual((await outbox('code')).map((m) => m.to_email).sort(), typed.slice(0, 3).sort());
+  const key = async (e: string) => (await q('select call_booking.email_key($1) as k', [e]))[0].k;
+  assert.deepEqual(await Promise.all(['A.b+x@Example.com', '+x@example.com', 'a.b+c+d@gmail.com', 'ab@googlemail.com'].map(key)), ['a.b@example.com', '+x@example.com', 'ab@gmail.com', 'ab@gmail.com']);
+});
+
+test('+tags do not give more than 2 open requests, and an inbox gets 5 codes a day', async () => {
+  await request(slot(0), { email: 'ana+1@example.com' }); await request(slot(1), { email: 'ana+2@example.com' });
+  const h = await hold(slot(2)); await send('request_code', { ...h, ...PERSON, email: 'ana+3@example.com' });
+  assert.equal(code(await send('verify_code', { ...h, code: await lastCode() })), 'TOO_MANY_REQUESTS');
+  now += HOUR + 1;
+  const g = await hold(slot(0, 1));
+  assert.deepEqual([(await send('request_code', { ...g, ...PERSON })).status, (await send('request_code', { ...g, ...PERSON })).status, code(await send('request_code', { ...g, ...PERSON }))], [200, 200, 'TOO_MANY_CODES']);
+  now += 2 * HOUR; assert.equal(code(await send('request_code', { ...await hold(slot(1, 1)), ...PERSON })), 'TOO_MANY_CODES');
+  now += 24 * HOUR; assert.equal((await send('request_code', { ...await hold(slot(1, 2)), ...PERSON })).status, 200);
+});
+
+test('one network address gets 5 codes an hour and 10 a day', async () => {
+  const from = { 'cf-connecting-ip': '10.7.7.7' }; let n = 0;
+  const ask1 = async () => code(await send('request_code', { ...await hold(slot(n % 6, Math.floor(n / 6))), ...PERSON, email: `p${n++}@example.com` }, from)) ?? 'sent';
+  const many = async (k: number) => { const out = []; for (let i = 0; i < k; i++) out.push(await ask1()); now += HOUR; return out; };
+  assert.deepEqual(await many(6), [...Array(5).fill('sent'), 'RATE_LIMITED']);
+  assert.deepEqual(await many(6), [...Array(5).fill('sent'), 'RATE_LIMITED']);
+  assert.deepEqual(await many(1), ['RATE_LIMITED'], 'the day is used up');
+});
+
+test('codes can use 20 emails an hour and 60 a day; the other 40 stay for calls that already exist', async () => {
+  const put = async (kind: string) => (await db('mail_reserve', { now: T0(), kind, to: 'x@example.com', subject: 's', body: 'b' })).blocked;
+  for (let hour = 0; hour < 3; hour++) {
+    for (let i = 0; i < 20; i++) assert.equal(await put('code'), false, `${hour}:${i}`);
+    if (hour < 2) assert.equal(await put('code'), true, 'the hour is full');
+    now += HOUR;
+  }
+  assert.equal(await put('code'), true, 'the day is full for codes');
+  assert.equal((await admin('settings_get')).body.mail_cap_reached, true);
+  for (let i = 0; i < 40; i++) assert.equal(await put('new_request'), false, String(i));
+  assert.equal(await put('new_request'), true);
+});
+
+test('a booking can be moved 3 times with its link, and the link says when that is over', async () => {
+  const b = await request(); let t = b.manage_token;
+  for (let i = 1; i <= 3; i++) { ip++; t = token(await send('manage_rebook', { manage_token: t, start_utc: slot(i), tz: 'UTC' })); }
+  assert.equal((await send('manage_get', { manage_token: t })).body.can_rebook, false);
+  const r = await send('manage_rebook', { manage_token: t, start_utc: slot(5), tz: 'UTC' });
+  assert.deepEqual([r.status, code(r)], [429, 'TOO_MANY_REQUESTS']);
+  assert.equal((await outbox('request_received')).length, 4);
+  assert.equal((await send('manage_cancel', { manage_token: t })).body.status, 'cancelled', 'cancelling still works');
+});
+
+test('new requests and moves together: 5 a day for one inbox, 6 a day for one network address', async () => {
+  const b = await request(); let t = b.manage_token;
+  for (let i = 1; i <= 3; i++) { ip++; t = token(await send('manage_rebook', { manage_token: t, start_utc: slot(i), tz: 'UTC' })); }
+  const c = await request(slot(0, 1)); // the fifth
+  assert.equal(code(await send('manage_rebook', { manage_token: c.manage_token, start_utc: slot(1, 1), tz: 'UTC' })), 'TOO_MANY_REQUESTS');
+  await send('manage_cancel', { manage_token: c.manage_token });
+  const h = await hold(slot(2, 1)); await send('request_code', { ...h, ...PERSON });
+  assert.equal(code(await send('verify_code', { ...h, code: await lastCode() })), 'TOO_MANY_REQUESTS');
+
+  const from = { 'cf-connecting-ip': '10.8.8.8' }; const links: string[] = [];
+  for (let i = 0; i < 2; i++) links.push((await request(slot(i, 2), { email: `n${i}@example.com` })).manage_token);
+  for (let i = 0; i < 6; i++) {
+    links[i % 2] = token(await send('manage_rebook', { manage_token: links[i % 2], start_utc: slot(i, 3), tz: 'UTC' }, from));
+  }
+  const k = await request(slot(5, 2), { email: 'n9@example.com' });
+  assert.equal(code(await send('manage_rebook', { manage_token: k.manage_token, start_utc: slot(4, 2), tz: 'UTC' }, from)), 'TOO_MANY_REQUESTS');
+});
+
+test('one visitor holds one time: a new pick frees the one before, a refused pick keeps it', async () => {
+  const from = { 'cf-connecting-ip': '10.5.5.5' };
+  const pick = (start: string, headers: Any = from, extra: Any = {}) => send('hold', { start_utc: start, tz: 'UTC', ...extra }, headers);
+  for (let i = 0; i < 4; i++) assert.equal((await pick(slot(i))).status, 200);
+  assert.deepEqual(await live(), [slot(3)]);
+  assert.equal((await pick(slot(3))).status, 200, 'the same time again is fine');
+  await hold(slot(7));
+  assert.equal(code(await pick(slot(7))), 'SLOT_TAKEN');
+  assert.deepEqual(await live(), [slot(3), slot(7)]);
+  assert.equal((await db('hold', { now: T0(), start_utc: slot(7), tz: 'UTC', token_hash: 'x', holder: 'nobody' })).error, 'SLOT_TAKEN');
+  // The last place of a day counts as free for the visitor who already has it.
+  for (let i = 8; i < 12; i++) await hold(slot(i));
+  assert.equal((await pick(slot(4))).status, 200); assert.equal((await live()).length, 6);
+  // The same browser on another network.
+  const browser_token = 'b'.repeat(32);
+  await pick(slot(0, 1), { 'cf-connecting-ip': '10.5.5.6' }, { browser_token }); await pick(slot(1, 1), { 'cf-connecting-ip': '10.5.5.7' }, { browser_token });
+  assert.deepEqual((await live()).filter((x) => x > slot(0, 1).slice(0, 10)), [slot(1, 1)]);
+  assert.equal((await pick(slot(2, 1), from, { browser_token: 'short' })).body.error.field, 'browser_token');
+  // A request already sent is never touched by a new pick, and keeps nothing about the network it came from.
+  await pg.exec('truncate call_booking.bookings cascade');
+  const b = await request(); await send('hold', { start_utc: slot(1), tz: 'UTC' });
+  assert.equal(await statusOf(b.id), 'requested');
+  assert.deepEqual((await q('select holder_hash, browser_hash from call_booking.bookings where id = $1', [b.id]))[0], { holder_hash: null, browser_hash: null });
+});
+
+test('one home connection (an IPv6 /64) is one visitor', async () => {
+  for (let i = 0; i < 12; i++) await send('hold', { start_utc: slot(i % 6, i % 5), tz: 'UTC' }, { 'cf-connecting-ip': `2001:db8:1:2:${i}::${i + 1}` });
+  assert.equal((await live()).length, 1);
+  await send('hold', { start_utc: slot(8), tz: 'UTC' }, { 'cf-connecting-ip': '2001:db8:1:3::1' });
+  assert.equal((await live()).length, 2);
+});
+
+test('without a network address: one shared, strict limit, and strangers do not free each other\'s holds', async () => {
+  const none = { 'cf-connecting-ip': undefined };
+  const got = []; for (let i = 0; i < 5; i++) got.push(code(await send('hold', { start_utc: slot(i), tz: 'UTC' }, none)) ?? 'held');
+  assert.deepEqual(got, ['held', 'held', 'held', 'RATE_LIMITED', 'RATE_LIMITED']);
+  const track = []; for (let i = 0; i < 125; i++) track.push((await send('track', { event: 'button_click' }, none)).status);
+  assert.deepEqual([track.filter((s) => s === 200).length, track.at(-1)], [120, 429]);
+});
+
+test('which network address counts: Cloudflare\'s header, else the last hop, never what the visitor could have typed', async () => {
+  const who = (headers: Any) => visitorKey(d, new Request('https://fn.test/', { headers }));
+  const one = await who({ 'cf-connecting-ip': '9.9.9.9' });
+  assert.equal(await who({ 'cf-connecting-ip': '9.9.9.9', 'x-forwarded-for': '1.1.1.1', 'x-real-ip': '2.2.2.2' }), one);
+  assert.equal(await who({ 'x-forwarded-for': '1.1.1.1, 9.9.9.9' }), one); assert.equal(await who({ 'x-forwarded-for': '3.3.3.3,9.9.9.9' }), one);
+  assert.equal(await who({ 'cf-connecting-ip': '::ffff:9.9.9.9' }), one);
+  for (const bad of [{}, { 'x-real-ip': '9.9.9.9' }, { 'cf-connecting-ip': 'hello' }, { 'cf-connecting-ip': '999.1.1.1' }, { 'cf-connecting-ip': '1::2::3' }, { 'x-forwarded-for': '9.9.9.9, ' }]) assert.equal(await who(bad), NO_ADDRESS, JSON.stringify(bad));
+  assert.equal(await who({ 'cf-connecting-ip': '2001:DB8::1' }), await who({ 'cf-connecting-ip': '2001:0db8:0:0:ffff::9' }));
+  assert.notEqual(await who({ 'cf-connecting-ip': '2001:db8::1' }), await who({ 'cf-connecting-ip': '2001:db8:0:1::1' }));
+});
+
+test('a call that has started can no longer be cancelled or moved by the visitor; the owner can still mark it', async () => {
+  const b = await request(); await admin('accept', { booking_id: b.id });
+  assert.equal((await admin('mark', { booking_id: b.id, outcome: 'done' })).status, 409, 'not before it starts');
+  const r = await request(slot(1), { email: 'bo@example.com' });
+  now = Date.parse(slot(1));
+  for (const x of [b, r]) {
+    assert.deepEqual((({ can_cancel, can_rebook }) => [can_cancel, can_rebook])((await send('manage_get', { manage_token: x.manage_token })).body), [false, false]);
+    assert.equal((await send('manage_cancel', { manage_token: x.manage_token })).status, 409);
+    assert.equal((await send('manage_rebook', { manage_token: x.manage_token, start_utc: slot(3, 1), tz: 'UTC' })).status, 409);
+  }
+  assert.equal((await q('select status from call_booking.fake_calendar_events'))[0].status, 'confirmed');
+  assert.equal((await admin('mark', { booking_id: b.id, outcome: 'done' })).body.status, 'done');
+});
+
+test('an email that got stuck is tried again, later each time, and after 3 failures the owner sees a flag', async () => {
+  const b = await request(); let sends = 0; let down = true;
+  d.mail = { fake: true, send: async () => { sends++; if (down) throw new Error('down'); } };
+  await q(`update call_booking.booking_outbox set status = 'queued' where kind = 'new_request'`); // the server stopped while sending
+  const jobs = async () => (await admin('run_jobs')).body.emails_retried;
+  now += 9 * MINUTE; assert.equal(await jobs(), 0, 'it may still be on its way');
+  now += MINUTE; assert.equal(await jobs(), 1);
+  now += 29 * MINUTE; assert.equal(await jobs(), 0, 'waits longer after the second try');
+  assert.equal((await admin('google_status')).body.problem, undefined);
+  now += MINUTE; assert.equal(await jobs(), 1);
+  now += 3 * HOUR; assert.equal(await jobs(), 0); assert.equal(sends, 2);
+  assert.match((await admin('google_status')).body.problem, /1 email could not be sent/);
+  assert.equal((await admin('settings_get')).body.mails_not_sent, 1);
+  // A late "it failed" never undoes "it was sent", so nothing is sent twice.
+  down = false; const [m] = await outbox('request_received');
+  await db('mail_done', { now: T0(), id: m.id, ok: false }); assert.equal((await outbox('request_received'))[0].status, 'sent');
+  assert.equal(await statusOf(b.id), 'requested');
+});
+
+test('a move on a full day does not count the visitor\'s own call', async () => {
+  const b = await request(); for (let i = 1; i < 6; i++) await hold(slot(i));
+  assert.equal((await send('manage_rebook', { manage_token: b.manage_token, start_utc: slot(8), tz: 'UTC' })).status, 200);
+});
+
+// ---------------------------------------------------------------- rules that had no failing test
+test('changing the address between the check of a code and the confirmation: the old code no longer counts', async () => {
+  const h = await hold(); const { createHash } = await import('node:crypto');
+  const keys = { now: T0(), hold_id: h.hold_id, token_hash: createHash('sha256').update(h.hold_token).digest('hex') };
+  await send('request_code', { ...h, ...PERSON });
+  const t = await db('code_attempt', keys); assert.ok(t.code_id);
+  await db('issue_code', { ...keys, ...PERSON, email: 'victim@example.com', salt: 's', code_hash: 'h' });
+  assert.equal((await db('confirm_request', { ...keys, code_id: t.code_id })).error, 'CODE_EXPIRED');
+  // The same guard one step earlier: a code for another address is not even checked.
+  await q(`update call_booking.bookings set email = 'other@example.com'`);
+  assert.equal((await db('code_attempt', keys)).error, 'CODE_EXPIRED');
+});
+
+test('moving a call respects the 2 open requests and the 6 calls a day, in the database too', async () => {
+  const a = await request(slot(0)); await admin('another_time', { booking_id: a.id });
+  await request(slot(1)); await request(slot(2));
+  assert.equal(code(await send('manage_rebook', { manage_token: a.manage_token, start_utc: slot(3), tz: 'UTC' })), 'TOO_MANY_REQUESTS');
+  const b = await request(slot(0, 1), { email: 'bo@example.com' });
+  for (let i = 3; i < 7; i++) await hold(slot(i)); // with the two requests: 6 on Monday
+  assert.equal((await db('rebook', { now: T0(), manage_id: b.manage_token.slice(0, 36), start_utc: slot(9), tz: 'UTC', holder: 'h' })).error, 'SLOT_TAKEN');
+});
+
+test('two picks on the same day wait for each other: the day is locked while a hold is made', async () => {
+  await pg.exec('begin');
+  try {
+    await q(`select call_booking.op_hold($1)`, [{ now: T0(), start_utc: MONDAY_NOON, tz: 'UTC', token_hash: 'x', holder: 'h' }]);
+    const locked = async (key: string) => (await q(`select 1 from pg_locks where locktype = 'advisory' and granted
+      and (classid::bigint << 32 | objid::bigint) = hashtextextended('call_booking:' || $1, 0)`, [key])).length;
+    assert.deepEqual([await locked('day:2026-12-28'), await locked('holder:h'), await locked('day:2026-12-29')], [1, 1, 0]);
+  } finally { await pg.exec('rollback'); }
+});
+
+test('the stored hash of a code needs the server secret, and only the service role may use the database door', async () => {
+  const { codeHash } = await import('../supabase/functions/_shared/booking/crypto.ts');
+  assert.notEqual(await codeHash('a'.repeat(40), 'salt', '123456'), await codeHash('b'.repeat(40), 'salt', '123456'));
+  const may = async (role: string) => (await q(`select has_function_privilege($1, 'public.call_booking_rpc(text, jsonb)', 'execute') as ok`, [role]))[0].ok;
+  assert.deepEqual([await may('anon'), await may('authenticated'), await may('service_role')], [false, false, true]);
 });
 
 // ---------------------------------------------------------------- the migration itself

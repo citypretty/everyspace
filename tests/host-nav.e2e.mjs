@@ -318,11 +318,13 @@ try {
     await page.goto(PAGE); await page.waitForSelector('.tabs');
     const h0 = await page.evaluate(() => history.length);
     await goTab(page, 'calendar'); await goTab(page, 'places');
-    check(await page.evaluate(() => history.length) === h0, 'switching tabs adds no history entries (no routing)');
+    check(await page.evaluate(() => history.length) === h0 + 2, 'each tab switch adds one history entry (stranger test ST-04)');
     await page.reload(); await page.waitForSelector('.tabs');
-    const after = await page.locator('.tabs [aria-current=page]').innerText();
-    console.log(`FINDING reload returns to "${after}" (the current tab is not kept in the address); Back leaves the console instead of the previous tab. Not changed: no routing was invented.`);
-    check(after === 'Today' && await page.locator('h1', { hasText: 'Hi Test' }).count() === 1, 'reload keeps the session and opens Today');
+    const nowOn = () => page.locator('.tabs [aria-current=page]').getAttribute('data-tab');
+    check(await nowOn() === 'places' && await page.locator('#authForm').count() === 0, 'reload keeps the session and stays on the same tab (ST-04)');
+    await page.evaluate(() => history.back()); await page.waitForSelector('button[data-tab=calendar][aria-current=page]');
+    check(page.url() === PAGE, 'Back returns to the previous tab, and the address stays the same');
+    await goTab(page, 'today'); check(await page.locator('h1', { hasText: 'Hi Test' }).count() === 1, 'Today still greets the host after a reload');
     // links: every anchor is in-page, or opens safely
     const links = []; for (const k of TABS) { await goTab(page, k); links.push(...await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => ({ href: a.getAttribute('href'), target: a.target, rel: a.rel, text: a.textContent.trim() })))); }
     const external = links.filter((l) => /^(https?:)?\/\//i.test(l.href ?? ''));

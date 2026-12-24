@@ -31,6 +31,17 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./estimate/app.css">
 <link rel="stylesheet" href="./home.css">
+<!-- Every module behind the address box, so they download together, not one import level at a time. Kept equal to the real import graph by tests/st-fixes.e2e.mjs. -->
+<link rel="modulepreload" href="./estimate/address-suggest.js">
+<link rel="modulepreload" href="./estimate/unit-adapter.js">
+<link rel="modulepreload" href="./core/property-identity.js">
+<link rel="modulepreload" href="./core/parcel.js">
+<link rel="modulepreload" href="./core/provenance.js">
+<link rel="modulepreload" href="./core/profile.js">
+<link rel="modulepreload" href="./core/geometry.js">
+<link rel="modulepreload" href="./core/data/parcel-services.js">
+<link rel="modulepreload" href="./core/providers/util.js">
+<link rel="modulepreload" href="./core/providers/la-assessor.js">
 </head>
 <body class="home">
 <svg class="home-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -78,11 +89,34 @@
     <div>
       <h1 id="home-title">What could your property <span>earn?</span></h1>
       <p class="home-lede">See what’s on your property and explore the ways it could earn.</p>
+      <script>
+      // The address is handed to the estimator as a note kept in this tab only (read once, then deleted), so it is never part of a
+      // web address: not sent to the server, not saved in the browser's history. The box has no name, so without this script a
+      // press sends nothing typed. Only when the browser refuses storage does the address travel after the #, which stays in the browser.
+      document.addEventListener('submit', function (e) {
+        if (!e.target || e.target.id !== 'home-form') return;
+        e.preventDefault();
+        var v = document.getElementById('address').value.trim();
+        if (!v) return;
+        var note = { address: v };
+        try {
+          var p = window.everyspacePicked && window.everyspacePicked(v); // set by the module at the end of the page; not there yet on a slow connection
+          if (p && isFinite(p.lat) && isFinite(p.lng)) {
+            note.lat = Number(Number(p.lat).toFixed(6)); note.lng = Number(Number(p.lng).toFixed(6));
+            if (p.precision) note.precision = p.precision;
+            if (p.source) note.source = p.source;
+          }
+        } catch (err) { /* fall back to the address alone */ }
+        try { sessionStorage.setItem('everyspace-estimate-address', JSON.stringify(note)); location.href = 'estimate/'; }
+        catch (err) { location.href = 'estimate/#' + new URLSearchParams(note).toString().replace(/\+/g, '%20'); }
+      }, true);
+      </script>
       <form id="home-form" action="estimate/" method="get">
+        <noscript><p><strong>The estimator needs JavaScript.</strong> Turn it on to look up an address.</p></noscript>
         <label class="f" for="address">Property address</label>
         <div class="home-address-entry">
           <div class="suggest-wrap">
-            <input id="address" name="address" type="text" autocomplete="street-address" required maxlength="300" pattern=".*\S.*" title="Type your street address" placeholder="Street address, city, state" aria-describedby="address-help">
+            <input id="address" type="text" autocomplete="street-address" required maxlength="300" pattern=".*\S.*" title="Type your street address" placeholder="Street address, city, state" aria-describedby="address-help">
           </div>
           <button class="btn primary" type="submit">Find my property</button>
         </div>
@@ -165,25 +199,8 @@ import { attachAddressSuggest, getPickedLocation } from './estimate/address-sugg
 import { placeInCoverage } from './core/property-identity.js';
 // an address whose ZIP or city is outside Los Angeles County says so before any suggestion (never a same-numbered street elsewhere)
 attachAddressSuggest(document.getElementById('address'), { coverage: (place) => placeInCoverage(place, { fetch: (u, i) => fetch(u, i), now: new Date().toISOString(), timeoutMs: 4000 }) });
-window.everyspacePicked = getPickedLocation; // lets the plain submit script below pass a chosen suggestion's coordinates along
+window.everyspacePicked = getPickedLocation; // lets the plain submit script above the form pass a chosen suggestion's coordinates along
 import('./core/site-counts.js').then((m) => m.noteSource()).catch(() => {}); // where the visitor came from, kept in this tab only
-</script>
-<script>
-document.getElementById('home-form').addEventListener('submit', function (e) {
-  var v = document.getElementById('address').value.trim();
-  if (!v) return;
-  e.preventDefault();
-  var to = 'estimate/#address=' + encodeURIComponent(v);
-  try {
-    var p = window.everyspacePicked && window.everyspacePicked(v);
-    if (p && isFinite(p.lat) && isFinite(p.lng)) {
-      to += '&lat=' + Number(p.lat).toFixed(6) + '&lng=' + Number(p.lng).toFixed(6);
-      if (p.precision) to += '&precision=' + encodeURIComponent(p.precision);
-      if (p.source) to += '&source=' + encodeURIComponent(p.source);
-    }
-  } catch (err) { /* fall back to the address alone */ }
-  try { location.href = to; } catch (err) { e.preventDefault(); }
-});
 </script>
 </body>
 </html>

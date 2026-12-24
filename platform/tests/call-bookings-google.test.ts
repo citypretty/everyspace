@@ -7,6 +7,7 @@ import * as pub from '../supabase/functions/booking/index.ts';
 import * as adm from '../supabase/functions/booking-admin/index.ts';
 import * as con from '../supabase/functions/booking-google-connect/index.ts';
 import type { Deps } from '../supabase/functions/_shared/booking/core.ts';
+import { escapeHtml } from '../supabase/functions/_shared/booking/emails.ts';
 import { base64, open, readKeys, seal } from '../supabase/functions/_shared/booking/google/crypto.ts';
 import { encodeSubject, mime } from '../supabase/functions/_shared/booking/google/gmail.ts';
 import { googleBackend, googleFromEnv } from '../supabase/functions/_shared/booking/google/index.ts';
@@ -265,7 +266,14 @@ test('accepting sends exactly this event and gives back the Meet link', async ()
     conferenceData: { createRequest: { requestId: eventId(id), conferenceSolutionKey: { type: 'hangoutsMeet' } } },
   });
   assert.match(rest.id, /^[a-v0-9]{5,1024}$/, 'letters and digits Google allows');
-  assert.ok(description.startsWith('See you &lt;a href="https://evil.test"&gt;here&lt;/a&gt; &amp; soon\n\nChange or cancel: https://site.test/call/#manage='));
+  assert.ok(description.startsWith('See you &lt;a href=&quot;https://evil.test&quot;&gt;here&lt;/a&gt; &amp; soon\n\nChange or cancel: https://site.test/call/#manage='));
+});
+
+test('what a visitor typed reaches the calendar description as plain text, escaped exactly like in our emails', async () => {
+  await connectAll(); const name = `<a href="https://evil.test" onclick='x()'>Ana</a> & co`;
+  await admin('accept', { booking_id: await waiting(NOON, name) });
+  const { description } = calls('POST', '/events')[0].body;
+  assert.ok(description.startsWith(`Hi ${escapeHtml(name)},\n`), description); assert.ok(!/[<>"']/.test(description));
 });
 
 test('a retry never makes a second event: after a lost answer, and after Google failed', async () => {

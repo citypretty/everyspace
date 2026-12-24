@@ -1,5 +1,6 @@
 // The owner's real calendar: when they are busy, and the call itself with its Meet link. Google emails the invitation, the change and
 // the cancellation (sendUpdates=all).
+import { escapeHtml } from '../emails.ts';
 import type { CalendarPort, NewEvent } from '../ports.ts';
 import type { Busy } from '../slots.ts';
 import { DAY, HOUR, iso } from '../time.ts';
@@ -11,12 +12,10 @@ const EVENTS = `${API}/calendars/primary/events`;
 const TELL_GUESTS = 'conferenceDataVersion=1&sendUpdates=all';
 const eventUrl = (id: string) => `${EVENTS}/${encodeURIComponent(id)}`;
 
-/** Google shows a description as HTML. The invitation is plain text, so what looks like a tag must stay text. */
-const plain = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
+/** Google shows a description as HTML. Ours is plain text, so it goes through the same escaping as our emails. The title is not HTML. */
 export function eventBody(e: NewEvent, guests: string[], requestId = e.event_id) {
   return {
-    id: e.event_id, summary: e.title, description: plain(e.description),
+    id: e.event_id, summary: e.title, description: escapeHtml(e.description),
     start: { dateTime: e.start_utc }, end: { dateTime: e.end_utc },
     attendees: [...new Set([e.attendee, ...guests])].map((email) => ({ email })),
     guestsCanInviteOthers: false,

@@ -2,7 +2,7 @@
 // Nothing here is a real control: the screen is inert and hidden from screen readers; `alt` says what each one shows.
 // Only features that work on the live site today belong here. Entering payouts (Money) needs database changes that are not
 // applied to the live project yet, so there is no earnings step.
-// No style attributes: a strict Content-Security-Policy blocks them, so grid places are data attributes (demo.css).
+// No style attributes: a strict Content-Security-Policy blocks them, so grid places are data attributes (tour.css).
 //   data-target  what the drawn pointer goes to        data-after  what appears once it gets there
 //   data-type    text the player types letter by letter
 

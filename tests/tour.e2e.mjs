@@ -1,13 +1,13 @@
 // The home page's demo player, e2e (Chromium via Playwright). Everything is served from this repository; anything that
 // leaves localhost is aborted and fails the run. Set SHOTS=<folder> to save screenshots.
-// Run: node tests/demo.e2e.mjs
+// Run: node tests/tour.e2e.mjs
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser, tabKey } from './support/browser.mjs';
-import { STEPS } from '../demo/steps.js';
+import { STEPS } from '../tour/steps.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
@@ -70,12 +70,12 @@ const stepButton = (page, name) => page.locator('.xd-step', { hasText: name });
 const started = (page) => page.waitForFunction(() => document.querySelector('.xd').dataset.playing === 'true');
 const fillOf = (page, i) => page.locator('.xd-fill').nth(i).evaluate((f) => new DOMMatrix(getComputedStyle(f).transform).a);
 
-console.log('demo e2e');
+console.log('tour e2e');
 
 await scenario('the player loads after the page, and the address box works before it does', async (page, rec) => {
   let release;
   const gate = new Promise((r) => { release = r; });
-  await page.route('**/demo/demo.js', async (route) => { await gate; await route.fallback(); });
+  await page.route('**/tour/tour.js', async (route) => { await gate; await route.fallback(); });
   await page.goto(HOME);
   await page.locator('#address').fill('12');
   assert.equal(await page.inputValue('#address'), '12');
@@ -84,7 +84,7 @@ await scenario('the player loads after the page, and the address box works befor
   release();
   await page.waitForSelector('.xd');
   assert.deepEqual(await page.locator('.home-demo-mount').boundingBox(), before, 'the space was already reserved');
-  assert.deepEqual(rec.local.filter((u) => u.includes('/demo/')).map((u) => u.split('/').pop()).sort(), ['demo.css', 'demo.js', 'load.js', 'steps.js']);
+  assert.deepEqual(rec.local.filter((u) => u.includes('/tour/')).map((u) => u.split('/').pop()).sort(), ['load.js', 'steps.js', 'tour.css', 'tour.js']);
   assert.equal(await page.getByRole('heading', { name: 'See how it works' }).count(), 1);
 });
 

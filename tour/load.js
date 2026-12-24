@@ -5,7 +5,7 @@ let booking = false; // remembered here in case the booking window opens before 
 document.addEventListener('everyspace:booking-open', () => { booking = true; });
 document.addEventListener('everyspace:booking-close', () => { booking = false; });
 
-const load = () => import('./demo.js')
+const load = () => import('./tour.js')
   .then((m) => m.mount(section.querySelector('[data-demo-mount]'), { booking: () => booking }))
   .catch(() => {}); // the placeholder stays; the address box does not depend on any of this
 

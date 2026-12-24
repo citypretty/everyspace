@@ -1,4 +1,4 @@
-/* The demo player. Loaded on demand by demo.js; home.css reserves its height, so nothing moves when it arrives. Colours, type
+/* The demo player. Loaded on demand by tour.js; home.css reserves its height, so nothing moves when it arrives. Colours, type
    and the .card/.btn/.chip/.callout/.logo pieces come from ../estimate/app.css; site colours and the month view follow
    ../host/index.html. */
 .xd {

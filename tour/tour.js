@@ -10,7 +10,7 @@ let mounting = null;
 function styles() {
   const link = document.createElement('link');
   link.rel = 'stylesheet';
-  link.href = new URL('./demo.css', import.meta.url).href;
+  link.href = new URL('./tour.css', import.meta.url).href;
   const ready = new Promise((resolve, reject) => { link.onload = resolve; link.onerror = () => { link.remove(); reject(new Error('demo styles did not load')); }; });
   document.head.append(link);
   return ready;

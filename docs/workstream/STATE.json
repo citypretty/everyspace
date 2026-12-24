@@ -1,0 +1,51 @@
+{
+  "updated": "2026-12-24",
+  "status": "PAUSED by the owner. No helper running. Nothing scheduled. Resume only when the owner writes: continue",
+  "rules": "EverySpace only. Helpers never push; the lead pushes swarm/ branches after tools/es-prepush.sh passes. Nothing on main, nothing live, no real email or calendar call. At most 5 helpers, at most 2 on background work. Stop at 80% of the 5-hour limit; check usage after every helper report.",
+  "can_a_visitor_book_a_call_today": "no",
+  "done_and_checked": {
+    "Google sign-in button, switched off": "swarm/es-ac1-google",
+    "data kit": "swarm/es-datakit",
+    "AI tool server, read-only": "swarm/es-ai-tools",
+    "similar-properties module": "swarm/es-comparables"
+  },
+  "built_and_reviewed_once": {
+    "Host Console fixes + sign-in library served locally + speed fixes": "swarm/es-st-fixes (ee214f4)",
+    "booking server core, review fixes applied": "swarm/es-booking-fixes (61bebe1)",
+    "admin privacy fixes": "admin repo, swarm/es-admin-work"
+  },
+  "built_not_yet_reviewed": {
+    "booking window, button, form": "swarm/es-booking-ui (074c94f)",
+    "small demo, 6 steps": "swarm/es-fe4-demo (63aa98d)",
+    "Calls tab in the admin page": "admin repo, swarm/es-admin-work (73917ab)",
+    "Google calendar, Meet and Gmail connection (mocked)": "swarm/es-booking-server (d9b3bdb)",
+    "security headers": "swarm/es-sec3-headers (needs fingerprints regenerated after merges)",
+    "others": "es-platforms, es-facts, es-source-health, es-competitors, es-speed, es-launch-drafts, es-spaces3d, es-stranger, es-flaky-timing-test"
+  },
+  "half_done": {
+    "INT-1 site integration": {
+      "branch": "swarm/es-site-integration (4896a5c, last commit is WIP)",
+      "done": "merged es-st-fixes + es-fe4-demo + es-booking-ui; demo pauses while the booking window is open (tested); manage page exists",
+      "not_done": "confirm fixes a to g of the card are all in (one button in #book-call-slot, home.e2e line 88, demo/ renamed to tour/, week 'later', browser_token on hold (contract v1.4), no inline script or style, placeholder-URL friendly state); full test run; screenshots in workstream/shots/integration/",
+      "uncommitted_at_pause": "booking/button.css, booking/manage.css, tests/address-suggest.e2e.mjs (now inside the WIP commit; review them first)"
+    },
+    "INT-2 booking server join": {
+      "branch": "swarm/es-booking-server (26b9808, last commit is WIP)",
+      "done": "merge of es-booking-fixes into the Google branch (09eef15); holds per browser, 3 per IP, nobody frees another person's hold (cea9df7); calendar description escaped (ba788f6)",
+      "not_done": "step 3 tests (Google ports honour the new limits) were half written in platform/tests/call-bookings-google.test.ts: the helper was about to break rules on purpose to prove the tests catch it, so check that file has no deliberate break left; step 4 booking-admin actions google_connect_start and google_disconnect; step 5 config.toml entries; full npm test; migration run twice + undo"
+    }
+  },
+  "exact_next_step": "1) In swarm/booking-server: read the WIP commit diff, finish INT-2 steps 3 to 5, run cd platform && npm test. 2) In swarm/site-integration: read the WIP commit diff, finish INT-1, run all tests. 3) One Opus review of each joined branch. 4) Wire the Calls tab to the real booking-admin contract (v1.1 to v1.5) and re-review the admin branch. 5) Only then prepare ONE tray item: put the booking button on the live site.",
+  "kept_on_the_mac_only": "workstream/ (tray, account map, reviews, security audits: SEC-1, SEC-2, ai-safety), branches es-sec2-rls and es-ai-safety (security findings), es-rescue-* and es-ad1-admin-paths (personal email in history)",
+  "need_from_owner": [
+    "Sign in to Vercel and Supabase in the Browser pane (blocks every real test of the booking path)",
+    "The design picture booking-design-reference.png (never received)",
+    "Google: follow workstream/GOOGLE-CALLS-SETUP.md, and choose External or Personal mode",
+    "Has another City Pretty project already created the Google Cloud project 'City Pretty Calls'?",
+    "Should Miles be a guest on each call? Which address receives 'New call request'?",
+    "Admin guest list: the exact addresses of the two owners",
+    "Answer permission prompts with 'always allow' so helpers stop freezing",
+    "Tray items still open: see workstream/APPROVALS.md (16 items)"
+  ],
+  "docs": "BOOKING-CONTRACT.md (v1 to v1.4), BOOKING-GO-LIVE.md, GOOGLE-CALLS-SETUP.md, REVIEW-*.md, DECISIONS.md, PROGRESS.md, APPROVALS.md, all in workstream/"
+}

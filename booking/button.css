@@ -1,0 +1,29 @@
+/* The "Book a call" pill, the one booking style a page loads up front. Uses the page's own colours. */
+.bk-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 44px;
+  padding: .5rem 1.125rem;
+  border: 1px solid var(--line, #e2e8ec);
+  border-radius: 999px;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #0f1720);
+  font: 650 .9375rem/1.2 var(--font, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif);
+  cursor: pointer;
+}
+.bk-open:hover { border-color: var(--accent, #0f766e); }
+.bk-open:focus-visible { outline: 3px solid var(--accent, #0f766e); outline-offset: 2px; }
+.bk-open svg { flex: none; width: 1.125rem; height: 1.125rem; fill: none; stroke: var(--accent, #0f766e); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+/* home page: above the main title */
+.bk-home { margin-bottom: 1.25rem; }
+
+/* host console: only on the sign-in / create-account view */
+.bk-host { display: none; }
+#app:has(.auth-layout) ~ .bk-host { display: flex; width: max-content; max-width: calc(100% - 2rem); margin: 0 auto 2.5rem; }
+
+/* estimator: only once the estimate itself is on screen */
+.bk-estimate { display: none; }
+#view-earn:not([hidden]):has(#earn-headline) ~ .bk-estimate { display: flex; width: max-content; max-width: 100%; margin-inline: auto; }

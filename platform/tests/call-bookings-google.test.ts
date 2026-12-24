@@ -368,6 +368,62 @@ test('emails: nothing can be slipped into a header', () => {
   for (const to of ['a@example.com\r\nBcc: b@example.com', 'a@example.com, b@example.com', 'Ana <a@example.com>', '']) assert.throws(() => mime(OWNER, { ...mail, to }));
 });
 
+// ---------------------------------------------------------------- the limits and rules, with the real ports
+/** An email as the pretend Gmail got it: who it went to and its plain text. */
+const read = (raw: string) => ({ to: /^To: (.*)\r$/m.exec(raw)![1], text: Buffer.from(raw.split('\r\n\r\n')[2].split('\r\n--')[0].replace(/\r\n/g, ''), 'base64').toString() });
+const PERSON = { first_name: 'Ana', last_name: 'Test', email: 'ana@example.com', role: 'host', website: '' };
+const pickTime = async (start_utc = NOON) => { const { body } = await visitor('hold', { start_utc, tz: 'UTC' }); return { hold_id: body.hold_id, hold_token: body.hold_token }; };
+
+test('from a pick to a moved call through Google: no link before the address is proven, and at most 3 moves', async () => {
+  await connectAll(); const h = await pickTime();
+  await visitor('request_code', { ...h, ...PERSON, email: 'stranger@example.com' }); now += 1000;
+  await visitor('request_code', { ...h, ...PERSON });
+  const codes = world.mails.map(read);
+  assert.deepEqual(codes.map((m: Any) => m.to), ['stranger@example.com', 'ana@example.com']);
+  assert.ok(codes.every((m: Any) => !/https?:|manage=/.test(m.text))); assert.ok(world.mails.every((m: string) => !m.includes('site.test')));
+  assert.deepEqual((await q(`select distinct subject, body from call_booking.booking_outbox where kind = 'code'`)), [{ subject: '(code)', body: '(code)' }], 'no code can be read in the database');
+  const r = await visitor('verify_code', { ...h, code: /code is (\d{6})/.exec(codes[1].text)![1] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const [received, news] = world.mails.slice(2).map(read);
+  assert.deepEqual([received.to, news.to], ['ana@example.com', OWNER]); assert.ok(received.text.includes(r.body.manage_url)); assert.ok(!news.text.includes('manage='));
+
+  assert.equal((await admin('accept', { booking_id: h.hold_id })).body.status, 'accepted');
+  let link = r.body.manage_url;
+  const move = (start_utc: string) => visitor('manage_rebook', { manage_token: link.split('#manage=')[1], start_utc, tz: 'UTC' });
+  for (const t of ['29T20:00', '29T20:15', '29T20:30']) { const m = await move(`2026-12-${t}:00.000Z`); assert.equal(m.status, 200, JSON.stringify(m.body)); link = m.body.manage_url; }
+  assert.equal(calls('DELETE', '/events').length, 1); assert.equal(world.events[eventId(h.hold_id)].status, 'cancelled');
+  const sent = world.mails.length;
+  assert.equal((await move('2026-12-30T20:00:00.000Z')).body.error.code, 'TOO_MANY_REQUESTS'); assert.equal(world.mails.length, sent);
+});
+
+test('the daily and hourly limits stop an email before it reaches Gmail, and codes never use up the emails of real calls', async () => {
+  await connectAll(); const h = await pickTime(); const id = await waiting(SLOT2);
+  const use = async (kind: string, n: number) => { for (let i = 0; i < n; i++) await db('mail_reserve', { now: new Date(now).toISOString(), kind, to: 'x@example.com', subject: 's', body: 'b' }); };
+  await use('code', 20);
+  assert.equal((await visitor('request_code', { ...h, ...PERSON })).body.error.code, 'UNAVAILABLE'); assert.equal(calls('POST', '/messages/send').length, 0);
+  assert.equal((await admin('another_time', { booking_id: id })).body.email_sent, true); assert.equal(calls('POST', '/messages/send').length, 1);
+  await use('reminder', 79); // 100 with the 20 codes and the one above
+  const last = await waiting('2026-12-28T20:30:00.000Z');
+  assert.equal((await admin('decline', { booking_id: last })).body.email_sent, false); assert.equal(calls('POST', '/messages/send').length, 1);
+  assert.match((await admin('google_status')).body.problem, /daily email limit/);
+  now += 24 * 3_600_000; await admin('run_jobs');
+  assert.ok(world.mails.map(read).some((m: Any) => /cannot offer you a call/.test(m.text)), 'it leaves the next day');
+});
+
+test('an email Gmail lost, and one that got stuck, leave later through Gmail; after 3 failures the owner sees it', async () => {
+  await connectAll(); const id = await waiting();
+  world.next = { 'POST /messages/send': ['lost'] };
+  assert.equal((await admin('decline', { booking_id: id })).body.email_sent, false);
+  const jobs = async () => (await admin('run_jobs')).body.emails_retried;
+  assert.equal(await jobs(), 0); now += 5 * 60_000; assert.equal(await jobs(), 1);
+  assert.equal(world.mails.length, 1); assert.match(world.mails[0], /Subject: About your call request/); assert.match(read(world.mails[0]).text, /Change or cancel: https:/);
+  await q(`update call_booking.booking_outbox set status = 'queued', attempts = 1, last_try_at = $1`, [new Date(now).toISOString()]); // the server stopped while sending
+  now += 9 * 60_000; assert.equal(await jobs(), 0); now += 60_000;
+  world.next = { 'POST /messages/send': [reply(400, {}), reply(400, {})] };
+  assert.equal(await jobs(), 1); now += 30 * 60_000; assert.equal(await jobs(), 1); now += 3_600_000; assert.equal(await jobs(), 0);
+  assert.match((await admin('google_status')).body.problem, /1 email could not be sent/);
+});
+
 // ---------------------------------------------------------------- wiring
 test('the secrets: all or nothing', async () => {
   const good: Any = { SUPABASE_URL: 'https://ref.supabase.test', BOOKING_GOOGLE_CLIENT_ID: 'i', BOOKING_GOOGLE_CLIENT_SECRET: 's', BOOKING_GOOGLE_ACCOUNT: 'Owner@Example.com', BOOKING_GOOGLE_TOKEN_KEY: KEY };

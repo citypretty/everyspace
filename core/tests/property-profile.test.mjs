@@ -384,29 +384,25 @@ test('jurisdiction: a county-level address provider (the LA locator) already say
   assert.deepEqual(noState.providers.filter((x) => x.status === 'used').map((x) => x.id), ['nat'], 'no county and no state: only providers with national coverage');
 });
 
-// order of starts and ends, not a stopwatch: a busy machine cannot make this fail
-const traced = (log, p) => ({ ...p, async lookup(q, d) { log.push(`start ${p.id}`); const r = await p.lookup(q, d); log.push(`end ${p.id}`); return r; } });
-const startedTogether = (log, ids) => ids.every((id) => log.indexOf(`start ${id}`) >= 0 && log.indexOf(`start ${id}`) < log.findIndex((e) => e.startsWith('end ')));
-
 test('parallel: records, footprints and street run together (total ~ the slowest, not the sum); a footprint provider that needs the parcel waits for it', async () => {
-  const log = [];
-  const mk = (extra = {}) => reg(...[fakeRecords({ delay: 100 }), fakeFootprint({ delay: 100, ...extra }), fakeStreet({ delay: 100 })].map((p) => traced(log, p)));
+  const mk = (extra = {}) => reg(fakeRecords({ delay: 300 }), fakeFootprint({ delay: 300, ...extra }), fakeStreet({ delay: 300 }));
   const ctx = { fetch: NOFETCH, now: NOW, jurisdiction: IL };
+  let t = Date.now();
   const par = await buildPropertyProfile({ address: '121 N LaSalle St, Chicago, IL 60602', ...PT }, { ...ctx, registry: mk() });
-  assert.ok(startedTogether(log, ['fake-records', 'fake-footprint', 'fake-street']), log.join(', '));
+  const parallel = Date.now() - t;
+  assert.ok(parallel >= 290 && parallel < 520, `three 300 ms calls took ${parallel} ms (sum would be 900)`);
   assert.equal(par.apn, '1-2-3'); assert.equal(par.fields.building_footprint_sqft.value, 1300);
-  log.length = 0;
+  t = Date.now();
   await buildPropertyProfile({ address: '121 N LaSalle St, Chicago, IL 60602', ...PT }, { ...ctx, registry: mk({ needsParcel: true }) });
-  assert.ok(startedTogether(log, ['fake-records', 'fake-street']), log.join(', '));
-  assert.ok(log.indexOf('start fake-footprint') > log.indexOf('end fake-records'), `a parcel-dependent footprint follows the records: ${log.join(', ')}`);
+  const dependent = Date.now() - t;
+  assert.ok(dependent >= 580 && dependent < 820, `a parcel-dependent footprint follows the records: ${dependent} ms`);
 });
 
 test('parallel: several records providers also run together', async () => {
-  const log = [];
-  const ids = ['r1', 'r2', 'r3'];
-  const p = await buildPropertyProfile({ address: 'x, Chicago, IL', ...PT }, { registry: reg(...ids.map((id) => traced(log, fakeRecords({ id, delay: 100 })))), fetch: NOFETCH, now: NOW, jurisdiction: IL });
-  assert.ok(startedTogether(log, ids), log.join(', '));
-  assert.deepEqual(p.providers.map((x) => x.id), ids, 'reported in launch order, not completion order');
+  const t = Date.now();
+  const p = await buildPropertyProfile({ address: 'x, Chicago, IL', ...PT }, { registry: reg(fakeRecords({ id: 'r1', delay: 250 }), fakeRecords({ id: 'r2', delay: 250 }), fakeRecords({ id: 'r3', delay: 250 })), fetch: NOFETCH, now: NOW, jurisdiction: IL });
+  assert.ok(Date.now() - t < 450, `${Date.now() - t} ms`);
+  assert.deepEqual(p.providers.map((x) => x.id), ['r1', 'r2', 'r3'], 'reported in launch order, not completion order');
 });
 
 test('progressive: onPartial gets address -> records/footprints -> final; the last one equals the returned result; the same run without it is identical', async () => {

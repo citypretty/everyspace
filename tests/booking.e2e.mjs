@@ -365,6 +365,23 @@ await scenario('placeholder address: every call is refused quietly in the page; 
   assert.equal(await page.getByRole('link', { name: 'calls@example.com' }).getAttribute('href'), 'mailto:calls@example.com');
 }, { url: `${ORIGIN}/`, init: 'window.EVERYSPACE_BOOKING_CONTACT = "calls@example.com";' });
 
+await scenario('the demo on the home page waits while the booking window is open, then carries on', async (page) => {
+  const bars = () => page.evaluate(() => [document.querySelector('.xd-count').textContent, ...[...document.querySelectorAll('.xd-fill')].map((f) => f.style.transform)].join());
+  const plays = (yes) => page.waitForFunction((v) => document.querySelector('.xd')?.dataset.playing === v, String(yes));
+  await plays(true);
+  await openWindow(page);
+  await freeTimes(page).first().waitFor();
+  await plays(false);
+  const before = await bars();
+  await page.waitForTimeout(1500);
+  assert.equal(await bars(), before, 'nothing moves behind the window');
+  await page.keyboard.press('Escape');
+  await dialog(page).waitFor({ state: 'detached' });
+  await plays(true);
+  await page.waitForTimeout(500);
+  assert.notEqual(await bars(), before, 'it moves again');
+}, { url: `${ORIGIN}/`, init: useMock });
+
 // ------------------------------------------------------------------ the "change or cancel" page
 const TOKEN = 'made-up-key-1';
 const manageUrl = (extra = '') => `${ORIGIN}/booking/manage.html#manage=${TOKEN}${extra}`;

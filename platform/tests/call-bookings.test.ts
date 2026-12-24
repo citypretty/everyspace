@@ -573,7 +573,7 @@ test('bad requests and inside problems get short answers with no detail', async 
 
 test('visitors and signed-in users cannot reach the tables or the database door', async () => {
   const tables = await q(`select relname, relrowsecurity from pg_class where relnamespace = 'call_booking'::regnamespace and relkind = 'r'`);
-  assert.equal(tables.length, 10); assert.ok(tables.every((t) => t.relrowsecurity));
+  assert.equal(tables.length, 11); assert.ok(tables.every((t) => t.relrowsecurity));
   assert.equal((await q(`select 1 from pg_policy p join pg_class c on c.oid = p.polrelid where c.relnamespace = 'call_booking'::regnamespace`)).length, 0);
   for (const user of [null, '44444444-4444-4444-4444-444444444444']) await as(pg, user, async () => {
     for (const { relname } of tables) await assert.rejects(q(`select * from call_booking.${relname}`), /permission denied/);

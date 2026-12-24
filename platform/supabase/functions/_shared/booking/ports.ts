@@ -1,5 +1,5 @@
-// The two doors to the outside world, and their pretend versions. Real Google versions are a later card: they implement these same
-// two interfaces, and nothing else changes.
+// The two doors to the outside world, and their pretend versions. The real Google versions are in google/ and
+// implement these same two interfaces.
 import type { Busy } from './slots.ts';
 
 export type NewEvent = { event_id: string; start_utc: string; end_utc: string; title: string; description: string; attendee: string };

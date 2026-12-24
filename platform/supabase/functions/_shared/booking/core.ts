@@ -2,6 +2,8 @@
 import { hmac, manageToken, sameText } from './crypto.ts';
 import { compose, toHtml } from './emails.ts';
 import type { EmailKind, Links, Person } from './emails.ts';
+import { googleFromEnv } from './google/index.ts';
+import type { GoogleBackend } from './google/index.ts';
 import { fakeCalendar, fakeMail } from './ports.ts';
 import type { CalendarPort, Db, MailPort } from './ports.ts';
 import { groupForVisitor, openSlots, searchRange } from './slots.ts';
@@ -28,6 +30,10 @@ export type Deps = {
   extraOrigin?: string;
   /** Shown to visitors when the settings have no contact address or cannot be read. */
   contactEmail?: string;
+  /** The Google connection when its secrets are set, also while the pretend backend is used, so the owner can connect before the switch. */
+  google?: GoogleBackend | null;
+  /** Where the owner's browser goes after connecting Google; '' shows a plain message instead. */
+  adminPage?: string;
   /** Short codes only, never visitor data. */
   log(code: string): void;
 };
@@ -162,18 +168,21 @@ export const isServiceCall = (d: Deps, req: Request) => {
 // ---------------------------------------------------------------- production wiring (Deno only)
 //
 // Settings, set per project and never in a file:
-//   BOOKING_BACKEND      'fake' (nothing leaves). 'google' is a later card. Anything else, or nothing: booking answers "not available".
+//   BOOKING_BACKEND      'fake' (nothing leaves) or 'google' (the real calendar and mailbox; needs the secrets listed in
+//                        google/index.ts). Anything else, or nothing: booking answers "not available".
 //   BOOKING_SECRET       at least 32 random characters. Changing it breaks the links in emails already sent.
 //   BOOKING_MANAGE_PAGE  the full https address of the "Change or cancel" page.
 //   BOOKING_CONTACT_EMAIL  optional: the address visitors see when the settings have none.
 //   BOOKING_SITE_ORIGIN  optional: one more site allowed to call the public function.
+//   BOOKING_ADMIN_PAGE   optional: the https address of Calls > Settings, where the owner lands after connecting Google.
 // Supabase provides SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
 export function productionDeps(name: string): Deps | null {
   // deno-lint-ignore no-explicit-any
   const env = (k: string): string => (globalThis as any).Deno.env.get(k) ?? '';
   const log = (code: string) => console.error(JSON.stringify({ fn: name, code }));
   const secret = env('BOOKING_SECRET'); const managePage = env('BOOKING_MANAGE_PAGE');
-  if (env('BOOKING_BACKEND') !== 'fake' || secret.length < 32 || !/^https:\/\/[^#\s]+$/.test(managePage)) { log('not_configured'); return null; }
+  const backend = env('BOOKING_BACKEND'); const adminPage = env('BOOKING_ADMIN_PAGE');
+  if (!['fake', 'google'].includes(backend) || (adminPage && !/^https:\/\/[^\s]+$/.test(adminPage)) || secret.length < 32 || !/^https:\/\/[^#\s]+$/.test(managePage)) { log('not_configured'); return null; }
   // deno-lint-ignore no-explicit-any
   let client: Promise<any> | null = null;
   const db: Db = async (op, args = {}) => {
@@ -184,7 +193,10 @@ export function productionDeps(name: string): Deps | null {
     return data;
   };
   const now = () => Date.now();
-  return { db, now, log, secret, managePage, calendar: fakeCalendar(db, now), mail: fakeMail(), serviceKey: env('SUPABASE_SERVICE_ROLE_KEY'), extraOrigin: env('BOOKING_SITE_ORIGIN'), contactEmail: env('BOOKING_CONTACT_EMAIL') };
+  const google = googleFromEnv(env, { db, now, log });
+  if (backend === 'google' && !google) { log('google_not_configured'); return null; }
+  const { calendar, mail } = backend === 'google' ? google! : { calendar: fakeCalendar(db, now), mail: fakeMail() };
+  return { db, now, log, secret, managePage, adminPage, google, calendar, mail, serviceKey: env('SUPABASE_SERVICE_ROLE_KEY'), extraOrigin: env('BOOKING_SITE_ORIGIN'), contactEmail: env('BOOKING_CONTACT_EMAIL') };
 }
 /** Starts the function under Deno; does nothing when a test imports the file. */
 export function serve(name: string, handle: (req: Request, d: Deps | null) => Promise<Response>): void {

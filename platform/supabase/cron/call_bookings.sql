@@ -28,5 +28,17 @@ where not exists (select 1 from cron.job where jobname = 'call-bookings-jobs');
 select cron.schedule('call-bookings-delete-old', '41 11 * * *', $$ select public.call_booking_rpc('purge', '{}'::jsonb); $$)
 where not exists (select 1 from cron.job where jobname = 'call-bookings-delete-old');
 
+-- Once a day (7:23 AM Los Angeles in winter): is Google still connected? Turns the flag in the admin page red if not, and keeps the
+-- permission in use (Google drops one that is not used for 6 months). Needs the booking-google-connect function.
+select cron.schedule('call-bookings-google-check', '23 15 * * *', $$
+  select net.http_post(
+    url := 'https://hnzcwfvxpfsyjpbebevp.supabase.co/functions/v1/booking-google-connect',
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization',
+      'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'booking_service_key')),
+    body := '{"action":"health"}'::jsonb,
+    timeout_milliseconds := 60000);
+$$)
+where not exists (select 1 from cron.job where jobname = 'call-bookings-google-check');
+
 -- To stop everything:
 --   select cron.unschedule(jobname) from cron.job where jobname like 'call-bookings-%';

@@ -145,15 +145,25 @@ create table if not exists call_booking.booking_admin_replies (
   answer jsonb                                                         -- null while the work is going on
 );
 
--- Placeholder for the owner's Google connection. Nothing reads or writes it yet; the token is encrypted before it is stored.
+-- The owner's Google connection (one row, or none). The function encrypts the permission (refresh token) before it gets here; the key is
+-- a function secret, so a copy of the database alone opens nothing. Access tokens are never stored.
 create table if not exists call_booking.google_connection (
   id boolean primary key default true check (id),
-  account_email text,
-  refresh_token_encrypted bytea,
-  scopes text[],
-  connected_at timestamptz,
+  account_email text not null,
+  refresh_token_encrypted bytea not null,                              -- 12 random bytes, then AES-256-GCM
+  token_key_id text not null,                                          -- which key opens it (lets the key be replaced)
+  scopes text[] not null,
+  connected_at timestamptz not null,
+  broken_at timestamptz,                                               -- "red": Google refused the permission; only connecting again clears it
   last_checked_at timestamptz,
-  last_problem text
+  last_problem text                                                    -- a short code, never Google's own words
+);
+
+-- One row while the owner is on Google's permission page: at most 10 minutes, used once. Only a hash of the value in the address.
+create table if not exists call_booking.google_connect_states (
+  state_hash text primary key,
+  admin_email text not null,
+  expires_at timestamptz not null
 );
 
 -- The pretend calendar (BOOKING_BACKEND=fake). kind 'busy' is a block of time the owner is not free.
@@ -717,6 +727,69 @@ begin
   delete from call_booking.booking_admin_log where at < v_now - interval '12 months';
   delete from call_booking.fake_calendar_events where end_utc < v_now - interval '12 months';
   return jsonb_build_object('n', n);
+end $$;
+
+-- ---------------------------------------------------------------- the owner's Google connection
+create or replace function call_booking.op_google_get(a jsonb) returns jsonb
+language sql stable set search_path = '' as $$
+  select coalesce((select to_jsonb(g) - 'id' - 'refresh_token_encrypted' || jsonb_build_object('token_hex', encode(g.refresh_token_encrypted, 'hex'))
+    from call_booking.google_connection g), '{}'::jsonb)
+$$;
+
+create or replace function call_booking.op_google_save(a jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+begin
+  insert into call_booking.google_connection as g (account_email, refresh_token_encrypted, token_key_id, scopes, connected_at)
+  values (a ->> 'account_email', decode(a ->> 'token_hex', 'hex'), a ->> 'token_key_id',
+    array(select jsonb_array_elements_text(a -> 'scopes')), call_booking.at(a))
+  on conflict (id) do update set account_email = excluded.account_email, refresh_token_encrypted = excluded.refresh_token_encrypted,
+    token_key_id = excluded.token_key_id, scopes = excluded.scopes, connected_at = excluded.connected_at,
+    broken_at = null, last_checked_at = null, last_problem = null;
+  return '{}'::jsonb;
+end $$;
+
+-- Marks the connection red. "first" is true once, so one alert is written. connected_at: a late answer about an older permission
+-- must not break a new one.
+create or replace function call_booking.op_google_broken(a jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+begin
+  update call_booking.google_connection set broken_at = call_booking.at(a), last_problem = a ->> 'problem'
+  where broken_at is null and connected_at = (a ->> 'connected_at')::timestamptz;
+  return jsonb_build_object('first', found);
+end $$;
+
+create or replace function call_booking.op_google_checked(a jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+begin
+  update call_booking.google_connection set last_checked_at = call_booking.at(a), last_problem = a ->> 'problem';
+  return '{}'::jsonb;
+end $$;
+
+create or replace function call_booking.op_google_forget(a jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+begin
+  delete from call_booking.google_connection;
+  delete from call_booking.google_connect_states;
+  return '{}'::jsonb;
+end $$;
+
+create or replace function call_booking.op_google_state_new(a jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+begin
+  delete from call_booking.google_connect_states where expires_at <= call_booking.at(a);
+  insert into call_booking.google_connect_states (state_hash, admin_email, expires_at)
+  values (a ->> 'state_hash', a ->> 'admin_email', call_booking.at(a) + interval '10 minutes');
+  return '{}'::jsonb;
+end $$;
+
+-- Uses the row up, whatever happens next.
+create or replace function call_booking.op_google_state_use(a jsonb) returns jsonb
+language plpgsql set search_path = '' as $$
+declare v call_booking.google_connect_states;
+begin
+  delete from call_booking.google_connect_states where state_hash = a ->> 'state_hash' returning * into v;
+  if v.state_hash is null or v.expires_at <= call_booking.at(a) then return call_booking.err('NOT_FOUND'); end if;
+  return jsonb_build_object('admin_email', v.admin_email);
 end $$;
 
 -- ---------------------------------------------------------------- the pretend calendar

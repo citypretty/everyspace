@@ -48,6 +48,7 @@ create table if not exists call_booking.booking_settings (
   requests_per_email_day int not null default 5 check (requests_per_email_day between 1 and 20), -- new requests and moves together
   requests_per_ip_day int not null default 6 check (requests_per_ip_day between 1 and 50),
   moves_per_booking int not null default 3 check (moves_per_booking between 0 and 10),
+  holds_per_ip int not null default 3 check (holds_per_ip between 1 and 50),         -- at once, for all browsers on one network address
   holds_without_ip int not null default 3 check (holds_without_ip between 1 and 50), -- at once, for everyone whose address is unknown
   mail_cap_day date,                                                   -- the last UTC day on which the email limit was hit
   updated_at timestamptz not null default now(),
@@ -72,8 +73,8 @@ create table if not exists call_booking.bookings (
   estimate_summary text check (length(estimate_summary) <= 1000),
   hold_token_hash text,
   hold_expires_at timestamptz,
-  holder_hash text,                                                    -- who holds it (hash of the network address); emptied when the hold ends
-  browser_hash text,                                                   -- the same for the browser's own random token, when it sends one
+  holder_hash text,                                                    -- the network it came from (hash of the address), to count holds; emptied when the hold ends
+  browser_hash text,                                                   -- who holds it: hash of the browser's own random token, when it sends one
   manage_id uuid not null unique default gen_random_uuid(),            -- the emailed link carries this id and a signature
   created_at timestamptz not null default now(),
   requested_at timestamptz,
@@ -327,21 +328,21 @@ begin
   return '{}'::jsonb;
 end $$;
 
--- Leaves out what the asker would give up anyway: their own hold (holder, browser) or the call they are moving (manage_id).
+-- Leaves out what the asker would give up anyway: their own hold (browser) or the call they are moving (manage_id).
 create or replace function call_booking.op_taken(a jsonb) returns jsonb
 language sql stable set search_path = '' as $$
   select jsonb_build_object('starts', coalesce(jsonb_agg(b.start_utc order by b.start_utc), '[]'::jsonb))
   from call_booking.bookings b
   where b.start_utc >= (a ->> 'from')::timestamptz - interval '1 day' and b.start_utc < (a ->> 'to')::timestamptz + interval '1 day'
     and (b.status in ('requested', 'accepted') or (b.status = 'held' and b.hold_expires_at > call_booking.at(a)))
-    and not (b.status = 'held' and coalesce(b.holder_hash = a ->> 'holder', false))
     and not (b.status = 'held' and coalesce(b.browser_hash = a ->> 'browser', false))
     and b.manage_id is distinct from (a ->> 'manage_id')::uuid
 $$;
 
 -- Holds a start time. No "is it free?" check: the unique index decides, whatever arrives at the same moment.
--- One visitor holds one time: a new pick frees the one before, in the same step, so a refused pick changes nothing. Visitors whose
--- address is unknown ('no-address') share a small number of holds instead, so that strangers do not free each other's.
+-- One browser holds one time: a new pick frees the one before, in the same step, so a refused pick changes nothing. Only the browser's
+-- own token frees a hold: people who share a network address never free each other's, they share a small number of holds instead.
+-- Visitors whose address is unknown ('no-address') all share one such number.
 create or replace function call_booking.op_hold(a jsonb) returns jsonb
 language plpgsql set search_path = '' as $$
 declare v_now timestamptz := call_booking.at(a); v_start timestamptz := (a ->> 'start_utc')::timestamptz; b call_booking.bookings;
@@ -350,13 +351,13 @@ begin
   if (select s.paused from call_booking.booking_settings s) then return call_booking.err('PAUSED'); end if;
   perform call_booking.lock_on('holder:' || v_holder);
   if v_browser is not null then perform call_booking.lock_on('browser:' || v_browser); end if;
-  if v_holder = 'no-address' and (select count(*) from call_booking.bookings x where x.status = 'held' and x.holder_hash = v_holder
+  if (select count(*) from call_booking.bookings x where x.status = 'held' and x.holder_hash = v_holder
       and x.hold_expires_at > v_now and (v_browser is null or x.browser_hash is distinct from v_browser))
-      >= (select s.holds_without_ip from call_booking.booking_settings s) then return call_booking.err('RATE_LIMITED'); end if;
+      >= (select case when v_holder = 'no-address' then s.holds_without_ip else s.holds_per_ip end from call_booking.booking_settings s)
+    then return call_booking.err('RATE_LIMITED'); end if;
   perform call_booking.lock_on('day:' || call_booking.owner_day(v_start));
   begin
-    update call_booking.bookings x set status = 'cancelled' where x.status = 'held' and x.moving_for is null
-      and ((x.holder_hash = v_holder and v_holder <> 'no-address') or x.browser_hash = v_browser);
+    update call_booking.bookings x set status = 'cancelled' where x.status = 'held' and x.moving_for is null and x.browser_hash = v_browser;
     perform call_booking.free_stale_hold(v_start, v_now);
     if call_booking.day_full(v_start, v_now, null) then raise unique_violation; end if;
     insert into call_booking.bookings (status, start_utc, visitor_tz, hold_token_hash, hold_expires_at, created_at, holder_hash, browser_hash)

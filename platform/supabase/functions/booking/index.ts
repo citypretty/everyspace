@@ -4,7 +4,7 @@
 // per network address and per email, a code sent to the email, and signed links. The database makes every decision that two visitors
 // could race for. Contract: BOOKING-CONTRACT v1. Plain summary: docs/booking-server.md. NOT deployed.
 import { codeHash, newCode, randomHex, readManageToken, sameText, sha256 } from '../_shared/booking/crypto.ts';
-import { NO_ADDRESS, announceRequest, answer, ask, links, mustBeOnOffer, readBody, removeEvent, sendMail, serve, settings, slotDays, toError, visitorKey } from '../_shared/booking/core.ts';
+import { announceRequest, answer, ask, links, mustBeOnOffer, readBody, removeEvent, sendMail, serve, settings, slotDays, toError, visitorKey } from '../_shared/booking/core.ts';
 import type { Booking, Deps } from '../_shared/booking/core.ts';
 import { canChange, canRebook } from '../_shared/booking/state.ts';
 import { HOUR, iso } from '../_shared/booking/time.ts';
@@ -55,13 +55,13 @@ const ACTIONS: Record<string, Action> = {
     }
   },
 
-  // One time per visitor: a new pick frees the one before. browser_token is optional: a random value the page makes and keeps, so a
-  // visitor whose network changes still holds only one.
+  // One time per browser: a new pick frees the one before. browser_token is a random value the page makes and keeps. It is optional;
+  // without it nothing is freed, and the hold counts towards the few its network address may have at once.
   async hold(d, b, who) {
     const start_utc = instant(b.start_utc); const tz = zone(b.tz);
     if (b.browser_token != null && !(typeof b.browser_token === 'string' && /^[0-9a-zA-Z-]{32,64}$/.test(b.browser_token))) throw invalid('browser_token');
     const browser = b.browser_token ? await sha256(b.browser_token as string) : null;
-    await mustBeOnOffer(d, start_utc, who === NO_ADDRESS ? { browser } : { holder: who, browser });
+    await mustBeOnOffer(d, start_utc, { browser });
     const hold_token = randomHex(32);
     const r = await ask(d, 'hold', { start_utc, tz, holder: who, browser, token_hash: await sha256(hold_token) });
     return { hold_id: r.id, hold_token, hold_expires_at: iso(r.hold_expires_at) };

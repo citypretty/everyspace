@@ -60,7 +60,7 @@ export const settings = (d: Deps): Promise<Settings> => ask(d, 'settings_get');
 
 // ---------------------------------------------------------------- times
 /** What the asker would give up by picking a time: their own hold, or the call they are moving. It does not count against them. */
-export type Own = { holder?: string; browser?: string | null; manage_id?: string };
+export type Own = { browser?: string | null; manage_id?: string };
 export async function currentSlots(d: Deps, s: Settings, own: Own = {}): Promise<Slot[]> {
   const range = searchRange(s, d.now());
   if (!range) return [];

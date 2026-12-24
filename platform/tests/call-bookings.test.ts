@@ -690,9 +690,9 @@ test('new requests and moves together: 5 a day for one inbox, 6 a day for one ne
   assert.equal(code(await send('manage_rebook', { manage_token: k.manage_token, start_utc: slot(4, 2), tz: 'UTC' }, from)), 'TOO_MANY_REQUESTS');
 });
 
-test('one visitor holds one time: a new pick frees the one before, a refused pick keeps it', async () => {
-  const from = { 'cf-connecting-ip': '10.5.5.5' };
-  const pick = (start: string, headers: Any = from, extra: Any = {}) => send('hold', { start_utc: start, tz: 'UTC', ...extra }, headers);
+test('one browser holds one time: a new pick frees the one before, a refused pick keeps it', async () => {
+  const from = { 'cf-connecting-ip': '10.5.5.5' }; const browser_token = 'b'.repeat(32);
+  const pick = (start: string, headers: Any = from, extra: Any = { browser_token }) => send('hold', { start_utc: start, tz: 'UTC', ...extra }, headers);
   for (let i = 0; i < 4; i++) assert.equal((await pick(slot(i))).status, 200);
   assert.deepEqual(await live(), [slot(3)]);
   assert.equal((await pick(slot(3))).status, 200, 'the same time again is fine');
@@ -700,26 +700,39 @@ test('one visitor holds one time: a new pick frees the one before, a refused pic
   assert.equal(code(await pick(slot(7))), 'SLOT_TAKEN');
   assert.deepEqual(await live(), [slot(3), slot(7)]);
   assert.equal((await db('hold', { now: T0(), start_utc: slot(7), tz: 'UTC', token_hash: 'x', holder: 'nobody' })).error, 'SLOT_TAKEN');
-  // The last place of a day counts as free for the visitor who already has it.
+  // The last place of a day counts as free for the browser that already has it.
   for (let i = 8; i < 12; i++) await hold(slot(i));
   assert.equal((await pick(slot(4))).status, 200); assert.equal((await live()).length, 6);
   // The same browser on another network.
-  const browser_token = 'b'.repeat(32);
-  await pick(slot(0, 1), { 'cf-connecting-ip': '10.5.5.6' }, { browser_token }); await pick(slot(1, 1), { 'cf-connecting-ip': '10.5.5.7' }, { browser_token });
-  assert.deepEqual((await live()).filter((x) => x > slot(0, 1).slice(0, 10)), [slot(1, 1)]);
+  await pick(slot(0, 1), { 'cf-connecting-ip': '10.5.5.6' }); await pick(slot(1, 1), { 'cf-connecting-ip': '10.5.5.7' });
+  assert.deepEqual((await live()).filter((x) => x < slot(6) || x > slot(0, 1).slice(0, 10)), [slot(1, 1)]);
   assert.equal((await pick(slot(2, 1), from, { browser_token: 'short' })).body.error.field, 'browser_token');
-  // A request already sent is never touched by a new pick, and keeps nothing about the network it came from.
+  // A request already sent is never touched by a new pick, and keeps nothing about the network or browser it came from.
   await pg.exec('truncate call_booking.bookings cascade');
-  const b = await request(); await send('hold', { start_utc: slot(1), tz: 'UTC' });
+  const b = await request(); await pick(slot(1), { 'cf-connecting-ip': `10.0.0.${ip}` });
   assert.equal(await statusOf(b.id), 'requested');
   assert.deepEqual((await q('select holder_hash, browser_hash from call_booking.bookings where id = $1', [b.id]))[0], { holder_hash: null, browser_hash: null });
 });
 
-test('one home connection (an IPv6 /64) is one visitor', async () => {
-  for (let i = 0; i < 12; i++) await send('hold', { start_utc: slot(i % 6, i % 5), tz: 'UTC' }, { 'cf-connecting-ip': `2001:db8:1:2:${i}::${i + 1}` });
-  assert.equal((await live()).length, 1);
+test('people on one network never free each other\'s holds, and hold 3 times at once at most', async () => {
+  const from = { 'cf-connecting-ip': '10.6.6.6' };
+  const pick = async (start: string, who?: string) => { const r = await send('hold', { start_utc: start, tz: 'UTC', ...(who ? { browser_token: who.repeat(32) } : {}) }, from); return code(r) ?? 'held'; };
+  assert.deepEqual([await pick(slot(0), 'a'), await pick(slot(1), 'b')], ['held', 'held']);
+  assert.deepEqual(await live(), [slot(0), slot(1)], 'two people in one office');
+  assert.equal(await pick(slot(0), 'b'), 'SLOT_TAKEN', 'a colleague\'s time is taken like any other');
+  assert.equal(await pick(slot(2)), 'held', 'a page that sends no token frees nobody');
+  assert.deepEqual([await pick(slot(3), 'c'), await pick(slot(3))], ['RATE_LIMITED', 'RATE_LIMITED']);
+  assert.equal(await pick(slot(4), 'a'), 'held', 'changing one\'s own time still works when the network is full');
+  assert.deepEqual(await live(), [slot(1), slot(2), slot(4)]);
+  now += 10 * MINUTE;
+  assert.equal(await pick(slot(3), 'c'), 'held', 'holds that ended do not count');
+});
+
+test('one home connection (an IPv6 /64) is one network', async () => {
+  for (let i = 0; i < 12; i++) await send('hold', { start_utc: slot(i % 6, i % 5), tz: 'UTC', browser_token: `${i}`.padStart(32, '0') }, { 'cf-connecting-ip': `2001:db8:1:2:${i}::${i + 1}` });
+  assert.equal((await live()).length, 3);
   await send('hold', { start_utc: slot(8), tz: 'UTC' }, { 'cf-connecting-ip': '2001:db8:1:3::1' });
-  assert.equal((await live()).length, 2);
+  assert.equal((await live()).length, 4);
 });
 
 test('without a network address: one shared, strict limit, and strangers do not free each other\'s holds', async () => {

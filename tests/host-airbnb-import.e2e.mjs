@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './support/browser.mjs';
-import { GOOD, ROWS, REFUSED, COTTAGE, csv } from '../core/tests/fixtures/airbnb-earnings.mjs';
+import { GOOD, ROWS, REFUSED, COTTAGE, csv, FIRST_EXPORT, CORRECTED_EXPORT, BLANK_GROSS, BLANK_CLEANING, HUGE_PAYOUTS, HUGE_CANCELLING, many } from '../core/tests/fixtures/airbnb-earnings.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -169,6 +169,7 @@ try {
     const backend = new Backend(empty()); const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
     await context.addInitScript((s) => { try { if (!sessionStorage.getItem('once')) { sessionStorage.setItem('once', '1'); localStorage.setItem('mock-sb-session', s); } } catch {} }, session);
     const page = await context.newPage(); watch(page, errors);
+    page.on('dialog', (d) => d.accept());
     await page.goto(`${base}/everyspace/host/`); await page.waitForSelector('.tabs');
     await page.click('button[data-tab="earnings"]');
     const panel = page.locator('[data-airbnb-import]');
@@ -205,7 +206,7 @@ try {
     check(/\$310\.70/.test(rec) && /\$300\.70/.test(rec) && /Difference \(earned less paid out\): \$10\.00/.test(rec) && /timing/.test(rec), `[${label}] the reconciliation shows the difference and says why it may differ`);
     check(await hscroll(page) <= 0, `[${label}] no sideways page scroll`);
 
-    check(/Added 0 rows\. 10 rows were already loaded/.test(await choose(GOOD)) && (await row('Bank payouts by month', 'All months'))[1] === '$300.70', `[${label}] the same file again does not double count`);
+    check(/^Added 10 rows\./.test(await choose(GOOD)) && (await row('Bank payouts by month', 'All months'))[1] === '$300.70', `[${label}] the same file again replaces and does not double count`);
     const said = await choose(csv(ROWS, undefined).replace('97.00', '97,00'));
     check(/earlier import only/.test(said) && (await row('By month', 'All months'))[3] === '$310.70', `[${label}] a refused file leaves the earlier import and says so`);
 
@@ -229,6 +230,43 @@ try {
     await choose(GOOD);
     await page.click('[data-act=signout]'); await page.waitForSelector('#authForm');
     check(await page.locator('[data-airbnb-import]').count() === 0, `[${label}] sign-out removes the import`);
+    await context.close();
+  }
+  { // the review's reproductions, then the largest file that is accepted
+    const context = await browser.newContext(); await wire(context, new Backend(empty()), seen);
+    await context.addInitScript((s) => localStorage.setItem('mock-sb-session', s), session);
+    const page = await context.newPage(); watch(page, errors);
+    let accept = true; const asked = [];
+    page.on('dialog', (d) => { asked.push(d.message()); return accept ? d.accept() : d.dismiss(); });
+    await page.goto(`${base}/everyspace/host/`); await page.waitForSelector('.tabs');
+    await page.click('button[data-tab="earnings"]');
+    const panel = page.locator('[data-airbnb-import]'); await panel.waitFor();
+    const choose = async (body) => {
+      await panel.locator('[role=status]').evaluate((el) => el.replaceChildren());
+      await panel.locator('input[type=file]').setInputFiles({ name: 'invented.csv', mimeType: 'text/csv', buffer: Buffer.from(body) });
+      await page.waitForFunction(() => /^(Added|File refused|Kept)/.test(document.querySelector('[data-airbnb-import] [role=status]').textContent), null, { timeout: 60000 });
+      return panel.locator('[role=status]').innerText();
+    };
+    const last = async (name) => (await panel.locator(`[data-airbnb-table="${name}"] tbody tr`).last().locator('td').allInnerTexts());
+    const clear = async () => { const b = panel.locator('button', { hasText: 'Clear import' }); if (await b.isVisible()) await b.click(); };
+
+    check(/Shows one Airbnb export at a time\. To cover a longer period, export that whole period from Airbnb\./.test(await panel.innerText()), 'one export at a time is stated');
+    await choose(FIRST_EXPORT); await choose(CORRECTED_EXPORT);
+    check((await last('By month'))[3] === '$96.99' && (await last('Bank payouts by month'))[1] === '$96.99', `a corrected export replaces the first, never adds to it (${(await last('By month'))[3]})`);
+    check(/^This replaces the file imported on \w+ \d+, \d{4}\.$/.test(asked.at(-1) ?? ''), 'replacing is confirmed in a plain line first');
+    accept = false; await choose(FIRST_EXPORT); accept = true;
+    check((await last('By month'))[3] === '$96.99', 'saying no keeps the earlier file');
+
+    for (const [name, body, column] of [['resolution without gross', BLANK_GROSS, 'Gross earnings'], ['reservation without cleaning fee', BLANK_CLEANING, 'Cleaning fee'], ['704 huge payouts', HUGE_PAYOUTS, 'Paid out'], ['huge payouts that cancel', HUGE_CANCELLING, 'Paid out'], ['50,000 rows', many(50000, '10.00'), '10,000 rows']]) {
+      await clear(); const t0 = Date.now(); const said = await choose(body); const ms = Date.now() - t0;
+      check(said.startsWith('File refused.') && said.includes(column) && await panel.locator('table').count() === 0, `${name}: refused (${ms} ms)`);
+    }
+
+    await clear(); const t0 = Date.now(); const said = await choose(many(10000)); const ms = Date.now() - t0;
+    const listings = await panel.locator('[data-airbnb-table="By listing"] tbody tr').count();
+    check(/^Added 10000 rows/.test(said) && ms < 5000, `10,000 rows are read and drawn (${ms} ms)`);
+    check(listings === 51 && (await last('By listing'))[0] === '9950 more listings', `top 50 listings and one row for the rest (${listings})`);
+    check((await last('By month'))[3] === '$99,999,999,900.00', 'the largest total is exact to the cent');
     await context.close();
   }
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.slice(0, 3).join(' | ') : ''}`);

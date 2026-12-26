@@ -4,7 +4,10 @@
 // Money is kept in integer cents. Nothing here touches the network or storage.
 
 export const MAX_AIRBNB_BYTES = 5 * 1024 * 1024;
-export const MAX_AIRBNB_ROWS = 50000;
+export const MAX_AIRBNB_ROWS = 10000;
+// With the row cap, every total (running ones too) stays within 10,000 × 999,999,999 cents, far inside exact integers.
+export const MAX_AIRBNB_CENTS = 999999999;
+export const MAX_LISTINGS_SHOWN = 50;
 export const MAX_AIRBNB_CELL = 2000;
 const NOTHING = 'Nothing from this file was counted.';
 const AS_DOWNLOADED = 'Use the file exactly as Airbnb downloaded it, without opening and saving it in another program.';
@@ -18,14 +21,16 @@ export const AIRBNB_REQUIRED = ['Date', 'Type', 'Confirmation code', 'Start date
 
 export const PAYOUT = 'Payout';
 export const EARNING_TYPES = ['Reservation', 'Adjustment', 'Resolution Adjustment', 'Resolution Payout'];
-// What each type must fill, and what it must leave empty, or the row is not one we understand.
+// What each type must fill (whenever the column is in the file), and what it must leave empty, or the row is not one we
+// understand. A blank in a filled column is missing money, never zero.
 const NOT_ON_PAYOUT = ['Confirmation code', 'Amount', 'Service fee', 'Gross earnings', 'Cleaning fee', 'Pet fee', 'Airbnb remitted tax'];
+const CHARGES = ['Service fee', 'Cleaning fee', 'Pet fee', 'Airbnb remitted tax'];
 const NEEDS = {
   Payout: ['Paid out'],
-  Reservation: ['Confirmation code', 'Start date', 'End date', 'Listing', 'Amount', 'Service fee', 'Gross earnings'],
-  Adjustment: ['Amount'],
-  'Resolution Adjustment': ['Amount'],
-  'Resolution Payout': ['Amount'],
+  Reservation: ['Confirmation code', 'Start date', 'End date', 'Listing', 'Amount', 'Gross earnings', ...CHARGES],
+  Adjustment: ['Amount', ...CHARGES],
+  'Resolution Adjustment': ['Amount', 'Gross earnings'],
+  'Resolution Payout': ['Amount', 'Gross earnings'],
 };
 
 const refuse = (reason) => ({ ok: false, reason: `${reason} ${NOTHING}` });
@@ -66,7 +71,7 @@ function tokenize(src) {
     if (i >= src.length) return bad('the last line does not end properly. The file may be cut off.');
     if (src[i++] === '\n') {
       records.push({ cells, line: start });
-      if (records.length > MAX_AIRBNB_ROWS + 1) return { error: 'This file has more than 50,000 rows. Export a shorter date range.' };
+      if (records.length > MAX_AIRBNB_ROWS + 1) return { error: 'This file has more than 10,000 rows. Export a shorter date range.' };
       cells = []; start = ++line;
     }
   }
@@ -119,10 +124,10 @@ export function parseAirbnbCsv(input) {
     const type = get('Type');
     if (!Object.hasOwn(NEEDS, type)) return refuse(`Line ${line} has a transaction type this page does not know.`);
     if (get('Currency') !== 'USD') return refuse(`Line ${line} is not in USD. Only USD files can be imported.`);
-    for (const name of ['Date', ...NEEDS[type]]) if (get(name) === '') return refuse(`Line ${line}: a ${type} row has no "${name}".`);
+    for (const name of ['Date', ...NEEDS[type]]) if (at.has(name) && get(name) === '') return refuse(`Line ${line}: a ${type} row has no "${name}".`);
     const empty = type === PAYOUT ? NOT_ON_PAYOUT : ['Paid out'];
     for (const name of empty) if (get(name) !== '') return refuse(`Line ${line}: a ${type} row has a value under "${name}", which this export leaves empty.`);
-    const row = { type, listing: get('Listing'), month: '', date: '', money: /** @type {Record<string, number|null>} */ ({}), key: '', core: '' };
+    const row = { type, listing: get('Listing'), month: '', date: '', money: /** @type {Record<string, number|null>} */ ({}), key: '' };
     for (const name of DATES) {
       const v = get(name);
       if (v !== '' && !usDay(v)) return refuse(`Line ${line}: "${name}" is not a date written as MM/DD/YYYY.`);
@@ -131,6 +136,7 @@ export function parseAirbnbCsv(input) {
       const v = get(name);
       const n = v === '' ? null : cents(v);
       if (v !== '' && n === null) return refuse(`Line ${line}: "${name}" is not a plain number with a dot and at most two decimals.`);
+      if (n !== null && Math.abs(n) > MAX_AIRBNB_CENTS) return refuse(`Line ${line}: "${name}" is larger than 9,999,999.99, the most this page adds up.`);
       row.money[name] = n;
     }
     for (const name of COUNTS) if (!/^\d{0,4}$/.test(get(name))) return refuse(`Line ${line}: "${name}" is not a whole number.`);
@@ -139,7 +145,6 @@ export function parseAirbnbCsv(input) {
     // Two writings of one amount (10, 10.00) are the same value, so the keys use cents.
     const norm = (name) => (MONEY.includes(name) ? row.money[name] : get(name));
     row.key = JSON.stringify(names.map(norm));
-    row.core = JSON.stringify(['Date', 'Type', 'Confirmation code', 'Start date', 'End date', 'Currency', 'Amount', 'Paid out', 'Service fee', 'Gross earnings', 'Reference code'].map(norm));
     rows.push(row);
   }
   return { ok: true, columns: names, rows };
@@ -151,26 +156,6 @@ export function readAirbnbBytes(bytes) {
   let text;
   try { text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return refuse(`This file is not valid UTF-8. ${AS_DOWNLOADED}`); }
   return parseAirbnbCsv(text);
-}
-
-// Add a parsed file to what is already loaded. A row that is wholly the same as one from an earlier file is counted once;
-// rows repeated inside one file are all kept (Airbnb listed them separately). If two files describe the same transaction
-// differently, the new file is refused: counting both could double the money, and picking one would be a guess.
-export function addAirbnbFile(loaded, parsed) {
-  if (!loaded) return { ok: true, columns: parsed.columns, rows: [...parsed.rows], added: parsed.rows.length, already: 0 };
-  if (loaded.columns.join('|') !== parsed.columns.join('|')) return refuse('This file has different columns from the one already loaded, so repeated transactions cannot be matched. Clear the import, then choose files exported with the same columns.');
-  const have = new Map();
-  for (const r of loaded.rows) have.set(r.key, (have.get(r.key) ?? 0) + 1);
-  const fresh = [];
-  for (const r of parsed.rows) {
-    const n = have.get(r.key);
-    if (n) have.set(r.key, n - 1); else fresh.push(r);
-  }
-  // Rows of the loaded set that this file did not match exactly.
-  const unmatched = new Set();
-  for (const r of loaded.rows) if (have.get(r.key)) unmatched.add(r.core);
-  if (fresh.some((r) => unmatched.has(r.core))) return refuse('This file and one already loaded describe the same transaction differently (for example a renamed listing or a changed status). Clear the import and choose only the newer export.');
-  return { ok: true, columns: loaded.columns, rows: [...loaded.rows, ...fresh], added: fresh.length, already: parsed.rows.length - fresh.length };
 }
 
 // Totals in cents. A column the file does not have stays null, never zero.
@@ -206,12 +191,38 @@ export function summarizeAirbnb({ columns, rows }) {
     }
   }
   const earned = total.net ?? 0;
-  const safe = [paidOut, fastPayFee, ...[total, ...months.values(), ...listings.values()].flatMap((t) => Object.values(t))].every((n) => n === null || Number.isSafeInteger(n));
   return {
-    safe, from, to, payoutRows, earningRows, mismatches, rounding, repeats, total, earned, paidOut, fastPayFee,
+    from, to, payoutRows, earningRows, mismatches, rounding, repeats, total, earned, paidOut, fastPayFee,
     difference: earned - paidOut,
     byMonth: [...months].sort((a, b) => b[0].localeCompare(a[0])),
     byListing: [...listings].sort((a, b) => a[0].localeCompare(b[0])),
     payoutsByMonth: [...payouts].sort((a, b) => b[0].localeCompare(a[0])),
+  };
+}
+
+const dollars = new Intl.NumberFormat('en-US');
+const monthFormat = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+// Cents to text by slicing the digits: no division, so nothing is rounded.
+export function usd(value) {
+  if (value == null) return 'Not included in this export';
+  const digits = String(Math.abs(value)).padStart(3, '0');
+  return `${value < 0 ? '-' : ''}$${dollars.format(Number(digits.slice(0, -2)))}.${digits.slice(-2)}`;
+}
+const monthName = (m) => monthFormat.format(new Date(`${m}-01T12:00:00Z`));
+const cells = (label, totals) => [label, ...TOTALS.map(([k]) => usd(totals[k]))];
+
+// Every table row the panel draws, as text. Listings: the most by net earnings, then one row adding up the rest.
+export function airbnbTables(s) {
+  const ranked = [...s.byListing].sort((a, b) => b[1].net - a[1].net);
+  const rest = ranked.slice(MAX_LISTINGS_SHOWN);
+  const listings = ranked.slice(0, MAX_LISTINGS_SHOWN).map(([name, t]) => cells(name || 'No listing named', t));
+  if (rest.length) {
+    const sum = Object.fromEntries(TOTALS.map(([k]) => [k, s.total[k] === null ? null : rest.reduce((n, [, t]) => n + t[k], 0)]));
+    listings.push(cells(`${rest.length} more listing${rest.length > 1 ? 's' : ''}`, sum));
+  }
+  return {
+    byMonth: [...s.byMonth.map(([m, t]) => cells(monthName(m), t)), cells('All months', s.total)],
+    byListing: listings,
+    payouts: [...s.payoutsByMonth.map(([m, v]) => [monthName(m), usd(v)]), ['All months', usd(s.paidOut)]],
   };
 }

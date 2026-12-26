@@ -71,3 +71,18 @@ export const REFUSED = {
   'hostile 2 MB quoted cell': [GOOD + '"' + '""'.repeat(1024 * 1024) + '"\n', /far longer/],
   'file over 5 MB': ['\uFEFF' + 'x'.repeat(5 * 1024 * 1024 + 1), /larger than 5 MB/],
 };
+
+// The review's minimal reproductions (r1), and worst-case files. All invented.
+// The first payout and its reservation, then the same two transactions as a later export might correct them.
+export const FIRST_EXPORT = csv(ROWS.slice(0, 2));
+export const CORRECTED_EXPORT = csv([{ ...ROWS[0], 'Paid out': '96.99' }, { ...ROWS[1], Amount: '96.99', 'Service fee': '3.01' }]);
+export const BLANK_GROSS = csv([{ ...ROWS[8], 'Gross earnings': '' }]);
+export const BLANK_CLEANING = csv([{ ...ROWS[1], 'Cleaning fee': '' }]);
+export const payouts = (n, amount, from = 0) => Array.from({ length: n }, (_, i) => payout('04/10/2027', amount, `R${from + i}`));
+export const HUGE_PAYOUTS = csv(payouts(704, '99999999999.99'));
+export const HUGE_CANCELLING = csv([...payouts(901, '99999999999.99'), ...payouts(901, '-99999999999.99', 901)]);
+// The review's 50,000 short reservations with distinct listings, under only the columns it needs.
+const SHORT = ['Date', 'Type', 'Confirmation code', 'Start date', 'End date', 'Listing', 'Currency', 'Amount', 'Paid out', 'Service fee', 'Cleaning fee', 'Pet fee', 'Gross earnings', 'Airbnb remitted tax'];
+// A different listing and (cycling through 2000 to 2100) month on every row: the most table rows a file can ask for.
+export const many = (n, amount = '9999999.99') => csv(Array.from({ length: n }, (_, i) => reservation(
+  `${String((i % 12) + 1).padStart(2, '0')}/01/${2000 + (Math.floor(i / 12) % 101)}`, `Z${i}`, `L${i}`, amount, '0.00', amount, amount, amount, amount)), SHORT);

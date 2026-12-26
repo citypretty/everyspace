@@ -19,6 +19,8 @@ import { optimize } from './optimizer.js';
 import { defaultResourceCapacity, identifyOpportunities } from './opportunities.js';
 import { NO_RULES_NOTE } from './regulatory.js';
 import { JURISDICTION_DEFAULTS, JURISDICTIONS } from './data/jurisdictions.js';
+import { applyExclusiveGroups, groupsUsed } from './exclusive-groups.js';
+import { assetTypeReport } from './asset-types.js';
 import { assessOptions, feasibleIds, isMultiUnit, unitCount, isHouseWithAdu } from './feasibility.js';
 
 /** @typedef {import('./types.js').Opportunity} Opportunity */
@@ -218,7 +220,7 @@ export function poolNightCaps(opps, estimates, scenario = 'baseline') {
  */
 export function legalCase(profile, baseOpps, { now, residence, overrides = {}, goal = 'max_net_income', constraints = {}, scenario = 'baseline', estimate = estimateOpportunity, only = null, priceFor = null }) {
   // `only` (a set of option ids, stay variants included) keeps just those options: the realistic net is worked out over the feasible ones
-  const all = applyResidence(withStayLengthOptions(baseOpps), residence);
+  const all = applyExclusiveGroups(applyResidence(withStayLengthOptions(baseOpps), residence), profile);
   const staged = only ? all.filter((o) => only.has(o.id)).map((o) => ((o.conflictsWith ?? []).every((x) => only.has(x)) ? o : { ...o, conflictsWith: (o.conflictsWith ?? []).filter((x) => only.has(x)) })) : all;
   /** @type {Record<string, OpportunityEstimate>} */
   const estimates = {};
@@ -397,7 +399,8 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
       return { ...r, rulesApplied: applied, rulesCoverage: /** @type {'full'|'none'} */ (applied ? 'full' : 'none'),
         uncheckedReason: applied ? null : uncheckedReason(o, placeResolved, places) };
     });
-    return { ...c, ranking, coverage: coverageOf(ranking, c.opt.selected, places) };
+    return { ...c, ranking, coverage: coverageOf(ranking, c.opt.selected, places), groups: groupsUsed(c.opps, withPlace, c.opt.selected),
+      assetTypes: assetTypeReport(c.opps, ranking) };
   };
   const m = /** @type {ReturnType<typeof legalCase>} */ (mark(main));
   const o2 = mark(other);
@@ -414,7 +417,7 @@ export function legalIncomeView(profile, { now, view = null, residence = null, r
     const marked = assessments.map((a) => (a.feasible !== 'yes' ? { ...a, inNet: false, notInNet: null }
       : f.opt.selected.includes(a.id) ? { ...a, inNet: true, notInNet: null }
         : { ...a, inNet: false, notInNet: f.opt.investments.includes(a.id) ? 'Needs a permit or registration first: shown separately, not added to this total' : String(why.get(a.id) ?? 'Not part of the best combination') }));
-    return { assessments: marked, opt: f.opt, estimates: f.estimates, selected: f.opt.selected, removed };
+    return { assessments: marked, opt: f.opt, estimates: f.estimates, selected: f.opt.selected, groups: groupsUsed(c.opps, withPlace, f.opt.selected), removed };
   };
   const feasMain = feas(m, residence === 'no' ? 'no' : 'yes');
   const feasOther = feas(o2, 'no');
@@ -505,7 +508,7 @@ function rankRow(o, e, scenario) {
     id: o.id, label: o.label, status: 'needs_input', rules: /** @type {any} */ (rulesKind), rulesText, basis: o.basis ?? null,
     grossCentsPerYear: null, netCentsPerYear: null, netLowCentsPerYear: null, netHighCentsPerYear: null, netIfTaxOnTopCentsPerYear: null,
     deductions: [], cap: null, confidenceLabel: e?.confidenceLabel ?? 'low', defaults: [], sourced: [], notPermitted: null, needs: [],
-    notIncluded: [], notAvailable: null, rulesApplied: figureRulesApplied(o),
+    notIncluded: [], notAvailable: null, rulesApplied: figureRulesApplied(o), occupancy: null, expenses: null, priceSource: null,
   };
   if (!e) return row;
   // an estimated input with a published source of its own (a listed asking price, a commercial comparison: it carries the source's page) is
@@ -584,5 +587,27 @@ function rankRow(o, e, scenario) {
     row.cap = { nights: r.unitsPerYear ?? 0, uncapped: r.uncappedUnitsPerYear ?? 0, value: c.value, label: q > 1 ? `${c.label} per unit (${q} units)` : c.label, source: c.source, ...(c.sourceUrl ? { sourceUrl: c.sourceUrl } : {}),
       ...(q > 1 ? { quantity: q, perUnitNights: one?.unitsPerYear ?? 0, perUnitUncapped: one?.uncappedUnitsPerYear ?? 0 } : {}) };
   }
+  row.occupancy = occupancyText(o, e, scenario);
+  row.expenses = expensesText(row);
+  row.priceSource = inp.priceCents.tag === 'owner-confirmed' ? 'your number' : String(inp.priceCents.source);
   return row;
+}
+
+const BOOKED = Object.freeze({ night: 'nights booked', day: 'days booked', hour: 'hours booked', week: 'weeks rented', month: 'months rented' });
+const EXPENSE_WORDS = Object.freeze({ listing_fee: 'listing-site fee', occupancy_tax: 'occupancy tax', registration: 'registration fee', per_night_fee: 'per-night fee', cleaning: 'cleaning', utilities: 'extra utilities', insurance: 'extra insurance' });
+
+/** How often the figure assumes it is rented (per unit, after any night cap), and whose assumption that is. */
+function occupancyText(/** @type {any} */ o, /** @type {any} */ e, /** @type {ScenarioName} */ scenario) {
+  const n = (/** @type {string} */ s) => Math.round(((e.perUnit ?? e.scenarios)[s]?.unitsPerYear ?? 0) * 10) / 10;
+  const u = e.inputs.unitsPerMonth;
+  const whose = u.tag === 'owner-confirmed' ? 'your number' : u.source;
+  const each = (e.quantity ?? 1) > 1 ? ' for each unit' : '';
+  return `Occupancy assumed: ${n(scenario)} ${BOOKED[/** @type {keyof typeof BOOKED} */ (o.unit)] ?? o.unit} a year${each} (${n('conservative')} to ${n('optimistic')} across the range). Source: ${whose}.`;
+}
+
+/** Which expenses are taken off the net, and which are not. */
+function expensesText(/** @type {RankRow} */ row) {
+  const inc = row.deductions.filter((d) => d.subtracted).map((d) => EXPENSE_WORDS[d.kind]);
+  const out = row.notIncluded.map((t) => t.split(':')[0].toLowerCase());
+  return `${inc.length ? `Expenses taken off: ${inc.join(', ')}.` : 'No expenses are taken off.'}${out.length ? ` Not included: ${out.join(', ')}.` : ''}`;
 }

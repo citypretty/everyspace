@@ -327,8 +327,13 @@ await scenario('combination: caution by default, naive-vs-real sentence, goal ch
   const labelsOf = (opt, byId) => opt.selected.map((id) => byId[id].label).sort();
   const byId = Object.fromEntries(core.opps.map((o) => [o.id, o]));
   assert.deepEqual(await sel(), labelsOf(core.opt, byId), 'default goal matches core');
-  assert.match(await text(page, '#combo-naive'), /^Adding everything up would give \$[\d,]+, but some of these cannot run together .*, so the realistic total is \$[\d,]+\./);
-  assert.equal(Number(await page.locator('#combo-naive [data-naive-cents]').getAttribute('data-naive-cents')), core.opt.naiveSumNoiCentsPerYear);
+  assert.match(await text(page, '#combo-naive'), /^Not every option is added: some cannot run together .*, so the realistic total is \$[\d,]+\./);
+  assert.equal(await page.locator('#combo-naive [data-naive-cents]').count(), 0, 'no double-counted sum is shown');
+  assert.equal(await page.locator('#asset-types [data-asset-type]').count(), 10);
+  assert.ok(await page.locator('[data-group]').count() > 0, 'the total says which option each group counted');
+  assert.ok(await page.locator('[data-basis]').count() > 0, 'cards state the occupancy assumption');
+  console.log('ASSETS>', (await page.locator('#asset-types').textContent()).replace(/\s+/g, ' ').slice(0, 900));
+  console.log('GROUPS>', (await page.locator('[id$="groups"]').first().textContent()).replace(/\s+/g, ' '));
   assert.equal(Number(await page.locator('#combo-naive [data-real-cents]').getAttribute('data-real-cents')), core.opt.totals.noiCentsPerYear);
   assert.equal(await cents(page, '#combo-totals [data-scenario="baseline"][data-period="year"]'), core.opt.totals.noiCentsPerYear);
   assert.match(await text(page, '#combo-rejected'), /Conflicts with/);

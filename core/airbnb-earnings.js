@@ -28,9 +28,9 @@ const CHARGES = ['Service fee', 'Cleaning fee', 'Pet fee', 'Airbnb remitted tax'
 const NEEDS = {
   Payout: ['Paid out'],
   Reservation: ['Confirmation code', 'Start date', 'End date', 'Listing', 'Amount', 'Gross earnings', ...CHARGES],
-  Adjustment: ['Amount', ...CHARGES],
-  'Resolution Adjustment': ['Amount', 'Gross earnings'],
-  'Resolution Payout': ['Amount', 'Gross earnings'],
+  Adjustment: ['Listing', 'Amount', ...CHARGES],
+  'Resolution Adjustment': ['Listing', 'Amount', 'Gross earnings'],
+  'Resolution Payout': ['Listing', 'Amount', 'Gross earnings'],
 };
 
 const refuse = (reason) => ({ ok: false, reason: `${reason} ${NOTHING}` });

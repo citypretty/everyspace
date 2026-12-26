@@ -105,3 +105,13 @@ test('listings are the top 50 by net, and the rest are added up', () => {
   assert.deepEqual([byListing[0][0], byListing[49][0]], ['L51', 'L2']);
   assert.deepEqual(byListing[50].slice(0, 4), ['2 more listings', '$3.00', '$0.00', '$3.00']);
 });
+
+test('an adjustment or resolution row with no listing refuses the file, so no listing total is overstated', () => {
+  for (const i of [4, 8, 9]) {
+    const row = ROWS[i];
+    if (!row || row.Type === 'Payout' || row.Type === 'Reservation') continue;
+    assert.ok(read(csv([{ ...row, Listing: '' }])).reason?.startsWith(`Line 2: a ${row.Type} row has no "Listing".`), row.Type);
+  }
+  const types = new Set([4, 8, 9].map((i) => ROWS[i]?.Type));
+  for (const t of ['Adjustment', 'Resolution Adjustment', 'Resolution Payout']) assert.ok(types.has(t), `fixture covers ${t}`);
+});

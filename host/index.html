@@ -823,12 +823,45 @@ async function refresh(quiet = true) {
 // The login is no longer accepted (expired or revoked): drop it locally and let the sign-in screen explain.
 function endSession() { leave(SESSION_ENDED, false, true); }
 // Everything this page keeps in the browser about an account. Switches (backend, assistant, ai-manager) and the visitor's source note stay.
-const ACCOUNT_KEYS = /^everyspace\.(ideas|about|phototags|pendingPlace|listing\..*)$/;
+const ACCOUNT_KEYS = /^everyspace\.(owner|ideas|about|phototags|pendingPlace|listing\..*)$/;
+const OWNER_KEY = 'everyspace.owner'; // the user id (nothing else) of the account the kept things belong to
 const NOTICE_KEY = 'everyspace.notice'; // one fixed sentence for the sign-in screen after the reload; never account data
 function forgetAccount(session) { // session: also the saved login itself, when the sign-in library could not be relied on to drop it
   for (const area of ['localStorage', 'sessionStorage']) {
     try { const st = window[area]; for (const k of Object.keys(st)) if (ACCOUNT_KEYS.test(k) || (session && k.startsWith(sb.auth.storageKey))) st.removeItem(k); } catch { /* storage off */ }
   }
+}
+const readOwner = () => { try { return localStorage.getItem(OWNER_KEY); } catch { return null; } };
+const saveOwner = (id) => { try { localStorage.setItem(OWNER_KEY, id); } catch { /* storage off */ } };
+// The saved login of this account is still here although the sign-in library gave no session: it could not reach the server to renew it.
+const loginKept = (id) => { try { return JSON.parse(localStorage.getItem(sb.auth.storageKey))?.user?.id === id; } catch { return false; } };
+// Before anything is drawn for a session on a page that shows no account yet: what an account that ended (or was replaced) while no page
+// was open left behind is removed. With no owner on file, a waiting estimate is the visitor's own and stays.
+function settleOwner(id) {
+  const owner = readOwner();
+  if (!owner) return;
+  if (owner === id) { S.pending ??= readPending(); return; } // set aside below while the login could not be renewed
+  if (id || !loginKept(owner)) forgetAccount();
+  S.pending = null;
+}
+// Work that signing out would delete: listing details and photos kept only in this browser, and anything typed or ticked but not saved.
+function unsavedWork() {
+  try {
+    if (Object.keys(localStorage).some((k) => k.startsWith(draftKey('')) && ['headline', 'description', 'price', 'rules', 'availability'].some((n) => String(readDraft(k.slice(draftKey('').length))[n] ?? '').trim()))) return true;
+  } catch { /* storage off */ }
+  if ([...PHOTO_STORES.values()].some((st) => st.items.length)) return true;
+  const edited = (el) => (el.type === 'hidden' || el.closest('#newPwForm') ? false : el.matches('[type=radio], [type=checkbox]') ? el.checked !== el.defaultChecked
+    : el.matches('select') ? [...el.options].some((o) => o.defaultSelected) && !el.selectedOptions[0]?.defaultSelected : el.value !== el.defaultValue);
+  // the "Add a property" panel is kept, off the page, while the host is on another tab
+  return [$('#app'), dlg(), ADD.inline?.root].some((root) => root && [...root.querySelectorAll('input, textarea, select')].some(edited));
+}
+const SIGN_OUT_WAIT = 3000;
+async function signOutNow() {
+  if (S.signingOut) return;
+  S.signingOut = true; let failed = true;
+  if (dlg().open) closeDialog();
+  try { failed = Boolean((await Promise.race([sb.auth.signOut(), new Promise((r) => setTimeout(r, SIGN_OUT_WAIT, { error: 'no answer' }))])).error); } catch { /* failed */ }
+  leave(null, false, failed);
 }
 // The one way out of an account. The reload ends every request, timer and listener started for it, so no late answer can be shown to the next.
 function leave(text = null, ok = false, dropSession = false) {
@@ -841,7 +874,7 @@ function leave(text = null, ok = false, dropSession = false) {
   window.addEventListener('pagehide', () => forgetAccount(dropSession)); // again for anything a late answer wrote before the page went
   try { if (text) sessionStorage.setItem(NOTICE_KEY, JSON.stringify({ text, ok })); } catch { /* storage off */ }
   if (dropSession) { try { sb.auth.signOut({ scope: 'local' })?.catch(() => {}); } catch { /* the saved login is already gone */ } }
-  location.replace(location.pathname);
+  location.replace(location.pathname + (LISTED_PRICES ? '?listed=insideairbnb' : ''));
 }
 
 // ------------------------------------------------------------------ rendering
@@ -2579,10 +2612,13 @@ document.addEventListener('click', async (e) => {
   queueMicrotask(() => { if (FOCUS.trigger === t) FOCUS.trigger = null; });
   if (a === 'authmode') { e.preventDefault(); S.authMode = t.dataset.mode || (S.authMode === 'signup' ? 'signin' : 'signup'); notify(null); render(); }
   else if (a === 'signout') {
-    e.preventDefault(); S.signingOut = true; let failed = true;
-    try { failed = Boolean((await sb.auth.signOut()).error); } catch { /* failed */ }
-    leave(null, false, failed);
+    e.preventDefault();
+    if (S.signingOut || !unsavedWork()) return signOutNow();
+    openDialog(`<div class="dh"><h2>Sign out and lose unsaved work?</h2></div>
+      <div class="db"><p class="small" style="margin:0" data-unsaved>Some of what you entered is not saved to your account. Signing out deletes it from this browser, and it can't be brought back.</p></div>
+      <div class="df"><button class="btn" type="button" data-act="close">Stay signed in</button><button class="btn danger" type="button" data-act="signoutnow">Sign out</button></div>`);
   }
+  else if (a === 'signoutnow') await signOutNow();
   else if (a === 'retry') { S.loadError = null; render(); await refresh(false); }
   else if (a === 'aitoggle' || a === 'aipause' || a === 'aidecide' || a === 'aicheck') {
     await busy(t, async () => {
@@ -2975,7 +3011,9 @@ function start() {
     const was = S.user?.id;
     // Another account, or none, where one was shown. With none and no sign-out pressed, the server ended it (expired or revoked).
     if (leaving || (was && session?.user?.id !== was)) { leave(session || S.signingOut ? null : SESSION_ENDED); return; }
+    if (!was) settleOwner(session?.user?.id ?? null);
     S.user = session?.user ?? null;
+    if (S.user) saveOwner(S.user.id);
     if (was !== S.user?.id) dropAirbnbImport();
     if (event === 'PASSWORD_RECOVERY') { S.recovering = true; S.authMode = 'newpw'; }
     if (!S.user) {
@@ -2985,6 +3023,8 @@ function start() {
     if (S.recovering) { render(); return; }
     if (S.user.id !== was) { notify(null); S.ready = false; render(); refresh(false); sendSource(); }
   });
+  // Back/forward can bring this page back as it was: not if the account has changed since.
+  window.addEventListener('pageshow', (e) => { if (e.persisted && (leaving || readOwner() !== (S.user?.id ?? null))) location.reload(); });
   import('../core/site-counts.js').then((m) => m.noteSource()).catch(() => {});
   setInterval(() => {
     if (!S.user || S.recovering || document.hidden || dlg().open) return;

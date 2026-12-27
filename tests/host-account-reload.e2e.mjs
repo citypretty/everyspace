@@ -67,7 +67,7 @@ function standIn() {
       async signInWithPassword({ email }) { emit('SIGNED_IN', email[0]); return { error: null }; },
       async signOut() {
         // the real library removes whatever login is saved by the time its turn comes, without looking whose it is
-        if (window.__t.signOut === 'late') { await new Promise((r) => { window.__t.goLate = r; }); (options?.auth?.storage ?? localStorage).removeItem(LOGIN); return { error: null }; }
+        if (window.__t.signOut === 'late') { await new Promise((r) => { window.addEventListener('storage', (e) => { if (e.key === 'test-go-late') r(); }); }); (options?.auth?.storage ?? localStorage).removeItem(LOGIN); return { error: null }; }
         if (window.__t.signOut === 'hang') return new Promise(() => {});
         if (window.__t.signOut === 'reject') throw new Error('sign-out rejected');
         if (window.__t.signOut === 'error') return { error: { message: 'sign-out failed' } };
@@ -133,7 +133,8 @@ async function scenario(name, fn) {
     },
   };
   try {
-    await fn(h);
+    let timer; const limit = new Promise((_, no) => { timer = setTimeout(() => no(new Error('no result within 60 s')), 60000); });
+    try { await Promise.race([fn(h), limit]); } finally { clearTimeout(timer); }
     assert.deepEqual(pageErrors, [], 'uncaught page errors');
     passed++; console.log(`  ok   ${name}`);
   } catch (e) {
@@ -376,15 +377,16 @@ await scenario("a tab slow to leave does not erase the login and drafts of the a
   await h.open(); await h.signIn('a', 'Alice'); await h.keep();
   let go; const gate = new Promise((r) => { go = r; });
   await h.page.route(/host\/index\.html/, async (route) => { await gate; await route.continue(); }); // the reload stalls
-  await h.page.evaluate(() => { __t.signOut = 'late'; endSession(); });
-  assert.deepEqual(await h.stored(), []);
+  // from here until go(), the stalled tab is not asked anything: the test tool would wait for its reload
+  await h.page.evaluate(() => { __t.signOut = 'late'; setTimeout(endSession, 0); });
   const other = await h.page.context().newPage(); await other.goto(URL_); await other.waitForSelector('#authForm');
+  assert.deepEqual(await other.evaluate(() => Object.keys(localStorage).filter((k) => /^everyspace\.(owner|ideas|listing)/.test(k))), [], 'the account left is cleared');
   await other.fill('#authForm input[name=email]', 'b@example.test'); await other.fill('#authForm input[name=password]', 'stand-in-only'); await other.click('#authForm button[type=submit]');
   await other.waitForFunction(() => S.ready && S.profile?.full_name === 'Bruno');
   await other.evaluate(() => { window.__sameDocument = true; localStorage.setItem('everyspace.listing.s-b', '{"headline":"Bruno draft"}'); });
   const kept = () => other.evaluate(() => ['standin-login', 'everyspace.owner', 'everyspace.listing.s-b'].map((k) => localStorage.getItem(k)));
   const all = ['{"user":{"id":"u-b"}}', 'u-b', '{"headline":"Bruno draft"}'];
-  await h.page.evaluate(() => __t.goLate()); await h.page.waitForTimeout(200);
+  await other.evaluate(() => { localStorage.setItem('test-go-late', '1'); }); await other.waitForTimeout(300);
   assert.deepEqual(await kept(), all, "after the library's late sign-out");
   await other.evaluate(() => __t.staleSignOut()); await other.waitForTimeout(300);
   assert.deepEqual(await other.evaluate(() => [window.__sameDocument, S.user?.id]), [true, 'u-b'], 'a late "signed out" does not end the new account');

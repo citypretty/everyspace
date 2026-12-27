@@ -205,7 +205,7 @@ const browser = await launchBrowser();
 const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
 async function open(backend, { viewport = { width: 1280, height: 900 }, scheme = 'light', signedIn = true, install } = {}) {
   const context = await browser.newContext({ viewport, colorScheme: scheme }); await wire(context, backend, seen);
-  if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
+  if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-seeded')) { localStorage.setItem('mock-sb-session', s); localStorage.setItem('mock-seeded', '1'); } } catch {} }, session); // once per context: leaving an account reloads the page, which must not sign it back in
   const page = await context.newPage(); watch(page, errors); if (install) await install(page); return { context, page };
 }
 const expected = (re) => { for (let i = errors.length - 1; i >= 0; i--) if (re.test(errors[i])) errors.splice(i, 1); };

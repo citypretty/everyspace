@@ -221,7 +221,7 @@ async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
   if (photo) await context.route(PHOTO_REQUEST, (route) => mockPhoto(route));
   if (fake) await context.addInitScript(FAKE_SCAN, photo ? mapScan() : null);
-  if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-sb-session')) localStorage.setItem('mock-sb-session', s); } catch {} }, session);
+  if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-seeded')) { localStorage.setItem('mock-sb-session', s); localStorage.setItem('mock-seeded', '1'); } } catch {} }, session); // once per context: leaving an account reloads the page, which must not sign it back in
   const page = await context.newPage(); watch(page, errors, expectedError); return { context, page };
 }
 const SHOTS = process.env.HOST_SHOTS; if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });

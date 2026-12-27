@@ -589,8 +589,10 @@ const ago = (iso) => {
   const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
   return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
+let leaving = false; // the account shown here is being left: nothing more is drawn, and leave() reloads the page
 let toastTimer;
 function toast(msg, bad = false, done = false) { // done: the host just finished a step, so the note draws a small check
+  if (leaving) return;
   document.querySelector('.toast')?.remove();
   const t = document.createElement('div'); t.className = `toast${bad ? ' bad' : done ? ' done' : ''}`; t.setAttribute('role', 'status'); t.textContent = msg;
   if (done && !bad) t.insertAdjacentHTML('afterbegin', '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9.5" opacity=".45"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>');
@@ -819,7 +821,28 @@ async function refresh(quiet = true) {
   }
 }
 // The login is no longer accepted (expired or revoked): drop it locally and let the sign-in screen explain.
-async function endSession() { try { await sb.auth.signOut({ scope: 'local' }); } catch { S.user = null; notify(SESSION_ENDED); render(); } }
+function endSession() { leave(SESSION_ENDED, false, true); }
+// Everything this page keeps in the browser about an account. Switches (backend, assistant, ai-manager) and the visitor's source note stay.
+const ACCOUNT_KEYS = /^everyspace\.(ideas|about|phototags|pendingPlace|listing\..*)$/;
+const NOTICE_KEY = 'everyspace.notice'; // one fixed sentence for the sign-in screen after the reload; never account data
+function forgetAccount(session) { // session: also the saved login itself, when the sign-in library could not be relied on to drop it
+  for (const area of ['localStorage', 'sessionStorage']) {
+    try { const st = window[area]; for (const k of Object.keys(st)) if (ACCOUNT_KEYS.test(k) || (session && k.startsWith(sb.auth.storageKey))) st.removeItem(k); } catch { /* storage off */ }
+  }
+}
+// The one way out of an account. The reload ends every request, timer and listener started for it, so no late answer can be shown to the next.
+function leave(text = null, ok = false, dropSession = false) {
+  if (leaving) return;
+  leaving = true;
+  document.querySelector('.toast')?.remove();
+  dlg().innerHTML = ''; if (dlg().open) dlg().close();
+  $('#app').innerHTML = `${authHeader}<div class="wrap auth"><div class="card"><p class="muted" role="status">Signing out…</p></div></div>`;
+  forgetAccount(dropSession);
+  window.addEventListener('pagehide', () => forgetAccount(dropSession)); // again for anything a late answer wrote before the page went
+  try { if (text) sessionStorage.setItem(NOTICE_KEY, JSON.stringify({ text, ok })); } catch { /* storage off */ }
+  if (dropSession) { try { sb.auth.signOut({ scope: 'local' })?.catch(() => {}); } catch { /* the saved login is already gone */ } }
+  location.replace(location.pathname);
+}
 
 // ------------------------------------------------------------------ rendering
 const brand = $('#app .logo').outerHTML;
@@ -854,6 +877,7 @@ const ART = {
   earnings: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><path class="m" d="M10 66h92"/><ellipse class="f" cx="38" cy="58" rx="16" ry="6"/><path d="M22 58v-8c0 3.3 7.2 6 16 6s16-2.7 16-6v8M22 50c0-3.3 7.2-6 16-6s16 2.7 16 6"/><path class="f" d="M70 66V36h18v30z"/><path d="M79 30v-12M73 24l6-6 6 6"/></svg>',
 };
 function render() {
+  if (leaving) return;
   const app = $('#app');
   if (S.recovering && S.user) { showAuth(); return; } // a reset link must never be replaced by the dashboard
   if (!S.user) { dropInline(); if (dlg().open) dlg().close(); showAuth(); return; }
@@ -2340,6 +2364,7 @@ function refocus() {
   try { el?.focus({ preventScroll: true }); } catch { /* focus is a convenience */ }
 }
 function openDialog(html) {
+  if (leaving) return;
   const d = dlg();
   delete d.dataset.pending;
   if (!d.open) {
@@ -2554,9 +2579,9 @@ document.addEventListener('click', async (e) => {
   queueMicrotask(() => { if (FOCUS.trigger === t) FOCUS.trigger = null; });
   if (a === 'authmode') { e.preventDefault(); S.authMode = t.dataset.mode || (S.authMode === 'signup' ? 'signin' : 'signup'); notify(null); render(); }
   else if (a === 'signout') {
-    e.preventDefault(); S.signingOut = true;
-    try { const { error } = await sb.auth.signOut(); if (error) await sb.auth.signOut({ scope: 'local' }); } catch { await sb.auth.signOut({ scope: 'local' }).catch(() => {}); }
-    S.signingOut = false;
+    e.preventDefault(); S.signingOut = true; let failed = true;
+    try { failed = Boolean((await sb.auth.signOut()).error); } catch { /* failed */ }
+    leave(null, false, failed);
   }
   else if (a === 'retry') { S.loadError = null; render(); await refresh(false); }
   else if (a === 'aitoggle' || a === 'aipause' || a === 'aidecide' || a === 'aicheck') {
@@ -2817,9 +2842,7 @@ document.addEventListener('submit', async (e) => {
       const r = await callFn('delete-account', { confirm: 'DELETE' });
       if (r.expired) { closeDialog(); await endSession(); return; }
       if (r.status !== 200 || !r.deleted) { msg.textContent = r.error || 'Everyspace could not delete the account. Nothing was deleted.'; return; }
-      closeDialog(); S.signingOut = true;
-      await sb.auth.signOut({ scope: 'local' }).catch(() => {});
-      S.signingOut = false; notify('Your account and everything in it were deleted.', true); render();
+      leave('Your account and everything in it were deleted.', true, true);
     });
     return;
   }
@@ -2943,18 +2966,20 @@ function start() {
   S.pending = readPending();
   // A one-time note left by host/reset/ ("Password saved") or by a confirmation link.
   try { const flash = sessionStorage.getItem('everyspace-auth-flash'); if (flash) { sessionStorage.removeItem('everyspace-auth-flash'); toast(flash.slice(0, 120), false, true); } } catch { /* storage off */ }
+  try { const n = JSON.parse(sessionStorage.getItem(NOTICE_KEY) ?? 'null'); sessionStorage.removeItem(NOTICE_KEY); if (n) notify(n.text, n.ok); } catch { /* storage off */ }
   // A link from an email can come back with an error in the address (expired or already used): say so instead of a bare sign-in form.
   const hp = new URLSearchParams(location.hash.slice(1));
   if (hp.get('error_code') || hp.get('error')) notify(/expired|invalid/i.test(`${hp.get('error_code')} ${hp.get('error_description')}`) ? 'That email link has expired or was already used. Request a new one below.' : "That email link couldn't be used. Try again.");
   if (hp.get('error_code') === 'otp_expired') S.authMode = 'reset';
   sb.auth.onAuthStateChange((event, session) => {
-    const was = S.user?.id; S.user = session?.user ?? null;
+    const was = S.user?.id;
+    // Another account, or none, where one was shown. With none and no sign-out pressed, the server ended it (expired or revoked).
+    if (leaving || (was && session?.user?.id !== was)) { leave(session || S.signingOut ? null : SESSION_ENDED); return; }
+    S.user = session?.user ?? null;
     if (was !== S.user?.id) dropAirbnbImport();
     if (event === 'PASSWORD_RECOVERY') { S.recovering = true; S.authMode = 'newpw'; }
     if (!S.user) {
-      if (was && !S.signingOut) notify(SESSION_ENDED); // signed out by the server (expired or revoked), not by the host
       if (S.authMode === 'newpw') S.authMode = 'signin';
-      if (S.pending) S.pending.offered = false; // offered again after the next sign-in
       S.recovering = false; resetData(); render(); return;
     }
     if (S.recovering) { render(); return; }

@@ -8,7 +8,7 @@ import { runCountyPath, runOlderPath, sessionFetch, mergeProfile } from './count
 import { attachAddressSuggest, getPickedLocation, setPickedLocation, getPickedDifference } from './address-suggest.js';
 import { createProfile } from '../core/profile.js';
 import { unavailable as unavailableValue } from '../core/provenance.js';
-import { confidenceLabel } from '../core/provenance.js';
+import { confidenceLabel, NOT_CHECKED } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
@@ -834,6 +834,8 @@ function renderResults() {
 
 // ---- profile -------------------------------------------------------------------------------------------------
 
+/** A fact whose source did not answer. */
+const unchecked = (a) => a?.tag === 'unavailable' && a.note === NOT_CHECKED;
 const hasValue = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
 /** The keys listed, in order: the fixed list, then the extras that have something, then any other owner fact. */
 function factKeys() {
@@ -848,7 +850,7 @@ function factKeys() {
   put('yard_area_sqft', ...(view === 'land' ? ['green_area_sqft', 'tree_cover_sqft'] : AFTER_YARD)); put('yard_area_sqft', 'usable_yard_sqft'); put('back_yard_sqft', 'usable_back_yard_sqft'); put('front_yard_sqft', 'usable_front_yard_sqft');
   if (view !== 'land') {
     const extra = (k) => !keys.includes(k) && !HIDDEN.has(k) && !HIDDEN_RE.test(k) && !attrs[k]?.hidden && (hasValue(attrs[k]) || k in S.owner) && kindOf(k, attrs[k]?.value) !== null && kindOf(k, attrs[k]?.value) !== 'equipment';
-    for (const k of MORE_ORDER) if (extra(k)) keys.push(k);
+    for (const k of MORE_ORDER) if (extra(k) || (unchecked(attrs[k]) && !keys.includes(k))) keys.push(k);
     for (const k of Object.keys(attrs)) if (extra(k)) keys.push(k);
   }
   keys = keys.filter((k) => !attrs[k]?.hidden);
@@ -897,7 +899,7 @@ function factRow(key) {
     labelHtml = `<label class="flabel" for="${id}"${qTitle}>${esc(label)}</label>`;
     ctl = `${approx}<input id="${id}" type="text" ${kind === 'number' ? 'inputmode="decimal" ' : ''}autocomplete="off" spellcheck="false" data-fact="${esc(key)}" data-kind="${kind}" value="${esc(shownText(key, a))}" placeholder="Add"${loading ? ' class="loading" aria-busy="true"' : ''}${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}${describe}>${kind === 'number' ? `<span class="unit"${u.label ? '' : ' aria-hidden="true"'}>${esc(u.label)}</span>` : ''}`;
   }
-  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : '';
+  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : !has && !loading && unchecked(a) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
   return `<div class="fact${kind === 'number' ? ' num' : ''}" data-key="${esc(key)}" data-state="${mine ? 'edited' : loading ? 'loading' : has ? (est ? 'estimated' : 'value') : 'empty'}">
     ${labelHtml}<div class="fact-ctl">${ctl}</div><div class="fact-meta">${meta}</div>${hint}</div>`;
 }

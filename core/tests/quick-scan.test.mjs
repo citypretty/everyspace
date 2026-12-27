@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js';
 import { measureFromGeometry } from '../measure.js';
-import { runCountyPath, settleProfile } from '../../estimate/county-path.js';
+import { NOT_CHECKED } from '../provenance.js';
+import { runCountyPath, settleProfile, mergeProfile } from '../../estimate/county-path.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../opportunities.js';
 import { legalIncomeView } from '../legal-income.js';
 import { priceInputs } from '../price-inputs.js';
@@ -66,6 +67,14 @@ async function direct(address, kind, queryOpts, answers = {}) {
   const L = legalIncomeView(profile, { now: NOW, view, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '', feasibility: feasOpts(profile, view, asking) });
   return { profile, geometry: outlines.geometry, L };
 }
+
+test('pool and bus stops: a map server that does not answer is "could not check", and never replaces a value', async () => {
+  const base = world('sfr'), down = async (u) => (String(u).includes('overpass') ? json({}, 429) : base(u));
+  const c = await runCountyPath(SFR, { fetch: down, now: NOW }), at = (await settleProfile(c)).attributes;
+  for (const k of ['pool_present', 'transit_distance_m']) assert.deepEqual([at[k].value, at[k].tag, at[k].note], [null, 'unavailable', NOT_CHECKED], k);
+  const kept = mergeProfile({ attributes: { pool_present: { value: true, tag: 'estimated', source: 'x' } }, history: {} }, { pool_present: at.pool_present }, {}, NOW);
+  assert.equal(kept.attributes.pool_present.value, true);
+});
 
 /** Every number written in a text ("2,800", "1.5"), as numbers. */
 const numbersIn = (t) => (String(t).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((s) => Number(s.replace(/,/g, '')));

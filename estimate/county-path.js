@@ -26,7 +26,7 @@ import { createBrowserRegistry, browserSplitYard, setSuggestionBias } from '../c
 import { splitYard } from '../core/yard.js';
 import { OVERPASS, addressMismatch, overpassNear, poolNear, transitNear, buildingsNear, resolveAddress, geocode, BROWSER_GEOCODERS, CONFIDENCE } from '../core/parcel.js';
 import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profile.js';
-import { sourced } from '../core/provenance.js';
+import { sourced, unavailable, NOT_CHECKED } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
 import { unitRequest } from './unit-adapter.js';
 import { withIdentity, withRulesJurisdiction } from '../core/identity-profile.js';
@@ -139,7 +139,11 @@ function stoppable(fetchFn, stop) {
 /** The looked-up profile, the late extras, then the owner's own values on top (owner values always win). */
 export function mergeProfile(base, extra = {}, owner = {}, now = new Date().toISOString()) {
   let p = base ?? createProfile();
-  for (const [k, v] of Object.entries(extra)) if (v) p = setAttribute(p, k, v);
+  for (const [k, v] of Object.entries(extra)) {
+    if (!v) continue;
+    if (v.tag !== 'unavailable') p = setAttribute(p, k, v);
+    else if ((p.attributes[k]?.value ?? null) === null) p = { ...p, attributes: { ...p.attributes, [k]: v } }; // why there is no value; never over a value
+  }
   for (const [k, o] of Object.entries(owner)) p = applyOwnerCorrection(p, k, o.value, o.at ?? now, o.unit);
   return p;
 }
@@ -224,6 +228,9 @@ export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, stagg
 
 const osmMeta = (osm, confidence, extra = {}) => ({ tag: 'estimated', source: OSM_NAME, sourceUrl: osm?.source?.url, license: 'ODbL 1.0', retrievedAt: osm?.retrievedAt, confidence, ...extra,
   note: `© OpenStreetMap contributors (ODbL 1.0). ${extra.note ?? ''}`.trim() });
+
+/** The map did not answer: pool and transit are said to be unchecked, never left out without a word. */
+const extrasUnchecked = () => Object.fromEntries(EXTRA_KEYS.map((k) => [k, unavailable(NOT_CHECKED, OSM_NAME)]));
 
 /** Pool and transit stop from one Overpass answer, as the older path records them. Only values that were found. */
 async function poolAndTransit(osm, point, boundary, deps) {
@@ -347,7 +354,7 @@ export async function runCountyPath(typed, ctx) {
     .then((v) => { if (!v) stopAll.abort(); return v; });
   const extrasDone = point
     ? overpassCapped(point, { buildingRadiusM: lotRadius(point, boundary) }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS })
-      .then((osm) => (osm.ok ? poolAndTransit(osm, point, boundary, { fetch: ctx.fetch, now: ctx.now }).then((attrs) => ({ attrs })) : null)).catch(() => null)
+      .then((osm) => (osm.ok ? poolAndTransit(osm, point, boundary, { fetch: ctx.fetch, now: ctx.now }).then((attrs) => ({ attrs })) : { attrs: extrasUnchecked() })).catch(() => ({ attrs: extrasUnchecked() }))
     : Promise.resolve(null);
   return {
     kind: 'ok', profile, summary: `used ${COUNTY_SOURCE}`,
@@ -410,7 +417,7 @@ async function runNationwide(typed, ctx, env) {
   const buildingsDone = within(buildingsP.then(asProfile), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
   const extrasDone = Promise.all([osmP, within(finalP, ctx.lotMs ?? LOT_MAX_MS, null)])
-    .then(async ([osm, pj]) => (osm.ok ? { attrs: await poolAndTransit(osm, point, pj?.details?.parcel_boundary ?? null, { fetch: ctx.fetch, now: ctx.now }) } : null)).catch(() => null);
+    .then(async ([osm, pj]) => (osm.ok ? { attrs: await poolAndTransit(osm, point, pj?.details?.parcel_boundary ?? null, { fetch: ctx.fetch, now: ctx.now }) } : { attrs: extrasUnchecked() })).catch(() => ({ attrs: extrasUnchecked() }));
   return {
     kind: 'ok', profile, summary: `used ${NATIONAL_SOURCE}`,
     parcelSitus: first.details?.parcel?.situs ?? null,
@@ -442,7 +449,7 @@ export async function runOlderPath(address, ctx) {
   const deps = { fetch: ctx.fetch, now: ctx.now };
   const keys = ['building_footprint_sqft', 'yard_area_sqft', ...EXTRA_KEYS];
   const later = point ? overpassCapped(point, { buildingRadiusM: boundary ? lotRadius(point, boundary) : 60 }, deps, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }).then(async (osm) => {
-    if (!osm.ok) return null;
+    if (!osm.ok) return { attrs: extrasUnchecked() };
     const attrs = await poolAndTransit(osm, point, boundary, deps);
     const b = await buildingsNear(point, deps, { osm });
     const onParcel = b?.ok && boundary ? b.buildings.filter((x) => pointInPolygon(x.centroid, boundary)) : [];

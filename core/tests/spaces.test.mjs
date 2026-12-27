@@ -5,9 +5,9 @@ import { readFileSync } from 'node:fs';
 import { buildSpaces, propertyKey, isHomeOnRecord, HOME_USE_CODES, pickBest, homeRent, roomRent, parkingRate, storageRate, bestAdditions } from '../spaces.js';
 import { fieldsFromParcel } from '../providers/la-assessor.js';
 import { ownChoiceForScope } from '../handoff-summary.js';
-import { ownerConfirmed } from '../provenance.js';
+import { ownerConfirmed, NOT_CHECKED } from '../provenance.js';
 import { zipRents } from '../providers/hud-safmr.js';
-import { BENCHMARKS, LA_CITY_NIGHT } from '../data/space-prices.js';
+import { BENCHMARKS, HOME_SHARING, LA_CITY_NIGHT } from '../data/space-prices.js';
 import { laCityFacts } from '../providers/la-city-property.js';
 import { lotLayout } from '../space-layout.js';
 import { pointInPolygon, centroid } from '../geometry.js';
@@ -49,9 +49,10 @@ test('every price carries a source and a use without one stays empty', () => {
 
 test('a published figure that is not a rent is shown as what it is and never enters a total', () => {
   for (const b of Object.values(BENCHMARKS)) assert.ok(b.low > 0 && b.high >= b.low && b.per && b.what && b.sources.length && b.sources.every((s) => /^https:\/\//.test(s.url)));
-  assert.equal(LA_CITY_NIGHT, 324);
+  assert.equal(LA_CITY_NIGHT, 349, 'the city budget counts 13 of the 14 points of the tax');
+  assert.match(BENCHMARKS.nightLaCity.sources[0].text, /13 of the 14 points/);
   const r = run('house', { pool: true }), u = (s, id) => by(r, s).uses.find((x) => x.id === id);
-  assert.deepEqual([u('rooms', 'nightly').bench.low, u('rooms', 'office').bench.high, u('yard', 'events').bench.low, u('yard', 'garden').bench.high, u('pool', 'hourly').bench.low], [324, 440, 80, 200, 210]);
+  assert.deepEqual([u('rooms', 'nightly').bench.low, u('rooms', 'office').bench.high, u('yard', 'events').bench.low, u('yard', 'garden').bench.high, u('pool', 'hourly').bench.low], [349, 440, 80, 200, 210]);
   for (const s of r.spaces) for (const x of s.uses) if (x.bench || x.barred) assert.deepEqual([x.monthly, x.low, x.high], [null, null, null]);
   assert.equal(run('house', { pool: true, use: { rooms: 'nightly', yard: 'events' } }).best.total, r.best.picks.garage.monthly, 'choosing one adds nothing');
   assert.equal(by(run('house', {}), 'home').uses.find((x) => x.id === 'mid').bench, null, 'no furnished premium is made up');
@@ -59,16 +60,25 @@ test('a published figure that is not a rent is shown as what it is and never ent
 
 test('nightly stays: the Los Angeles rule stands beside the figure, and each figure stays in its place', () => {
   const night = (r, id) => by(r, id).uses.find((x) => x.id === 'nightly'), at = (city, countyFips, state = 'CA') => ({ jurisdiction: { value: { ...(city ? { city } : {}), state, countyFips }, tag: 'measured' } });
-  for (const id of ['rooms', 'home']) assert.match(night(run('house'), id).rule, /home you live in, up to 120 nights a year, with a city registration/, id);
-  assert.match(night(run('house'), 'home').rule, /\$38,880 a year/);
+  for (const id of ['rooms', 'home']) assert.match(night(run('house'), id).rule, /home you live in, with a city registration: up to 120 nights a year, or more with an Extended Home-Sharing registration/, id);
+  assert.doesNotMatch(night(run('house'), 'home').rule, /\$/, 'no yearly income is suggested');
   const away = night(run('house', { liveHere: false }), 'home');
   assert.deepEqual([away.bench, away.barred], [null, true]);
   assert.equal(night(run('triplex'), 'units').barred, true);
-  assert.match(night(withPermit('house'), 'guest_house').rule, /only if it is the home you live in/);
+  assert.match(HOME_SHARING.adu, /on or after January 1, 2017/);
+  for (const [r, id] of [[withPermit('house'), 'guest_house'], [run('house', { backBuilding: 'guest' }), 'garage']]) assert.deepEqual([night(r, id).bench, night(r, id).barred, night(r, id).rule], [null, true, HOME_SHARING.adu], id);
   const b = (...a) => night(run('house', HOME, at(...a)), 'rooms').bench;
   assert.deepEqual([b('Example City', '06037').low, b('Santa Monica', '06037').low, b('Example City', '06059').low], [199, 283, 199]);
   assert.deepEqual([b(null, '06037'), b('Los Angeles', '06085'), b('Austin', '48453', 'TX')], [null, null, null], 'no figure where none covers the place');
   for (const s of run('house', { ...HOME, pool: true }, at('Austin', '48453', 'TX')).spaces) for (const x of s.uses) assert.equal(x.bench ?? null, null, x.id);
+});
+
+test('a pool lookup that did not answer is said, unless something else settles it', () => {
+  const un = { pool_present: { value: null, tag: 'unavailable', note: NOT_CHECKED } };
+  assert.equal(run('house', {}, un).facts.poolUnchecked, true);
+  assert.equal(run('house').facts.poolUnchecked, false);
+  assert.equal(run('house', { pool: false }, un).facts.poolUnchecked, false);
+  assert.equal(run('house', {}, { ...un, use_code: { value: '0101', tag: 'measured' } }).facts.poolUnchecked, false);
 });
 
 test('a storage shed has a cost in the City of Los Angeles only, scaled to its size', () => {

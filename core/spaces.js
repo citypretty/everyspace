@@ -3,8 +3,9 @@
 // the best set that can run at the same time, and what to add. Pure: no network, no clock. The owner answers nothing up front; every
 // assumption is one of ANSWERS and can be changed with one tap. A use with no sourced price carries `monthly: null`, never a stand-in.
 import { distanceM, localProjection } from './geometry.js';
+import { NOT_CHECKED } from './provenance.js';
 import { lotLayout, CAR_LENGTH_M, MAX_ADU_SQFT } from './space-layout.js';
-import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING, HOME_SHARING_NIGHTS, LA_CITY_NIGHT } from './data/space-prices.js';
+import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING } from './data/space-prices.js';
 import { PUBLIC_STORAGE_LA_2025 } from './commercial-prices.js';
 
 const HOMES = ['single_family', 'multi_family', 'condo'];
@@ -188,11 +189,10 @@ export function buildSpaces(input) {
   /** @type {any[]} */ const spaces = [];
   // a use with no rent on file may carry a published figure (`bench`), shown as what it is and never added up, and a rule that decides it
   const na = (/** @type {string} */ id, /** @type {string} */ label, /** @type {any} */ bench = null, /** @type {any} */ more = {}) => use(id, label, null, { bench, ...more });
-  const local = (/** @type {any} */ b) => (inLa ? b : null), inCity = inLa && jur.city === 'Los Angeles', usd = (/** @type {number} */ n) => `$${n.toLocaleString('en-US')}`;
+  const local = (/** @type {any} */ b) => (inLa ? b : null), inCity = inLa && jur.city === 'Los Angeles';
   /** @param {'main'|'other'|'adu'} who main: the home the host lives in; other: a home they do not; adu: the guest house */
-  const nightly = (who, whole = false) => {
-    if (inCity) return who === 'other' ? na('nightly', 'Nightly stays', null, { barred: true, rule: HOME_SHARING.other, ruleSource: HOME_SHARING.source })
-      : na('nightly', 'Nightly stays', BENCHMARKS.nightLaCity, { rule: `${HOME_SHARING[who]}${whole ? `. ${HOME_SHARING_NIGHTS} nights at the average is ${usd(HOME_SHARING_NIGHTS * LA_CITY_NIGHT)} a year` : ''}`, ruleSource: HOME_SHARING.source });
+  const nightly = (who) => {
+    if (inCity) return na('nightly', 'Nightly stays', who === 'main' ? BENCHMARKS.nightLaCity : null, { barred: who !== 'main', rule: HOME_SHARING[who], ruleSource: HOME_SHARING.source });
     const sm = inLa && jur.city === 'Santa Monica', known = inLa ? Boolean(jur.city || jur.unincorporated) : jur.state === 'CA' && ['06059', '06111'].includes(jur.countyFips);
     return na('nightly', 'Nightly stays', sm ? BENCHMARKS.nightSantaMonica : known ? BENCHMARKS.nightLaArea : null, { rule: HOME_SHARING.elsewhere });
   };
@@ -208,7 +208,7 @@ export function buildSpaces(input) {
     if (liveHere) {
       if (spare > 0) spaces.push({ id: 'rooms', type: 'rooms', tag: bedTag, label: `${spare} spare bedroom${spare === 1 ? '' : 's'}`, detail: `${beds} bedrooms, you use ${beds - spare}`, basis, where, uses: [use('lease', 'Monthly room rent', times(roomRent(rents, beds), spare)), na('office', 'Home office or desk', local(BENCHMARKS.office)), nightly('main')] });
     }
-    spaces.push({ id: 'home', type: 'home', tag: bedTag, label: 'Whole home', detail: `${beds} bedroom${beds === 1 ? '' : 's'}${living ? `, ${living.toLocaleString('en-US')} sq ft` : ''}`, basis, where, onlyIfAway: liveHere, uses: [use('lease', 'Monthly rent', homeRent(rents, beds)), na('mid', 'Furnished, 1 to 12 months'), nightly(liveHere ? 'main' : 'other', liveHere)] });
+    spaces.push({ id: 'home', type: 'home', tag: bedTag, label: 'Whole home', detail: `${beds} bedroom${beds === 1 ? '' : 's'}${living ? `, ${living.toLocaleString('en-US')} sq ft` : ''}`, basis, where, onlyIfAway: liveHere, uses: [use('lease', 'Monthly rent', homeRent(rents, beds)), na('mid', 'Furnished, 1 to 12 months'), nightly(liveHere ? 'main' : 'other')] });
   }
   if (adu) {
     const small = !adu.sqft || adu.sqft < STUDIO_MAX_SQFT;
@@ -235,7 +235,7 @@ export function buildSpaces(input) {
   const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0 });
   return {
     notice, undecided: false, perHome: null,
-    facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), condo, land, multi },
+    facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: !condo && !pool && ans.pool === null && at.pool_present?.note === NOT_CHECKED, condo, land, multi },
     spaces, best: chosen, additions, withAdditions: bestAdditions(additions, chosen.total), aduSite: lay?.aduSite ?? null,
   };
 }

@@ -79,10 +79,11 @@ export const ADD_COSTS = Object.freeze({
 
 export const ADU_LAW = Object.freeze({ text: 'California law: a city must allow a detached unit of up to 800 sq ft with 4 ft side and rear setbacks, a garage conversion, and a junior unit of up to 500 sq ft on a lot with a house', url: 'https://www.hcd.ca.gov/sites/default/files/docs/policy-and-research/adu-handbook-update.pdf' });
 
-const TOT = { taxDollars: 33347000, rate: 0.14, nights: 734650 }; // City of Los Angeles, fiscal year 2024-25
-/** Average price of a booked short-term rental night: the city's short-term rental tax, divided by its rate and by the nights booked. The two years before, worked out the same way: $329 and $322. */
-export const LA_CITY_NIGHT = Math.round(TOT.taxDollars / TOT.rate / TOT.nights);
-export const HOME_SHARING_NIGHTS = 120;
+// City of Los Angeles, fiscal year 2024-25. The tax is 14%, but the budget line is General Fund revenue, which receives 13 of the 14 points (the other goes to
+// the visitors bureau): Revenue Outlook 2026-27, pages 13, 70 and 72 of the file.
+const TOT = { generalFundDollars: 33347000, generalFundRate: 0.13, nights: 734650 };
+/** Average price of a booked short-term rental night: the city's General Fund share of the short-term rental tax, divided by that share's rate and by the nights booked. The two years before, worked out the same way: $354 and $347. */
+export const LA_CITY_NIGHT = Math.round(TOT.generalFundDollars / TOT.generalFundRate / TOT.nights);
 const PARK_FEES = { text: 'County of Los Angeles Parks and Recreation, fee schedule from 1 August 2025', url: 'https://parks.lacounty.gov/fees' };
 const GSA = 'https://www.gsa.gov/travel/plan-a-trip/per-diem-rates/per-diem-files';
 const hotel = (/** @type {number} */ n, /** @type {string} */ where) => ({ low: n, high: n, per: 'a night', what: `The federal hotel rate for ${where}. Not a home rental price`, sources: [{ text: `US General Services Administration, lodging per diem for ${where}, October 2026 to September 2027: $${n} a night before tax`, url: GSA }] });
@@ -92,7 +93,7 @@ const hotel = (/** @type {number} */ n, /** @type {string} */ where) => ({ low: 
  */
 export const BENCHMARKS = Object.freeze({
   nightLaCity: { low: LA_CITY_NIGHT, high: LA_CITY_NIGHT, per: 'a night', what: 'The average for all short-term rentals in the City of Los Angeles, rooms and whole homes together', sources: [
-    { text: 'City of Los Angeles short-term rental tax, 2024-25: $33,347,000 at 14%', url: 'https://cao.lacity.gov/content/budget/26-27/2026-27RevenueOutlook.pdf' },
+    { text: 'City of Los Angeles short-term rental tax, 2024-25: $33,347,000 to the General Fund, which receives 13 of the 14 points of the tax', url: 'https://cao.lacity.gov/content/budget/26-27/2026-27RevenueOutlook.pdf' },
     { text: 'City of Los Angeles Home-Sharing fee study, May 2026: 734,650 nights booked in 2024-25. Sites other than Airbnb report their own nights, so the average can be a little high', url: 'https://cityclerk.lacity.org/onlinedocs/2014/14-1635-S7_misc_2_5-28-26.pdf' },
     { text: 'For comparison, the federal hotel rate for Los Angeles is $199 a night (US General Services Administration, October 2026 to September 2027)', url: GSA }] },
   nightLaArea: hotel(199, 'the Los Angeles area'),
@@ -105,11 +106,11 @@ export const BENCHMARKS = Object.freeze({
     { text: 'City of Torrance, read 27 December 2026: $120 for two years', url: 'https://www.torranceca.gov/Our-Community/Community-Gardens' }] },
   pool: { low: 210, high: 210, per: 'an hour', what: 'What Los Angeles County charges a group for a whole public pool, before staff and utilities. Not a home pool price', sources: [PARK_FEES] },
 });
-/** Los Angeles home-sharing rules, in short. The city's planning pages, read through a search engine's copy on 27 December 2026; the fee study repeats the main home and 120-night rules. */
+/** Los Angeles home-sharing rules, in short, from the city's Home-Sharing eligibility page. */
 export const HOME_SHARING = Object.freeze({
-  main: `Los Angeles allows this only in the home you live in, up to ${HOME_SHARING_NIGHTS} nights a year, with a city registration. Rent-stabilized homes are not allowed`,
+  main: 'Los Angeles allows this only in the home you live in, with a city registration: up to 120 nights a year, or more with an Extended Home-Sharing registration. Rent-stabilized homes are not allowed',
   other: 'Los Angeles does not allow this in a home you do not live in',
-  adu: 'Los Angeles allows this in a guest house built since 2017 only if it is the home you live in',
+  adu: 'Los Angeles allows this in a guest house whose building permit was applied for on or after January 1, 2017 only if it is the home you live in',
   elsewhere: "Check your city's rules for stays under 30 days",
   source: { text: 'Los Angeles City Planning, Home-Sharing eligibility', url: 'https://planning.lacity.gov/node/133666' },
 });

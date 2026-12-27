@@ -28,3 +28,5 @@ add=[r for r in q(base+"permit_type='Bldg-Addition' AND upper(work_desc) like '%
 rep('bedroom addition',add,True,100,500)
 for r in add[:6]: print('  ',r['square_footage'],r['valuation'],r['work_desc'][:110])
 rep('fence',q(base+"upper(work_desc) like '%FENCE%' AND permit_type in('Nonbldg-New','Bldg-New','Nonbldg-Addition')"),False)
+other=re.compile(r'SUPPLEMENT|ADU|SFD|DWELLING|GARAGE|CARPORT|LAUNDRY|MECHANICAL|RETAINING|REVIS|DUPLEX|CONCRETE BLOCK|WILDFIRE|\bOF 6')
+rep('shed',[r for r in q(base+"permit_type='Bldg-New' AND (upper(work_desc) like '%SHED%' OR upper(work_desc) like '%STORAGE BUILDING%' OR upper(work_desc) like '%STORAGE STRUCTURE%')") if not other.search(r['work_desc'].upper())],True,80,400)

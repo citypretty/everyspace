@@ -73,7 +73,43 @@ export const ADD_COSTS = Object.freeze({
   bedroom: { lowPerSqft: 177, highPerSqft: 300, permits: 179, note: DECLARED, sources: [PERMITS] }, // median and upper quartile
   rv_pad: { low: 5000, high: 10600, permits: 552, note: DECLARED, sources: [PERMITS] }, // fence and wall permits, middle half; paving not included
   ev_charger: { covers: 'us', note: 'national figure', low: 1680, high: 1990, sources: [{ publisher: 'US Department of Energy, Alternative Fuels Data Center (charger $380 to $690, installation about $1,300, before labor and permits)', url: 'https://afdc.energy.gov/fuels/electricity_infrastructure_development.html' }] },
-  shed: null,
+  // middle half of the declared value per sq ft of 26 permitted sheds of 120 to 352 sq ft
+  shed: { lowPerSqft: 48, highPerSqft: 82, permits: 26, note: DECLARED, sources: [PERMITS] },
 });
 
 export const ADU_LAW = Object.freeze({ text: 'California law: a city must allow a detached unit of up to 800 sq ft with 4 ft side and rear setbacks, a garage conversion, and a junior unit of up to 500 sq ft on a lot with a house', url: 'https://www.hcd.ca.gov/sites/default/files/docs/policy-and-research/adu-handbook-update.pdf' });
+
+const TOT = { taxDollars: 33347000, rate: 0.14, nights: 734650 }; // City of Los Angeles, fiscal year 2024-25
+/** Average price of a booked short-term rental night: the city's short-term rental tax, divided by its rate and by the nights booked. The two years before, worked out the same way: $329 and $322. */
+export const LA_CITY_NIGHT = Math.round(TOT.taxDollars / TOT.rate / TOT.nights);
+export const HOME_SHARING_NIGHTS = 120;
+const PARK_FEES = { text: 'County of Los Angeles Parks and Recreation, fee schedule from 1 August 2025', url: 'https://parks.lacounty.gov/fees' };
+const GSA = 'https://www.gsa.gov/travel/plan-a-trip/per-diem-rates/per-diem-files';
+const hotel = (/** @type {number} */ n, /** @type {string} */ where) => ({ low: n, high: n, per: 'a night', what: `The federal hotel rate for ${where}. Not a home rental price`, sources: [{ text: `US General Services Administration, lodging per diem for ${where}, October 2026 to September 2027: $${n} a night before tax`, url: GSA }] });
+/**
+ * Published figures for uses with no market rent on file. Each is shown as what it is and never enters a total.
+ * low, high: dollars; per: the unit; what: what the figure measures, in plain words.
+ */
+export const BENCHMARKS = Object.freeze({
+  nightLaCity: { low: LA_CITY_NIGHT, high: LA_CITY_NIGHT, per: 'a night', what: 'The average for all short-term rentals in the City of Los Angeles, rooms and whole homes together', sources: [
+    { text: 'City of Los Angeles short-term rental tax, 2024-25: $33,347,000 at 14%', url: 'https://cao.lacity.gov/content/budget/26-27/2026-27RevenueOutlook.pdf' },
+    { text: 'City of Los Angeles Home-Sharing fee study, May 2026: 734,650 nights booked in 2024-25. Sites other than Airbnb report their own nights, so the average can be a little high', url: 'https://cityclerk.lacity.org/onlinedocs/2014/14-1635-S7_misc_2_5-28-26.pdf' },
+    { text: 'For comparison, the federal hotel rate for Los Angeles is $199 a night (US General Services Administration, October 2026 to September 2027)', url: GSA }] },
+  nightLaArea: hotel(199, 'the Los Angeles area'),
+  nightSantaMonica: hotel(283, 'Santa Monica'),
+  office: { low: 300, high: 440, per: 'a month per 100 sq ft', what: 'What federal agencies pay for offices in Los Angeles County, services included. A room at home may bring less', sources: [{ text: 'US General Services Administration lease inventory, November 2026: middle half of 101 office leases in Los Angeles County, $35.76 to $52.31 per sq ft a year', url: 'https://www.gsa.gov/real-estate/leasing' }] },
+  events: { low: 80, high: 128, per: 'a booking', what: 'What Los Angeles County parks charge for a picnic area for up to 50 people', sources: [PARK_FEES] },
+  garden: { low: 60, high: 200, per: 'a year for one plot', what: 'What Santa Monica, South Pasadena and Torrance charge for a community garden plot', sources: [
+    { text: 'City of Santa Monica, 2026-27: $100 under 150 sq ft, $150 up to 249 sq ft, $200 above', url: 'https://www.santamonica.gov/process-explainers/how-to-renew-your-community-garden-permit' },
+    { text: 'City of South Pasadena, 2024: $120 a year', url: 'https://southpasadenaca.gov/files/assets/public/v/1/community-services/documents/administration/south-pasadena-community-garden-gardeners-agreement-march-2024.pdf' },
+    { text: 'City of Torrance, read 27 December 2026: $120 for two years', url: 'https://www.torranceca.gov/Our-Community/Community-Gardens' }] },
+  pool: { low: 210, high: 210, per: 'an hour', what: 'What Los Angeles County charges a group for a whole public pool, before staff and utilities. Not a home pool price', sources: [PARK_FEES] },
+});
+/** Los Angeles home-sharing rules, in short. The city's planning pages, read through a search engine's copy on 27 December 2026; the fee study repeats the main home and 120-night rules. */
+export const HOME_SHARING = Object.freeze({
+  main: `Los Angeles allows this only in the home you live in, up to ${HOME_SHARING_NIGHTS} nights a year, with a city registration. Rent-stabilized homes are not allowed`,
+  other: 'Los Angeles does not allow this in a home you do not live in',
+  adu: 'Los Angeles allows this in a guest house built since 2017 only if it is the home you live in',
+  elsewhere: "Check your city's rules for stays under 30 days",
+  source: { text: 'Los Angeles City Planning, Home-Sharing eligibility', url: 'https://planning.lacity.gov/node/133666' },
+});

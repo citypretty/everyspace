@@ -56,11 +56,16 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
   assert.match(await text(page, '[data-space="rooms"]'), /2 spare bedrooms \$2,666/);
   assert.match(await text(page, '[data-space="garage"]'), /\$565/);
-  assert.match(await text(page, '[data-space="yard"]'), /Price not available yet/);
+  assert.match(await text(page, '[data-space="yard"]'), /Small events: \$80 to \$128 a booking.*Los Angeles County parks charge.*Not in the total/);
+  assert.match(await text(page, '[data-space="yard"]'), /Garden plot: \$60 to \$200 a year/);
+  assert.match(await text(page, '[data-space="rooms"] [data-bench="nightly"]'), /\$324 a night.*average.*home you live in, up to 120 nights a year.*Not in the total/);
+  assert.match(await text(page, '[data-space="rooms"] [data-bench="office"]'), /\$300 to \$440 a month per 100 sq ft/);
+  assert.match(await text(page, '[data-space="home"]'), /Price not available yet: furnished, 1 to 12 months/);
+  assert.match(await text(page, '[data-add="shed"]'), /Cost \$5\.8k to \$9\.8k/);
   assert.ok(await page.locator('.ys-map [data-map="garage"]').count() && await page.locator('.ys-map [data-map="adu"]').count());
   assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Pays back/);
-  await page.locator('[data-space="rooms"] summary').click();
-  assert.match(await text(page, '[data-space="rooms"] details'), /HUD/);
+  await page.locator('[data-ys-src="s-rooms"] summary').click();
+  assert.match(await text(page, '[data-ys-src="s-rooms"]'), /HUD/);
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'recorded-house.png') });
 });
@@ -69,6 +74,7 @@ await scenario('one tap changes the answer and keeps the focus', async (page) =>
   await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
   await page.click('#ys-live-no');
   assert.match(await text(page, '#ys-total'), /\$4,565/);
+  assert.match(await text(page, '[data-space="home"] [data-bench="nightly"]'), /does not allow this in a home you do not live in/);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'ys-live-no');
   await page.click('#ys-use-garage-none');
   assert.match(await text(page, '#ys-total'), /\$4,000/);

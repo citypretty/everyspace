@@ -24,7 +24,7 @@
 import { buildPropertyProfile, toSourcedProfile } from '../core/property-profile.js';
 import { createBrowserRegistry, browserSplitYard, setSuggestionBias } from '../core/providers/browser.js';
 import { splitYard } from '../core/yard.js';
-import { addressMismatch, overpassNear, poolNear, transitNear, buildingsNear, resolveAddress, geocode, BROWSER_GEOCODERS, CONFIDENCE } from '../core/parcel.js';
+import { OVERPASS, addressMismatch, overpassNear, poolNear, transitNear, buildingsNear, resolveAddress, geocode, BROWSER_GEOCODERS, CONFIDENCE } from '../core/parcel.js';
 import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profile.js';
 import { sourced } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
@@ -40,7 +40,11 @@ export const BUILDINGS_MAX_MS = 6000;
 /** Overpass: hard cap for the optional extras, and the delay before the second mirror is also asked. */
 export const EXTRAS_CAP_MS = 6000;
 export const MIRROR_STAGGER_MS = 1500;
-export const OVERPASS_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+export const OVERPASS_ENDPOINTS = OVERPASS;
+/** A map server that says "too many requests" or refuses the connection is left alone this long, unless it names a time itself. */
+export const MAP_REST_MS = 3600000;
+/** Per page fetch: which map servers are resting (until when). In memory only. @type {WeakMap<object, Map<string,number>>} */
+const mapRest = new WeakMap();
 /** Attributes that come from building outlines (filled in after the first screen). */
 export const BUILDING_KEYS = ['floors', 'roof_area_sqft', 'building_footprint_sqft', 'front_yard_sqft', 'back_yard_sqft', 'side_yard_sqft', 'yard_area_sqft'];
 /** Attributes that come from the optional map extras. */
@@ -178,10 +182,27 @@ function lotRadius(point, boundary) {
 /**
  * Overpass with one attempt per mirror: the first mirror at once, the next after MIRROR_STAGGER_MS or as soon as the
  * previous one fails; the first good answer wins and the rest are cancelled. Gives up after `capMs` in total. Never rejects.
+ * A server that answered 429 or 503, or could not be reached, is not asked again until its Retry-After (or MAP_REST_MS) has passed.
  */
-export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, staggerMs = MIRROR_STAGGER_MS, endpoints = OVERPASS_ENDPOINTS } = {}) {
+export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, staggerMs = MIRROR_STAGGER_MS, endpoints: all = OVERPASS_ENDPOINTS, nowMs = Date.now } = {}) {
+  const rest = mapRest.get(deps.fetch) ?? new Map();
+  mapRest.set(deps.fetch, rest);
+  const endpoints = all.filter((ep) => !(rest.get(ep) > nowMs()));
+  if (!endpoints.length) return Promise.resolve({ ok: false, reason: 'map server resting' });
   const stop = new AbortController();
-  const f = stoppable(deps.fetch, stop.signal);
+  const live = stoppable(deps.fetch, stop.signal);
+  const f = async (url, init) => {
+    const ep = endpoints.find((e) => String(url).startsWith(e)) ?? '';
+    try {
+      const res = await live(url, init);
+      const after = Number(res?.headers?.get?.('retry-after'));
+      if (res?.status === 429 || res?.status === 503) rest.set(ep, nowMs() + (after > 0 ? Math.min(after * 1000, 86400000) : MAP_REST_MS));
+      return res;
+    } catch (e) {
+      if (e?.name !== 'AbortError') rest.set(ep, nowMs() + MAP_REST_MS);
+      throw e;
+    }
+  };
   return new Promise((resolve) => {
     let settled = false, failed = 0, next = 0, timer = null;
     const finish = (v) => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(cap); stop.abort(); resolve(v); };

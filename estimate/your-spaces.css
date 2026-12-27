@@ -31,6 +31,8 @@
 .ys-step { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
 .ys-step button { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 18px; cursor: pointer; }
 .ys-step output { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* Uses with a published figure that is not in the total */
+.ys-other { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
 .ys-src { margin-top: 4px; font-size: 13px; color: var(--muted); }
 .ys-src summary { cursor: pointer; min-height: 28px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 3px; }
 .ys-src ul { margin: 4px 0 0; padding-left: 18px; }

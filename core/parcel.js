@@ -33,7 +33,9 @@ import { PARCEL_SERVICES } from './data/parcel-services.js';
 const NOT_VERIFIED = 'not verified 2026-11-24';
 const CENSUS = 'https://geocoding.geo.census.gov/geocoder';
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Private.coffee (formerly overpass.kumi.systems) allows any project, commercial ones included. overpass-api.de is not used: its operator asks
+// apps and commercial projects to stay away (https://wiki.openstreetmap.org/wiki/Overpass_API, read 2026-12-27).
+export const OVERPASS = Object.freeze(['https://overpass.private.coffee/api/interpreter']);
 const OSM_LICENSE = 'ODbL 1.0';
 const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 const TRANSIT_RADIUS_M = 1500;

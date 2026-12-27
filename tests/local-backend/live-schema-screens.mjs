@@ -1,5 +1,6 @@
-// The owner screens against the LIVE schema (only the migrations the hosted database has: 20261116*). Every new screen must
-// say "isn't switched on yet" and change nothing, while the rest of the Host Console keeps working. Fictional data only.
+// The owner screens against the LIVE schema (the parts switched on for real hosts: see LIVE in platform/scripts/local-backend.mjs).
+// Money keeps payouts and expenses. Every other new screen must say "isn't switched on yet" and change nothing, while the rest of
+// the Host Console keeps working. Fictional data only. The full browser run includes it through tests/host-money.e2e.mjs.
 // Run: node tests/local-backend/live-schema-screens.mjs   (needs Playwright, like the other browser tests)
 import fs from 'node:fs';
 import path from 'node:path';
@@ -44,9 +45,9 @@ const off = async (sel) => (await page.locator(sel).textContent()).replace(/\s+/
 const counts = async () => (await sql(`select (select count(*)::int from public.reservations) r, (select count(*)::int from public.booking_holds) h`))[0];
 
 try {
-  await step('L1 sign in on the live schema; the Host Console loads (the new tables are not there)', async () => {
+  await step('L1 sign in on the live schema; the Host Console loads', async () => {
     const cfg = await (await fetch(`${B}/__local/config`)).json();
-    expect(cfg.schema === 'live' && cfg.migrations.every((m) => m.startsWith('20261116')), JSON.stringify(cfg.migrations));
+    expect(cfg.schema === 'live' && cfg.migrations.at(-1) === '20261124040000_operations.sql', JSON.stringify(cfg.migrations));
     await page.goto(`${B}/host/?backend=local`);
     await page.getByLabel('Email').fill(email); await page.getByLabel('Password').fill(password);
     await page.getByRole('button', { name: 'Sign in' }).click();
@@ -62,13 +63,54 @@ try {
     expect(await page.locator('dialog[open]').count() === 0, 'the add dialog opened on a schema without the table');
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'live-inbox.png'), fullPage: true });
   });
-  await step('L3 Money: Earnings, Expenses and Prices each say "isn\'t switched on yet"; the Everyspace fee section still shows', async () => {
+  const dlg = page.locator('dialog[open]');
+  const part = (v) => page.locator(`[data-act="money"][data-v="${v}"]`).click();
+  const net = async () => (await page.locator('[data-month="2026-11"] [data-net]').textContent()).trim();
+  const paste = async (kind, csv) => {
+    await page.locator(`[data-act="pastecsv"][data-kind="${kind}"]`).click();
+    await dlg.locator('textarea[name="csv"]').fill(csv);
+    await dlg.getByRole('button', { name: 'Add 1 row' }).click(); await dlg.waitFor({ state: 'detached' });
+  };
+  await step('L3 Money: a payout and an expense, typed and pasted, are saved to the account; the month\'s net is right after a reload', async () => {
     await tab('Money');
-    expect(/Entering payouts isn't switched on/.test(await off('[data-money="earnings"]')), 'earnings');
+    await page.locator('[data-money-empty]').waitFor();
     expect(await page.getByText('How Everyspace gets paid').count() === 1, 'the fee ledger is gone');
-    await page.locator('[data-act="money"][data-v="expenses"]').click();
-    expect(/Entering expenses isn't switched on/.test(await off('[data-money="expenses"]')), 'expenses');
-    await page.locator('[data-act="money"][data-v="prices"]').click();
+    await page.locator('[data-act="addpayout"]').click();
+    for (const [n, v] of [['day', '2026-11-20'], ['gross', '500'], ['fee', '15'], ['cleaning', '60'], ['tax', '40']]) await dlg.locator(`input[name="${n}"]`).fill(v);
+    await dlg.getByRole('button', { name: 'Add payout' }).click(); await dlg.waitFor({ state: 'detached' });
+    await paste('payouts', 'date,space,site,gross,fee\n2026-11-25,Back room,Vrbo,300,9');
+    await part('expenses');
+    await page.locator('[data-expenses-empty]').waitFor();
+    await page.locator('[data-act="addexpense"]').click();
+    await dlg.locator('input[name="amount"]').fill('85'); await dlg.locator('input[name="day"]').fill('2026-11-14');
+    await dlg.getByRole('button', { name: 'Add expense' }).click(); await dlg.waitFor({ state: 'detached' });
+    await paste('expenses', 'date,amount,category,place,note\n2026-11-15,23.00,supplies,Fictional cottage,soap');
+    await page.reload(); await page.locator('.tabs').waitFor(); await tab('Money'); await part('earnings');
+    await page.locator('[data-month="2026-11"]').waitFor();
+    // gross 800, site fees 24, cleaning and tax 100, expenses 108
+    expect(await net() === '$568', `net ${await net()}`);
+    if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'live-money-earnings.png'), fullPage: true });
+  });
+  await step('L3b Money: a removed payout and expense leave the totals; another host sees none of it and cannot add to this place', async () => {
+    await page.locator('[data-payout-list] summary').click();
+    await page.locator('[data-payout]', { hasText: 'Vrbo' }).locator('[data-act="delpayout"]').click();
+    await page.waitForFunction(() => document.querySelector('[data-month="2026-11"] [data-net]')?.textContent.trim() === '$277');
+    await part('expenses');
+    await page.locator('[data-expense]', { hasText: 'soap' }).locator('[data-act="delexpense"]').click();
+    await page.waitForFunction(() => document.querySelectorAll('[data-expense]').length === 1);
+    const o = await (await fetch(`${B}/auth/v1/signup`, { method: 'POST', headers: { 'content-type': 'application/json', apikey: 'local-anon-key' }, body: JSON.stringify({ email: 'other.host@example.test', password }) })).json();
+    const other = { ...auth, authorization: `Bearer ${o.access_token}` };
+    for (const t of ['expenses', 'revenue_entries']) {
+      const seen = await (await fetch(`${B}/rest/v1/${t}?select=id`, { headers: other })).json();
+      expect(Array.isArray(seen) && !seen.length, `${t}: another host sees ${JSON.stringify(seen)}`);
+    }
+    const add = await fetch(`${B}/rest/v1/expenses`, { method: 'POST', headers: other, body: JSON.stringify({ property_id: place.id, category: 'other', amount_cents: 1, incurred_on: '2026-11-01' }) });
+    expect(add.status >= 400, `another host added an expense: ${add.status}`);
+    const left = (await sql('select (select count(*)::int from public.expenses) e, (select count(*)::int from public.revenue_entries) p'))[0];
+    expect(left.e === 1 && left.p === 1, JSON.stringify(left));
+  });
+  await step('L3c Money, Prices: still says "isn\'t switched on yet" and offers no form', async () => {
+    await part('prices');
     const pr = await off('[data-money="prices"]');
     expect(/Keeping prices isn't switched on/.test(pr) && /does not change other sites/.test(pr), pr);
     expect(await page.locator('form[data-form="price"]').count() === 0, 'a price form is offered');

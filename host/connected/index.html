@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Connect your account · Everyspace</title>
+<script>
+// Where a provider sends the host back. Connections are not switched on, so whatever came in the address is dropped unread.
+history.replaceState(null, '', location.pathname);
+</script>
+<style>body{font:16px/1.5 system-ui,sans-serif;margin:0;padding:0 24px;display:grid;place-items:center;min-height:100vh;color:#1f2937;background:#fff;text-align:center}@media(prefers-color-scheme:dark){body{color:#e5e7eb;background:#111827}}a{color:inherit}</style>
+</head>
+<body>
+<main>
+<p role="status" id="status">Connecting your account…</p>
+<p><a href="../">Back to the Host Console</a></p>
+<noscript><p>Connections aren’t switched on yet.</p></noscript>
+</main>
+<script>
+setTimeout(function () { document.getElementById('status').textContent = 'Connections aren’t switched on yet'; }, 800);
+</script>
+</body>
+</html>

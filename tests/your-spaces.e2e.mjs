@@ -59,9 +59,6 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.match(await text(page, '[data-space="yard"]'), /Small events: \$80 to \$128 a booking.*Los Angeles County parks charge.*Not in the total/);
   assert.match(await text(page, '[data-space="yard"]'), /Garden plot: \$60 to \$200 a year/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="nightly"]'), /\$349 a night.*average.*home you live in.*up to 120 nights a year, or more with an Extended.*Not in the total/);
-  await page.waitForSelector('#ys-pool-unchecked');
-  assert.match(await text(page, '[data-key="transit_distance_m"]'), /Could not check/);
-  assert.match(await text(page, '[data-key="pool_present"]'), /Could not check/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="office"]'), /\$300 to \$440 a month per 100 sq ft/);
   assert.match(await text(page, '[data-space="home"]'), /Price not available yet: furnished, 1 to 12 months/);
   assert.match(await text(page, '[data-add="shed"]'), /Cost \$5\.8k to \$9\.8k/);
@@ -94,6 +91,14 @@ await scenario('a phone: no sideways scrolling, tappable controls; another addre
   assert.deepEqual(small, []);
 }, { width: 390, height: 844 });
 const gone = { value: null, tag: 'unavailable' };
+const silent = { ...gone, source: 'test', note: 'Could not check' }; // what the lookup leaves when the map server does not answer
+await scenario('a map that did not answer is said for the pool and the bus stop, and one tap settles the pool', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-pool-unchecked');
+  for (const k of ['pool_present', 'transit_distance_m']) assert.match(await text(page, `.fact[data-key="${k}"]`), /Could not check/, k);
+  await page.click('#ys-has-pool');
+  assert.equal(await page.locator('#ys-pool-unchecked').count(), 0);
+}, undefined, { change: { pool_present: silent, transit_distance_m: silent } });
 await scenario('an assumption is tagged beside its number and one tap settles it', async (page) => {
   await open(page, FX.house.address);
   await page.waitForSelector('#ys-unconfirmed');

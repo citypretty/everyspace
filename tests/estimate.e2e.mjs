@@ -1021,6 +1021,8 @@ await scenario('listed asking prices: a price taken from listed asking prices re
   serveFictionalAsking = true;
   await page.goto(`${ORIGIN}/estimate/?listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
   await toEarn(page); await settled(page);
+  // the listed prices load after the page: wait for them, so a busy machine does not decide the result
+  await page.waitForFunction(() => [...document.querySelectorAll('table[data-assumptions] tr[data-input="priceCents"]')].some((r) => /Inside Airbnb/.test(r.textContent)));
   await page.evaluate(() => document.querySelectorAll('#view-earn details').forEach((d) => { d.open = true; }));
   const rows = await page.locator('table[data-assumptions] tr[data-input="priceCents"]').evaluateAll((rs) => rs.map((r) => r.textContent.replace(/\s+/g, ' ')));
   const sourced = rows.filter((r) => /Inside Airbnb/.test(r));

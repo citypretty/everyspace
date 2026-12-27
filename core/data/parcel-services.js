@@ -9,7 +9,7 @@
 //  fields: map from our names to the service's field names:
 //    apn, address, useType, yearBuilt, bedrooms, livingAreaSqft, units, lotAreaSqft?  (all but apn optional)
 //    useCode, useDescription optional extras used for classification
-//  useCodeScheme?: 'la-assessor' enables LA use-code rules in property_type classification
+//  useCodeScheme?: 'la-assessor' | 'san-diego-assessor' enables that county's use-code rules in property_type classification
 //  publisher, termsUrl, license
 //  corsStatus: 'verified' (answered a cross-origin request from https://milessilverman.github.io with a matching
 //    Access-Control-Allow-Origin, checked live) | 'not verified' (never tested: the browser registry skips these unless asked)
@@ -33,6 +33,14 @@
 // The generated entries have `corsStatus: 'not verified'`: this build could only reach five hosts, none of them these services.
 
 const NOT_VERIFIED = 'not verified 2026-11-24';
+
+/** Off: neither county states open reuse for these fields (docs/data-sources.md, "Is it a home?"), so they are not asked for and the page asks the owner instead. */
+export const COUNTY_HOME_FACTS_ON = false;
+/** What would be read if they did. San Diego bedrooms and sizes are left out: a SanGIS notice says they are not released to the public. @type {Record<string,{fields:Record<string,string>}>} */
+export const COUNTY_HOME_FACTS = {
+  'san-diego-sangis': { fields: { useCode: 'nucleus_use_cd', units: 'unitqty' } },
+  'orange-county-gis': { fields: { bedrooms: 'NBR_BEDROOMS', yearBuilt: 'YEAR_BUILT' } },
+};
 
 /** Build a generated entry (see the header). @param {string} id @param {{state:string, countyFips?:string}} coverage @param {string} url
  * @param {{apn:string}} fields @param {string} publisher @param {string} termsUrl @param {number|null} maxRecords @param {{caveat?:string, termsNote?:string}} [extra] */
@@ -82,7 +90,8 @@ export const PARCEL_SERVICES = [
     coverage: { state: 'CA', countyFips: '06073', county: 'San Diego County' },
     kind: 'arcgis-feature',
     url: 'https://geo.sandag.org/server/rest/services/Hosted/Parcels/FeatureServer/0/query',
-    fields: { apn: 'apn', address: 'situs_address' },
+    fields: { apn: 'apn', address: 'situs_address', ...(COUNTY_HOME_FACTS_ON ? COUNTY_HOME_FACTS['san-diego-sangis'].fields : {}) },
+    useCodeScheme: 'san-diego-assessor',
     publisher: 'SanGIS Parcels (hosted by SANDAG)',
     termsUrl: 'https://geo.sandag.org/server/rest/services/Hosted/Parcels/FeatureServer/0?f=json',
     license: NOT_VERIFIED,
@@ -93,7 +102,7 @@ export const PARCEL_SERVICES = [
     coverage: { state: 'CA', countyFips: '06059', county: 'Orange County' },
     kind: 'arcgis-feature',
     url: 'https://ocgis.com/arcpub/rest/services/Map_Layers/Parcels/MapServer/0/query',
-    fields: { apn: 'ASSESSMENT_NO', address: 'SITE_ADDRESS' },
+    fields: { apn: 'ASSESSMENT_NO', address: 'SITE_ADDRESS', ...(COUNTY_HOME_FACTS_ON ? COUNTY_HOME_FACTS['orange-county-gis'].fields : {}) },
     publisher: 'Orange County GIS Parcels',
     termsUrl: 'https://ocgis.com/arcpub/rest/services/Map_Layers/Parcels/MapServer/0',
     license: NOT_VERIFIED,

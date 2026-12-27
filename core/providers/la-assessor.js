@@ -344,7 +344,7 @@ async function lookup(/** @type {{address:string, lat?:number, lng?:number, apn?
 export const laAssessor = {
   id: 'la-assessor', label: 'LA County Assessor parcel layer', kind: 'records', needsKey: false, role: 'fallback', priority: 10, verified: true,
   coverage: { state: 'CA', countyFips: '06037', county: 'Los Angeles County' }, retentionDays: null,
-  licenseNote: 'Public LA County GIS service; no copyright or licence text is published on the service. Confirm terms before storing at scale.',
+  licenseNote: 'County of Los Angeles GIS terms (https://egis-lacounty.hub.arcgis.com/pages/terms-of-use): a licence to copy, publish, adapt and exploit the data for commercial and personal use; no county endorsement may be suggested.',
   // the property builder waits for this provider before it asks for photos, street lines and outlines: its answer says whether the address is
   // a house, a condominium unit (several records: the caller must say which unit) or a multi-unit building (core/property-profile.js)
   gatesLookup: true,

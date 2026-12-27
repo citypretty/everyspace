@@ -130,7 +130,7 @@ const text = async (page, sel) => (await page.locator(sel).first().innerText()).
 const FORBIDDEN = /failed|error|unavailable|not available|not found|warning/i;
 const ownerText = (page) => page.evaluate(() => {
   const main = document.querySelector('main').cloneNode(true);
-  main.querySelectorAll('details.sources').forEach((d) => d.remove());
+  main.querySelectorAll('details.sources, #your-spaces').forEach((d) => d.remove());
   document.body.append(main); main.style.position = 'absolute'; main.style.left = '-99999px';
   const t = main.innerText; main.remove(); return t;
 });

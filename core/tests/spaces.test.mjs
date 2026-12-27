@@ -1,0 +1,343 @@
+// "Your spaces" on eight example homes (fixtures/spaces-recorded.json: public shapes, moved and stretched, with made-up facts).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { buildSpaces, propertyKey, isHomeOnRecord, HOME_USE_CODES, pickBest, homeRent, roomRent, parkingRate, storageRate, bestAdditions } from '../spaces.js';
+import { fieldsFromParcel } from '../providers/la-assessor.js';
+import { ownChoiceForScope } from '../handoff-summary.js';
+import { ownerConfirmed } from '../provenance.js';
+import { zipRents } from '../providers/hud-safmr.js';
+import { laCityFacts } from '../providers/la-city-property.js';
+import { lotLayout } from '../space-layout.js';
+import { pointInPolygon, centroid } from '../geometry.js';
+
+const { _credit, ...R } = JSON.parse(readFileSync(new URL('./fixtures/spaces-recorded.json', import.meta.url), 'utf8'));
+const run = (k, answers = {}, change = {}) => buildSpaces({ profile: { attributes: { ...R[k].attributes, ...change } }, geometry: R[k].geometry, rents: R[k].rents, city: R[k].city, answers });
+const HOME = { isHome: true };
+const ids = (r) => r.spaces.map((s) => s.id);
+const by = (r, id) => r.spaces.find((s) => s.id === id);
+
+test('each address gives the spaces its records support', () => {
+  const got = Object.fromEntries(Object.keys(R).map((k) => [k, ids(run(k, k === 'noRecord' ? HOME : {}))]));
+  assert.deepEqual(got, {
+    triplex: ['units', 'yard'], house: ['rooms', 'home', 'garage', 'yard'], duplex: ['units', 'garage', 'yard'], fourplex: ['units', 'yard'],
+    duplexGarage: ['units', 'garage', 'driveway'], noRecord: ['rooms', 'home', 'driveway'], smallHouse: ['rooms', 'home', 'yard'], apartments: ['one_home'],
+  });
+});
+
+test('a house: rooms, back building and what to add', () => {
+  const r = run('house');
+  assert.equal(by(r, 'rooms').uses[0].monthly, 2 * Math.round(4000 / 3));
+  assert.equal(by(r, 'home').uses[0].monthly, 4000);
+  assert.equal(r.best.picks.garage.id, 'storage');
+  assert.equal(r.best.total, r.best.picks.rooms.monthly + r.best.picks.garage.monthly);
+  assert.equal(r.additions.find((a) => a.id === 'adu').monthly, 2550);
+});
+
+test('every price carries a source and a use without one stays empty', () => {
+  for (const k of Object.keys(R)) {
+    const r = run(k, { basement: true, pool: true });
+    for (const u of [...r.spaces.flatMap((s) => s.uses), ...r.additions]) {
+      if (u.monthly === null) continue;
+      assert.ok(u.monthly >= 0 && u.sources.length > 0 && u.sources.every((s) => /^https:\/\//.test(s.url)), `${k} ${u.id}`);
+    }
+    for (const id of ['nightly', 'mid', 'office', 'events', 'garden', 'rv', 'hourly']) for (const s of r.spaces) for (const u of s.uses) if (u.id === id) assert.equal(u.monthly, null, `${k} ${id}`);
+    for (const a of r.additions) if (a.cost) assert.ok(a.cost.low <= a.cost.high && a.cost.sources.length);
+  }
+});
+
+test('the total never counts the whole home and its rooms, or a garage twice', () => {
+  for (const k of Object.keys(R)) for (const liveHere of [true, false]) {
+    const r = run(k, { liveHere });
+    assert.ok(!(r.best.picks.home && r.best.picks.rooms), k);
+    assert.equal(r.best.total, Object.values(r.best.picks).reduce((t, u) => t + u.monthly, 0));
+    if (r.best.picks.garage?.needsDriveway) assert.ok(!r.best.picks.driveway, k);
+    const groups = r.withAdditions.ids.map((id) => r.additions.find((a) => a.id === id).group);
+    assert.equal(new Set(groups).size, groups.length, `${k}: one per group`);
+  }
+  assert.equal(run('house', { liveHere: false }).best.picks.home.monthly, 4000);
+  assert.ok(!ids(run('house', { liveHere: false })).includes('rooms'));
+});
+
+test('a garage behind a rented driveway is not also rented for cars; one on an alley is', () => {
+  const garage = (needsDriveway) => ({ id: 'garage', uses: [{ id: 'parking', monthly: 300, needsDriveway }] });
+  const drive = { id: 'driveway', uses: [{ id: 'parking', monthly: 200 }] };
+  assert.equal(pickBest([garage(true), drive]).total, 300);
+  assert.equal(pickBest([drive, garage(true)]).total, 300);
+  assert.equal(pickBest([garage(false), drive]).total, 500);
+});
+
+test('turning the garage into a home takes off what the garage earns today', () => {
+  const r = run('house'), g = r.additions.find((a) => a.id === 'garage_home');
+  assert.equal(g.monthly, g.gross - r.best.picks.garage.monthly);
+  const j = r.additions.find((a) => a.id === 'jadu');
+  assert.equal(j.monthly, 2290 - by(r, 'rooms').uses[0].each);
+});
+
+test('one-tap corrections', () => {
+  assert.equal(run('house', { bedroomsUsed: 3 }).spaces.some((s) => s.id === 'rooms'), false);
+  assert.equal(by(run('noRecord', { ...HOME, bedrooms: 4 }), 'rooms').uses[0].count, 3);
+  assert.equal(run('noRecord').facts.bedroomsOnRecord, false);
+  assert.equal(ids(run('house', { garage: false })).includes('garage'), false);
+  assert.equal(ids(run('smallHouse', { garage: true })).includes('garage'), true);
+  assert.equal(by(run('house', { backBuilding: 'guest' }), 'garage').uses[0].monthly, 2550);
+  assert.equal(run('house', { backBuilding: 'guest' }).additions.some((a) => a.id === 'adu' || a.id === 'garage_home'), false);
+  assert.equal(run('house', { use: { garage: 'parking' } }).best.picks.garage.id, 'parking');
+  assert.equal(run('house', { use: { garage: 'none' } }).best.picks.garage, undefined);
+  assert.equal(ids(run('house', { driveway: true })).includes('driveway'), true);
+});
+
+test('a second building of homes is not a garage; a pool use code shows the pool without a price', () => {
+  assert.equal(by(run('fourplex'), 'garage'), undefined);
+  assert.equal(by(run('triplex'), 'garage'), undefined);
+  const p = by(run('house', {}, { use_code: { value: '0101', tag: 'measured' } }), 'pool');
+  assert.equal(p.uses[0].monthly, null);
+});
+
+test('rents follow HUD rules', () => {
+  const rents = { ok: true, source: 's', url: 'https://x', byBeds: [1000, 1200, 1500, 2000, 2400] };
+  assert.equal(homeRent(rents, 5).monthly, 2760);
+  assert.equal(homeRent(rents, 0).monthly, 1000);
+  assert.equal(roomRent(rents, 2).monthly, 750);
+  assert.equal(roomRent(rents, 1), null);
+  assert.equal(homeRent(null, 2), null);
+});
+
+test('parking comes from the nearest public garages, storage only in Los Angeles County', () => {
+  const p = parkingRate({ lat: 34.0112, lng: -118.4278 });
+  assert.deepEqual([p.low, p.monthly, p.high], [120, 120, 125]);
+  assert.equal(parkingRate({ lat: 41.88, lng: -87.63 }), null);
+  assert.equal(storageRate(1000, true).monthly, storageRate(200, true).monthly);
+  assert.equal(storageRate(200, false), null);
+});
+
+const kind = (value) => ({ property_type: { value, tag: 'estimated', source: 'LA County Assessor' } });
+const permit = (more = {}) => ({ permit: 'p1', date: '2024-02-03', built: true, sqft: 700, fromGarage: false, garageStays: false, ...more });
+const withPermit = (k, more, change = {}) => buildSpaces({ profile: { attributes: { ...R[k].attributes, ...change } }, geometry: R[k].geometry, rents: R[k].rents, city: { aduPermit: permit(more) } });
+const NONE = { value: null, tag: 'unavailable' };
+
+test('a property the record does not call a home gives no homes, rooms or additions, and says so', () => {
+  for (const t of ['commercial', 'unknown']) {
+    const r = run('house', {}, { ...kind(t), bedrooms: NONE });
+    assert.deepEqual([r.spaces, r.additions, r.best.total], [[], [], 0], t);
+    assert.match(r.notice, /EverySpace covers homes/);
+  }
+  assert.match(run('house', {}, kind('commercial')).notice, /commercial/);
+  assert.ok(ids(run('house', { isHome: true }, kind('commercial'))).includes('rooms'), 'the owner can say it is a home');
+  assert.deepEqual(run('noRecord', { isHome: false }).spaces, []);
+  const land = run('house', {}, { ...kind('land'), bedrooms: NONE });
+  assert.match(land.notice, /vacant land/);
+  assert.equal(land.best.total, 0);
+  assert.equal(run('house').notice, null);
+});
+
+test('an assumed or inferred space says so and never names the assessor', () => {
+  const r = run('triplex', {}, { bedrooms: NONE }), u = by(r, 'units');
+  assert.match(u.tag, /assumed/);
+  assert.match(u.basis, /assumed/i);
+  assert.equal(u.uses[0].each, R.triplex.rents.byBeds[1], 'one bedroom each until the owner says more');
+  assert.equal(by(run('triplex', { bedrooms: 2 }, { bedrooms: NONE }), 'units').uses[0].each, R.triplex.rents.byBeds[2], 'the stepper is per home');
+  assert.equal(by(run('triplex', { bedrooms: 2 }, { bedrooms: NONE }), 'units').tag, null);
+  assert.match(by(run('noRecord', HOME), 'rooms').tag, /assumed/);
+  assert.equal(by(run('house'), 'rooms').tag, null);
+  assert.equal(by(run('house'), 'garage').tag, 'inferred');
+  assert.equal(by(run('house', { garage: true }), 'garage').tag, null);
+  assert.equal(by(run('noRecord', HOME), 'driveway').tag, 'inferred');
+  assert.equal(run('house').best.unconfirmed, true);
+  assert.equal(run('smallHouse').best.unconfirmed, false);
+  const noUnits = by(run('triplex', {}, { units: NONE }), 'units');
+  assert.match(noUnits.tag, /homes assumed/);
+  assert.ok(run('house', {}, { bedrooms: NONE }).additions.filter((a) => a.id === 'jadu' || a.id === 'bedroom').every((a) => /assumed/.test(a.tag)));
+});
+
+test('a permit that names a garage confirms it', () => {
+  const r = buildSpaces({ profile: { attributes: R.house.attributes }, geometry: R.house.geometry, rents: R.house.rents, city: { aduPermit: null, garagePermit: { date: '2022-01-02' } } });
+  assert.equal(by(r, 'garage').tag, null);
+  assert.match(by(r, 'garage').basis, /permit/);
+});
+
+test('a permitted ADU is a home to rent, not a garage to store in or convert', () => {
+  for (const k of ['house', 'duplex']) {
+    const r = withPermit(k), g = by(r, 'guest_house');
+    assert.equal(g.uses[0].monthly, R[k].rents.byBeds[1], k);
+    assert.equal(by(r, 'garage'), undefined, k);
+    assert.equal(r.additions.some((a) => a.id === 'garage_home' || a.id === 'adu'), false, k);
+    assert.equal(r.best.picks.guest_house.monthly, R[k].rents.byBeds[1]);
+  }
+  assert.equal(by(withPermit('house', { sqft: 380 }), 'guest_house').uses[0].monthly, R.house.rents.byBeds[0]);
+  assert.equal(by(withPermit('smallHouse', { sqft: null }), 'guest_house').where.length, 0, 'no outline for it yet');
+  assert.equal(by(withPermit('triplex'), 'guest_house'), undefined, 'already among the homes on record');
+});
+
+test('building costs only where their source covers the place', () => {
+  const at = (city, state, countyFips) => ({ jurisdiction: { value: { city, state, countyFips }, tag: 'measured' } });
+  const add = (r, id) => r.additions.find((a) => a.id === id);
+  const austin = run('house', HOME, at('Austin', 'TX', '48453'));
+  for (const a of austin.additions) if (a.id !== 'ev') assert.deepEqual([a.cost, a.payback], [null, null], a.id);
+  assert.equal(austin.withAdditions.added, 0);
+  assert.ok(add(austin, 'adu').monthly > 0);
+  const lb = run('smallHouse');
+  assert.equal(add(lb, 'adu').cost.low, add(lb, 'adu').cost.high);
+  assert.ok(add(lb, 'adu').cost.sources.every((s) => !/Los Angeles/.test(s.publisher)));
+  assert.equal(add(lb, 'jadu').cost, null);
+  assert.equal(add(lb, 'bedroom').cost, null);
+  assert.match(add(run('house'), 'adu').cost.note, /permit-declared values \(often lower than real cost\)/);
+});
+
+test('every new home says to check with the city', () => {
+  for (const k of Object.keys(R)) for (const a of run(k).additions) if (['adu', 'jadu', 'garage_home'].includes(a.id)) assert.equal(a.allowed, 'check');
+});
+
+test('the backyard home fits on the lot, clear of the buildings, and no bigger than 800 sq ft', () => {
+  for (const k of Object.keys(R)) {
+    const g = R[k].geometry, l = lotLayout(g);
+    if (!l?.aduSite) continue;
+    assert.ok(l.aduSite.sqft <= 801, k);
+    for (const p of l.aduSite.polygon.coordinates[0]) assert.ok(pointInPolygon({ lng: p[0], lat: p[1] }, g.parcel), k);
+    for (const b of g.buildings) assert.equal(pointInPolygon(centroid(l.aduSite.polygon), b.polygon), false, k);
+  }
+  assert.equal(lotLayout({ parcel: null, buildings: [], frontEdge: null }), null);
+});
+
+test('nothing on file: no invented numbers', () => {
+  const r = buildSpaces({ profile: { attributes: {} }, geometry: null, rents: { ok: false }, city: null });
+  assert.equal(r.best.total, 0);
+  assert.deepEqual([r.spaces, r.additions], [[], []]);
+  assert.match(r.notice, /does not say this is a home/);
+  const home = buildSpaces({ profile: { attributes: {} }, geometry: null, rents: { ok: false }, city: null, answers: HOME });
+  assert.ok(home.spaces.length && home.spaces.every((s) => s.uses.every((u) => u.monthly === null)));
+  assert.deepEqual(bestAdditions([], 100), { ids: [], added: 0, total: 100, costLow: 0, costHigh: 0 });
+});
+
+const reply = (json, status = 200) => ({ ok: status < 400, status, json: async () => json, text: async () => JSON.stringify(json) });
+test('HUD rent by ZIP: kept table for Los Angeles, HUD layer elsewhere, nothing on failure', async () => {
+  let asked = 0;
+  const la = await zipRents('90012', { fetch: async () => { asked++; return reply({}); } });
+  assert.deepEqual([la.byBeds[1], asked], [2550, 0]);
+  const oc = await zipRents('92701', { now: '2026-12-26T00:00:00Z', fetch: async (u) => { assert.match(u, /ID%3D%2792701%27/); return reply({ features: [{ attributes: { ID: '92701', SAFMR_0BR: 2350, SAFMR_1BR: 2410, SAFMR_2BR: 2840, SAFMR_3BR: 3860, SAFMR_4BR: 4600 } }] }); } });
+  assert.deepEqual(oc.byBeds, [2350, 2410, 2840, 3860, 4600]);
+  assert.equal((await zipRents('00000', { fetch: async () => reply({ features: [] }) })).ok, false);
+  assert.equal((await zipRents("9' OR", { fetch: async () => { throw new Error('not asked'); } })).ok, false);
+});
+
+test('city permits: the ADU, whether it is finished, and a garage; no other city service is asked', async () => {
+  const asked = [], ask = (rows, status) => laCityFacts({ apn: '0000-000-001' }, { fetch: async (u) => { asked.push(new URL(u).hostname); return reply(rows, status); } });
+  const f = await ask([{ permit_nbr: 'p1', adu_changed: '1', issue_date: '2024-02-03T00:00:00.000', status_desc: 'CofO Issued', square_footage: '465', work_desc: 'CONVERT DETACHED GARAGE TO ADU' }]);
+  assert.deepEqual([f.aduPermit.date, f.aduPermit.built, f.aduPermit.sqft, f.aduPermit.fromGarage, f.garagePermit], ['2024-02-03', true, 465, true, null]);
+  assert.equal((await ask([{ permit_nbr: 'p1', adu_changed: '1', status_desc: 'Permit Expired' }])).aduPermit, null);
+  assert.equal((await ask([{ permit_nbr: 'p1', adu_changed: '1', status_desc: 'Issued' }])).aduPermit.built, false);
+  assert.ok((await ask([{ permit_nbr: 'p2', status_desc: 'Permit Finaled', work_desc: 'RE-ROOF HOUSE AND DETACHED GARAGE' }])).garagePermit);
+  assert.equal((await ask([{ permit_nbr: 'p3', status_desc: 'Permit Finaled', work_desc: 'DEMOLISH DETACHED GARAGE' }])).garagePermit, null);
+  assert.deepEqual(await ask({}, 403), { aduPermit: null, garagePermit: null, permitsFailed: true });
+  assert.equal((await ask([])).permitsFailed, undefined, 'no permits is not a failure');
+  assert.deepEqual([...new Set(asked)], ['data.lacity.org']);
+});
+
+const place = (city, state, countyFips) => ({ jurisdiction: { value: { city, state, countyFips }, tag: 'measured' } });
+test('no kind of property and no bedrooms on record: nothing is priced until the owner says it is a home', () => {
+  const rents = R.house.rents, blank = { property_type: NONE, bedrooms: NONE, units: NONE, living_area_sqft: NONE, use_code: NONE };
+  const cases = {
+    'a church, school or government lot in Los Angeles': { attributes: { ...R.house.attributes, ...blank }, geometry: R.house.geometry },
+    Texas: { attributes: { ...R.house.attributes, ...blank, ...place('Austin', 'TX', '48453') }, geometry: R.house.geometry },
+    'a condo outside Los Angeles': { attributes: { ...blank, ...place('Example City', 'CA', '06065') }, geometry: { ...R.house.geometry, shared: true } },
+    'located without a parcel': { attributes: { location: R.house.attributes.location, ...place('Example City', 'CA', '06059') }, geometry: null },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const go = (answers = {}, change = {}) => buildSpaces({ profile: { attributes: { ...c.attributes, ...change } }, geometry: c.geometry, rents, answers });
+    const r = go();
+    assert.match(r.notice, /does not say this is a home/, name);
+    assert.deepEqual([r.spaces, r.additions, r.best.total, r.withAdditions.total], [[], [], 0, 0], name);
+    const yes = go(HOME);
+    assert.equal(yes.notice, null, name);
+    assert.match(by(yes, 'rooms').tag, /bedrooms assumed/, name);
+    assert.equal(by(go({ ...HOME, bedrooms: 2 }), 'rooms').tag, null, name);
+    for (const n of [3, 24]) assert.ok(go({}, { bedrooms: { value: n, tag: 'measured', source: 'x' } }).notice, `${name}: ${n} bedrooms on record do not make it a home`);
+  }
+});
+
+test('five homes or more: the rent of one home, never a building total', () => {
+  const r = run('apartments');
+  assert.deepEqual([r.perHome, r.best.total, r.additions, r.spaces.length], [R.apartments.rents.byBeds[1], 0, [], 1]);
+  assert.equal(run('apartments', { bedrooms: 2 }).perHome, R.apartments.rents.byBeds[2]);
+  assert.equal(run('fourplex').perHome, null);
+});
+
+test('permits that could not be read: the back building says so', () => {
+  const r = buildSpaces({ profile: { attributes: R.house.attributes }, geometry: R.house.geometry, rents: R.house.rents, city: { aduPermit: null, garagePermit: null, permitsFailed: true } });
+  assert.match(by(r, 'garage').tag, /could not check permits/);
+  assert.equal(r.facts.permitsFailed, true);
+  assert.equal(run('house').facts.permitsFailed, false);
+});
+
+// Every use-code group in the Assessor's published parcel layer (code prefix, UseType, UseDescription), read 2026-12-27.
+const USE_TABLE = { Residential: '01 02 03 04 05 07 08 09', Commercial: '10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29', Industrial: '30 31 32 33 34 35 36 37 38 39', 'Irrigated Farm': '40 41 42 44 45 46 47 48 49 50 51 52 53 54 55 58 59', Recreational: '60 61 62 63 64 65 66 67 68 69', Institutional: '70 71 72 73 74 75 76 77 78', Miscellaneous: '80 81 83 84 85 86 87', Government: '88' };
+const DESCRIBED = { '01': 'Single', '02': 'Two Units', '03': 'Three Units (Any Combination)', '04': 'Four Units (Any Combination)', '05': 'Five or more apartments', '07': 'Mobile Homes', '08': 'Rooming Houses', '09': 'Mobile Home Parks', 71: 'Churches', 72: 'Schools (Private)', 74: 'Hospitals', 75: 'Homes For Aged & Others' };
+const assessor = (code, type, more = {}) => fieldsFromParcel({ AIN: '1', UseCode: code, UseType: type, UseDescription: DESCRIBED[code.slice(0, 2)] ?? type, Units1: 1, Bedrooms1: 3, SQFTmain1: 1500, ...more }, null, { at: '2026-12-27T00:00:00Z', idConf: 1, method: 'test' });
+const fromAssessor = (code, type, answers = {}, more = {}) => {
+  const f = assessor(code, type, more);
+  return buildSpaces({ profile: { attributes: { ...R.house.attributes, property_type: f.property_type, use_code: f.use_code, bedrooms: f.beds, units: f.units, living_area_sqft: f.house_sqft } }, geometry: R.house.geometry, rents: R.house.rents, answers });
+};
+test('only the listed residential use codes are a home, whatever else the record says', () => {
+  const groups = Object.entries(USE_TABLE).flatMap(([type, codes]) => codes.split(' ').map((p) => [p, type]));
+  const known = new Set(groups.map(([p]) => p));
+  for (let i = 0; i < 100; i++) { const p = String(i).padStart(2, '0'); if (!known.has(p)) groups.push([p, ''], [p, 'Residential']); }
+  for (const p of ['LA', 'SF', 'R-', 'D1']) groups.push([p, 'Residential']);
+  for (const [p, type] of groups) for (const end of ['00', '01', '0C', '0D', '0X', '10', '0V']) {
+    const r = fromAssessor(p + end, type), want = Object.hasOwn(HOME_USE_CODES['06037'], p) && end !== '0V', name = `${p}${end} ${type}`;
+    assert.equal(r.notice === null, want, name);
+    if (want) continue;
+    assert.deepEqual([r.spaces, r.additions, r.best.total, r.withAdditions.total, r.perHome], [[], [], 0, 0, null], name);
+    assert.ok(fromAssessor(p + end, type, HOME).spaces.length, `${name}: the owner can say it is`);
+  }
+  assert.ok(fromAssessor('', 'Residential').notice, 'no use code');
+  assert.deepEqual(Object.keys(HOME_USE_CODES), ['06037']);
+});
+
+test('the kind on the record is not enough, and neither is saying how much of the property is yours', () => {
+  const at = R.house.attributes;
+  assert.equal(isHomeOnRecord(at), true);
+  assert.equal(isHomeOnRecord({ ...at, use_code: NONE }), false);
+  assert.equal(isHomeOnRecord({ ...at, use_code: { value: '7100', tag: 'measured' } }), false);
+  assert.equal(isHomeOnRecord({ ...at, ...place('Example City', 'CA', '06073') }), false, 'another county\'s codes are not read as Los Angeles codes');
+  const own = (v) => ({ property_type: ownerConfirmed(v, { at: '2026-12-27T00:00:00Z' }) });
+  // "the whole property" or "one unit", by link or by button, is written as an owner-confirmed kind of property: it answers how much, not what
+  const church = { use_code: { value: '7100', tag: 'measured', source: 'LA County Assessor' }, units: { value: 2, tag: 'measured', source: 'LA County Assessor' } };
+  for (const scope of ['whole', 'unit']) {
+    const kind = own(ownChoiceForScope(scope, { attributes: { ...at, ...church, property_type: NONE } }));
+    for (const code of ['7100', '0900', '8800', null]) {
+      const r = run('duplex', {}, { ...church, ...kind, ...(code ? { use_code: { value: code, tag: 'measured' } } : { use_code: NONE }) });
+      assert.deepEqual([r.best.total, r.spaces, r.additions, Boolean(r.notice)], [0, [], [], true], `${scope} ${code}`);
+    }
+    assert.ok(run('duplex', HOME, { ...church, ...kind }).best.total > 0, 'the explicit answer does');
+  }
+  assert.equal(isHomeOnRecord({ ...at, ...own('multi_family') }), true, 'a listed code stays a home');
+  assert.equal(isHomeOnRecord({ ...at, ...own('land') }), false);
+  assert.equal(isHomeOnRecord(at, false), false);
+});
+
+test('"Five or more apartments" with no unit count is a big building, not two homes', () => {
+  const r = fromAssessor('0500', 'Residential', {}, { Units1: 0 });
+  assert.deepEqual([r.best.total, r.spaces.map((s) => s.id), r.facts.unitsAtLeast], [0, ['one_home'], true]);
+  assert.match(r.spaces[0].detail, /5 or more homes/);
+});
+
+test('an ADU permit that is only issued earns nothing today and leaves the garage a garage', () => {
+  const now = run('house'), r = withPermit('house', { built: false });
+  assert.equal(now.best.total, 3231);
+  assert.deepEqual([r.best.total, r.withAdditions.total, ids(r)], [now.best.total, now.withAdditions.total, ids(now)]);
+  assert.deepEqual([by(r, 'garage').label, by(r, 'garage').tag], [by(now, 'garage').label, by(now, 'garage').tag]);
+  assert.deepEqual([r.facts.aduPending, now.facts.aduPending, withPermit('house').facts.aduPending], ['2024-02-03', null, null]);
+});
+
+test('answers belong to one property: never to an empty key, never to the next address', () => {
+  const a = propertyKey(null, { address: '1 Example St, Los Angeles' });
+  assert.equal(a.kept, false);
+  assert.equal(propertyKey(a, { address: ' 1  EXAMPLE st., los angeles ' }).kept, true, 'the same address');
+  assert.equal(propertyKey(a, { address: '1 Example St, Los Angeles', parcel: '0000-000-001' }).kept, true, 'its parcel arrives');
+  const p = propertyKey(a, { address: '1 Example St, Los Angeles', parcel: '0000-000-001' });
+  assert.equal(propertyKey(p, { address: '1 Example St, Los Angeles', parcel: '0000000002' }).kept, false, 'another parcel');
+  assert.equal(propertyKey(p, { address: '1 Example St, Los Angeles' }).kept, false);
+  assert.equal(propertyKey(p, { address: '2 Example St, Los Angeles', parcel: '0000000001' }).kept, false, 'another address');
+  for (const none of [{}, { address: '' }, { address: '  , ', parcel: '' }]) assert.equal(propertyKey(null, none), null);
+  assert.equal(propertyKey(null, { address: '1 Example St' }).kept, false);
+});

@@ -1,0 +1,193 @@
+// "Your spaces" in the estimator, on two example homes (core/tests/fixtures/spaces-recorded.json): the lookup is
+// doubled, everything after it is real. Any request that is not doubled here is aborted and fails the run.
+// Run: node tests/your-spaces.e2e.mjs   (SPACES_SHOTS=<folder> also saves pictures)
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { launchBrowser } from './support/browser.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SHOTS = process.env.SPACES_SHOTS ?? null;
+const FX = JSON.parse(fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/spaces-recorded.json'), 'utf8'));
+const pick = "const FX = await fetch('/core/tests/fixtures/spaces-recorded.json').then((r) => r.json()); const pick = (t) => (/smallHouse|700 Example/.test(JSON.stringify(t)) ? 'smallHouse' : 'house');";
+const STUBS = {
+  '/core/property-identity.js': `export * from './property-identity.js?real'; ${pick} export async function resolveProperty(i) { return FX[pick(i)].identity; }`,
+  '/estimate/county-path.js': `import { createProfile } from '../core/profile.js'; export * from './county-path.js?real'; ${pick}
+    export async function runCountyPath(typed) { const f = FX[pick(typed)], p = createProfile(); return { kind: 'ok', pending: [], profile: { ...p, geometry: f.geometry, attributes: { ...p.attributes, ...f.attributes, ...(window.__change ?? {}), address: { value: f.address, tag: 'measured', source: 'test' } } } }; }`,
+};
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
+const server = http.createServer((req, res) => {
+  let file = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, 'index.html');
+  if (!file.startsWith(ROOT) || !fs.existsSync(file)) { res.writeHead(404); res.end('not found'); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const ORIGIN = `http://127.0.0.1:${server.address().port}`;
+const browser = await launchBrowser();
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+const failures = []; let passed = 0;
+async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { permits = [], change = null, permitStatus = 200, photo = false } = {}) {
+  const ctx = await browser.newContext({ viewport, spaces: true, identity: true }), page = await ctx.newPage(), bad = [], photos = [];
+  page.setDefaultTimeout(20000);
+  page.on('pageerror', (e) => bad.push(String(e)));
+  await ctx.route('**/*', (route) => {
+    const u = new URL(route.request().url());
+    if (u.origin === ORIGIN) return STUBS[u.pathname] && !u.search ? route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: STUBS[u.pathname] }) : route.continue();
+    if (u.protocol === 'data:') return route.continue();
+    const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+    if (u.hostname === 'data.lacity.org') return permitStatus === 200 ? json(permits) : route.fulfill({ status: permitStatus, headers: { 'access-control-allow-origin': '*' }, body: '' });
+    if (u.hostname === 'imagery.nationalmap.gov') { photos.push(u.href); if (photo) return route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PIXEL }); }
+    if (/imagery\.nationalmap\.gov|overpass|nominatim|lacounty\.gov/.test(u.hostname)) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
+    bad.push(`not doubled: ${u.href.slice(0, 160)}`);
+    return route.abort('failed');
+  });
+  if (change) await page.addInitScript((c) => { window.__change = c; }, change);
+  try { await fn(page, photos); assert.deepEqual(bad, []); passed++; console.log(`  ok   ${name}`); } catch (e) { failures.push(name); console.log(`  FAIL ${name}\n       ${String(e.stack).split('\n').slice(0, 6).join('\n       ')}`); if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'fail.png') }).catch(() => {}); } finally { await ctx.close(); }
+}
+const open = async (page, address, q = '') => { await page.goto(`${ORIGIN}/estimate/${q}`); await page.fill('#address', address); await page.click('#address-submit'); await page.waitForSelector('#property'); };
+const text = async (page, sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
+
+await scenario('address in, answer out: spaces, total, map and additions', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  assert.match(await text(page, '[data-space="rooms"]'), /2 spare bedrooms \$2,666/);
+  assert.match(await text(page, '[data-space="garage"]'), /\$565/);
+  assert.match(await text(page, '[data-space="yard"]'), /Price not available yet/);
+  assert.ok(await page.locator('.ys-map [data-map="garage"]').count() && await page.locator('.ys-map [data-map="adu"]').count());
+  assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Pays back/);
+  await page.locator('[data-space="rooms"] summary').click();
+  assert.match(await text(page, '[data-space="rooms"] details'), /HUD/);
+  assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
+  if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'recorded-house.png') });
+});
+await scenario('one tap changes the answer and keeps the focus', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  await page.click('#ys-live-no');
+  assert.match(await text(page, '#ys-total'), /\$4,565/);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'ys-live-no');
+  await page.click('#ys-use-garage-none');
+  assert.match(await text(page, '#ys-total'), /\$4,000/);
+  await page.click('#ys-live-yes'); await page.click('#ys-bedroomsUsed-up');
+  assert.match(await text(page, '[data-space="rooms"]'), /1 spare bedroom \$1,333/);
+  await page.click('#ys-has-garage');
+  assert.equal(await page.locator('[data-space="garage"]').count(), 0);
+});
+await scenario('a phone: no sideways scrolling, tappable controls; another address starts fresh', async (page) => {
+  await open(page, FX.smallHouse.address);
+  await page.waitForFunction(() => /\$2,666/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  const small = await page.evaluate(() => [...document.querySelectorAll('#your-spaces button')].filter((b) => { const r = b.getBoundingClientRect(); return r.height < 40 || r.width < 40; }).map((b) => b.id));
+  assert.deepEqual(small, []);
+}, { width: 390, height: 844 });
+const gone = { value: null, tag: 'unavailable' };
+await scenario('an assumption is tagged beside its number and one tap settles it', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-unconfirmed');
+  assert.match(await text(page, '[data-space="rooms"] .ys-money'), /bedrooms assumed/);
+  assert.match(await text(page, '[data-space="garage"] .ys-money'), /inferred/);
+  await page.click('#ys-yes-garage'); await page.click('#ys-bedrooms-up');
+  assert.equal(await page.locator('#ys-list .ys-tag').count(), 0);
+  assert.equal(await page.locator('#ys-unconfirmed').count(), 0);
+}, undefined, { change: { bedrooms: gone } });
+await scenario('commercial property: said plainly, no homes or rooms', async (page) => {
+  await open(page, FX.house.address);
+  assert.match(await text(page, '#ys-notice'), /commercial property\. EverySpace covers homes/);
+  assert.equal(await page.locator('[data-space], [data-add]').count(), 0);
+  await page.click('#ys-is-home');
+  await page.waitForSelector('[data-space="rooms"]');
+}, undefined, { change: { property_type: { value: 'commercial', tag: 'estimated', source: 'LA County Assessor' } } });
+await scenario('no kind of property on record: no numbers until one tap says it is a home', async (page) => {
+  await open(page, FX.house.address);
+  assert.match(await text(page, '#ys-notice'), /does not say this is a home/);
+  assert.doesNotMatch(await text(page, '#your-spaces'), /\$/);
+  await page.click('#ys-is-home');
+  assert.match(await text(page, '[data-space="rooms"]'), /bedrooms assumed/);
+  assert.equal(await page.locator('#ys-bedrooms-up').count(), 1);
+}, undefined, { change: { property_type: gone, bedrooms: gone, units: gone, use_code: gone } });
+await scenario('a big building: one home, no building total', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /\$2,550 a month for one home/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  assert.match(await text(page, '#ys-big'), /up to 4 homes\. This one has 28/);
+  assert.equal(await page.locator('[data-add]').count(), 0);
+}, undefined, { change: { property_type: { value: 'multi_family', tag: 'estimated', source: 'LA County Assessor' }, units: { value: 28, tag: 'measured', source: 'LA County Assessor' }, bedrooms: { value: 33, tag: 'measured', source: 'LA County Assessor' } } });
+await scenario('permits that cannot be read are said', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-permits');
+  assert.match(await text(page, '#ys-permits'), /Could not check permits/);
+  assert.match(await text(page, '[data-space="garage"]'), /could not check permits/);
+}, undefined, { permitStatus: 500 });
+await scenario('a permitted ADU is a home to rent', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('[data-space="guest_house"]');
+  assert.match(await text(page, '[data-space="guest_house"]'), /\$2,550/);
+  assert.equal(await page.locator('[data-space="garage"], [data-add="garage_home"], [data-add="adu"]').count(), 0);
+}, undefined, { permits: [{ permit_nbr: 'p', adu_changed: '1', issue_date: '2024-02-03T00:00:00.000', status_desc: 'CofO Issued', square_footage: '700', work_desc: 'NEW DETACHED ADU' }] });
+await scenario('an ADU permit that is only issued: said, and nothing else changes', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-adu-pending');
+  assert.match(await text(page, '#ys-adu-pending'), /ADU permit issued, not recorded as finished/);
+  assert.match(await text(page, '#ys-total'), /\$3,231/);
+  assert.equal(await page.locator('[data-space="guest_house"]').count(), 0);
+  assert.equal(await page.locator('[data-space="garage"]').count(), 1);
+}, undefined, { permits: [{ permit_nbr: 'p', adu_changed: '1', issue_date: '2024-02-03T00:00:00.000', status_desc: 'Issued', square_footage: '700', work_desc: 'CONVERT GARAGE TO ADU' }] });
+await scenario('a church with bedrooms on record is not a home', async (page) => {
+  await open(page, FX.house.address);
+  assert.match(await text(page, '#ys-notice'), /does not say this is a home/);
+  assert.equal(await page.locator('[data-space], [data-add], #ys-total').count(), 0);
+}, undefined, { change: { use_code: { value: '7100', tag: 'measured', source: 'LA County Assessor' }, property_type: gone, bedrooms: { value: 3, tag: 'measured', source: 'LA County Assessor' } } });
+const CHURCH = { use_code: { value: '7100', tag: 'measured', source: 'LA County Assessor' }, units: { value: 2, tag: 'measured', source: 'LA County Assessor' }, property_type: gone };
+const stillNotAHome = async (page) => {
+  await page.waitForSelector('#ys-notice', { state: 'attached' });
+  assert.match((await page.locator('#ys-notice').textContent()), /does not say this is a home/);
+  assert.equal(await page.locator('[data-space], [data-add], #ys-total').count(), 0);
+};
+await scenario('"the whole property" in the link does not make a church a home', async (page) => {
+  await page.goto(`${ORIGIN}/estimate/?parcel=lac-ain%3A0000000002&scope=whole#address=${encodeURIComponent(FX.house.address)}`);
+  await page.waitForSelector('#property'); await page.waitForTimeout(1500);
+  await stillNotAHome(page);
+  await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+  assert.equal(await page.locator('#scope-ask').count(), 0, 'the link did answer how much of it is theirs');
+  await page.click('#back-property'); await page.waitForSelector('#ys-notice');
+  await stillNotAHome(page);
+  await page.click('#ys-is-home'); await page.waitForSelector('[data-space="units"]');
+}, undefined, { change: CHURCH });
+await scenario('nor does the "whole property" button on the earnings page', async (page) => {
+  await open(page, FX.house.address); await stillNotAHome(page);
+  await page.click('#next-earn'); await page.click('#scope-whole'); await page.waitForTimeout(1500);
+  if (await page.locator('#back-property').isVisible()) await page.click('#back-property');
+  await page.waitForSelector('#ys-notice'); await stillNotAHome(page);
+}, undefined, { change: CHURCH });
+await scenario('two manual entries in a row: "It is a home" stays with its own address, and no address keeps no answer', async (page) => {
+  const manual = async (address) => {
+    if (!(await page.locator('#manual-start').isVisible())) await page.goto(`${ORIGIN}/estimate/`);
+    await page.fill('#address', address); await page.click('#manual-start'); await page.waitForSelector('#property');
+  };
+  const again = async (address) => { await page.evaluate((a) => { document.getElementById('address').value = a; document.getElementById('manual-start').click(); document.getElementById('manual-start').click(); }, address); await page.waitForTimeout(300); };
+  await manual('1 Example St, Los Angeles, CA 90012');
+  await page.click('#ys-is-home'); await page.waitForSelector('[data-space="rooms"]');
+  await again('2 Example St, Los Angeles, CA 90012');
+  assert.match(await page.locator('#ys-notice').textContent(), /does not say this is a home/);
+  await again('');
+  assert.equal(await page.locator('#your-spaces').isVisible(), false);
+  await again('1 Example St, Los Angeles, CA 90012');
+  assert.equal(await page.locator('#ys-notice').count(), 1, 'coming back asks again');
+});
+await scenario('the photo under the spaces is the lot map\'s own: one request, and it stays after a tap', async (page, photos) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('.ys-photo canvas');
+  await page.click('#ys-live-no');
+  assert.equal(await page.locator('.ys-photo canvas').count(), 1);
+  assert.equal(photos.length, 1);
+}, undefined, { photo: true });
+await scenario('?spaces=0 hides it', async (page) => {
+  await open(page, FX.house.address, '?spaces=0');
+  assert.equal(await page.locator('#your-spaces').isVisible(), false);
+});
+await browser.close(); server.close();
+console.log(`${passed} passed, ${failures.length} failed`);
+process.exit(failures.length ? 1 : 0);

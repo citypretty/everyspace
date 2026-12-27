@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './support/browser.mjs';
+import { launchBrowser, textBesidesSpaces } from './support/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/claude-0/-home-user/bbdf9db1-6a70-50d8-8c4a-2fe889e65e9c/scratchpad/ux';
@@ -174,7 +174,7 @@ await scenario('county path: screen < 2.5 s, building lines < 4 s, settled < 8 s
   assert.ok(settled < 8000, `settled after ${Math.round(settled)} ms`);
   assert.equal(await page.locator('.fact[data-key="pool_present"] [aria-pressed="true"]').count(), 0, 'no pool value without an answer');
   assert.equal(await page.locator('.fact[data-key="transit_distance_m"]').count(), 0, 'no transit line without an answer');
-  const t = await page.locator('main').innerText();
+  const t = await textBesidesSpaces(page);
   assert.doesNotMatch(t, /overpass|openstreetmap|fail|error|unavailable|not available|not found|warning/i, 'nothing said about the missing extras');
   const pv = await page.evaluate(() => window.__pv);
   checkProgress(pv, 'county');
@@ -201,7 +201,7 @@ await scenario('non-LA path (Chicago City Hall, county lookup + Overture, parcel
   assert.ok(settled < 8000, `settled after ${Math.round(settled)} ms`);
   assert.equal(await page.inputValue('#f-lot_area_sqft'), '', 'lot size still an empty input');
   assert.equal(await page.locator('.fact[data-key="lot_area_sqft"]').getAttribute('data-state'), 'empty');
-  const t = await page.locator('main').innerText();
+  const t = await textBesidesSpaces(page);
   assert.doesNotMatch(t, /fail|error|unavailable|not found/i, 'no failure words');
   assert.doesNotMatch(t, /overpass|photon|overture|nominatim|fcc|cook county/i, 'no service names above the footer');
   assert.match(await page.locator('#attribution').innerText(), /Overture Maps Foundation/);

@@ -196,6 +196,30 @@ const lotMap = initLotMap({ getProfile: () => S.profile, applyOwnerCorrections: 
 /** The read-only picture a condo owner sees in the same spot (estimate/context-map.js). */
 const ctxMap = initContextMap({ getProfile: () => S.profile, mount: document.getElementById('lot-map') });
 /** The "which unit is yours?" step: what the owner typed to filter, and the highlighted unit. */
+// "Your spaces": on unless ?spaces=0, and loaded only when on
+let yourSpaces = null;
+const spacesOn = switchOn(location.search, 'spaces');
+if (spacesOn) {
+  import('./your-spaces.js').then((m) => {
+    yourSpaces = m.initYourSpaces({
+      mount: document.getElementById('your-spaces'), fetch: lookupFetch,
+      getAddress: () => S.address,
+      isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
+      getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
+      getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
+    });
+    yourSpaces.update();
+  }, () => { /* the rest of the page still works */ });
+}
+/** A California address outside Los Angeles County: its point from the address search, only when it names the same house number and city. */
+async function placeOutsideLA(text) {
+  try {
+    const { photonAddress } = await import('../core/providers/photon-address.js');
+    const r = await photonAddress.suggest(text, { fetch: lookupFetch });
+    return (r.ok ? r.suggestions : []).find((s) => !CORE_PARCEL.addressMismatch(text, s.text) && !cityConflict(text, s.text)) ?? null;
+  } catch { return null; }
+}
+
 const unitUi = { q: '', active: -1 };
 // ---- owner questions (the guided card, estimate/questions.js) -- mount ----
 const Q = initQuestions({
@@ -290,6 +314,7 @@ async function lookup(extra = {}) {
     const input = pick ? { parcel: pick } : { address: typed.base, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(unit ? { unit } : {}), ...at };
     let id = await resolveProperty(input, { fetch: lookupFetch, now, timeoutMs: 8000 });
     if (run !== S.run) return;
+    if (spacesOn && !pick && !S.picked && id.status === 'outside_coverage' && !otherState(typed.base)) { S.picked = await placeOutsideLA(typed.base); if (run !== S.run) return; }
     // a match must be the parcel asked for: a handed-over or picked parcel number is never swapped for another one
     const wanted = pick ?? S.handParcel ?? null;
     if (id.status === 'matched' && wanted && id.property?.parcelId !== wanted) id = { ...id, status: 'needs_confirmation', code: 'inputs_disagree', reason: `The parcel opened (${id.property?.parcelId}) is not the parcel number given (${wanted}). Which property did you mean?`, candidates: [], candidateCount: 0, property: null };
@@ -305,7 +330,7 @@ async function lookup(extra = {}) {
     // another STATE: the nationwide lookup answers (its own geocoder, never the LA County locator; it names its county and says local
     // rules are not on file). A California address outside Los Angeles County stops here with the reason: the LA County locator would
     // otherwise find a same-named street inside the county (the baseline's Santa Ana defect)
-    else if (id.status === 'outside_coverage' && !pick && otherState(typed.base)) { S.identity = { ...id, fellBack: 'outside' }; }
+    else if (id.status === 'outside_coverage' && !pick && (otherState(typed.base) || (spacesOn && S.picked))) { S.identity = { ...id, fellBack: 'outside' }; }
     else {
       S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy'); progress.done();
       S.base = null; S.extra = {}; recompute();
@@ -638,6 +663,7 @@ function renderAll() {
   curView = S.profile ? viewNow().view : null;
   if (S.page === 'earn') renderEarn();
   else { renderLookup(); renderResults(); }
+  try { yourSpaces?.update(); } catch (e) { console.error('your spaces', e); }
   // one picture spot, two pictures: the adjustable lot for a house, building or land; the read-only building view for one unit in a building
   try { if (curView === 'condo') { lotMap.hide(); ctxMap.update(); } else { ctxMap.hide(); lotMap.update(); } } catch { /* the picture is optional */ }
   if (!target) return;

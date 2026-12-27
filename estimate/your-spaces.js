@@ -1,0 +1,207 @@
+// "Your spaces": address in, answer out. Draws the card from core/spaces.js: the lot with its spaces, what each makes a month, the best
+// set that can run together, and what to add. Not loaded with ?spaces=0. Answers live in memory and are dropped with the address.
+import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES } from '../core/spaces.js';
+import { zipRents } from '../core/providers/hud-safmr.js';
+import { laCityFacts } from '../core/providers/la-city-property.js';
+import { frameFor, frameProject, NAIP_BACKDROP } from './lot-map.js';
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
+const kUsd = (n) => (n >= 1000 ? `$${(Math.round(n / 100) / 10).toLocaleString('en-US')}k` : usd(n));
+const has = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
+const ringsOf = (g) => (g?.type === 'Polygon' ? [g.coordinates[0]] : g?.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : []);
+const linkHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'source'; } };
+
+/** The lot with 5 m around it: closer than the lot map's own frame. */
+function closeFrame(ring) {
+  const f = frameFor(ring), m = 10, b = f.bbox, bbox = [b[0] + m / f.kx, b[1] + m / f.ky, b[2] - m / f.kx, b[3] - m / f.ky];
+  return { bbox, aspect: ((bbox[2] - bbox[0]) * f.kx) / ((bbox[3] - bbox[1]) * f.ky) };
+}
+/** Where a label sits: the inside point of a ring (pixels) farthest from its sides. */
+export function labelPoint(ring) {
+  const xs = ring.map((p) => p[0]), ys = ring.map((p) => p[1]), x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0, h = Math.max(...ys) - y0, N = 16;
+  let best = [x0 + w / 2, y0 + h / 2], far = -1;
+  for (let i = 1; i < N; i++) for (let j = 1; j < N; j++) {
+    const x = x0 + (w * i) / N, y = y0 + (h * j) / N; let inside = false, d = Infinity;
+    for (let a = 0, b = ring.length - 1; a < ring.length; b = a++) {
+      const [ax, ay] = ring[a], [bx, by] = ring[b];
+      if ((ay > y) !== (by > y) && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) inside = !inside;
+      const L = (bx - ax) ** 2 + (by - ay) ** 2, t = L ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L)) : 0;
+      d = Math.min(d, Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)));
+    }
+    if (inside && d > far) { far = d; best = [x, y]; }
+  }
+  return best;
+}
+
+/** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean}} o isLoading: the property record is still arriving */
+export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false }) {
+  const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
+  let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null;
+
+  function forget() { key = null; answers = { ...ANSWERS, use: {} }; rents = null; city = null; cityKey = ''; open = new Set(); }
+  // a rent lookup that fails or cannot start ends as "no price", never as a wait without end
+  const waiting = () => Boolean(rents?.pending);
+  function load(profile) {
+    const at = profile.attributes, zip = getZip(), parcel = has(at.parcel_id) ? String(at.parcel_id.value) : '';
+    const next = propertyKey(key, { address: getAddress() || (has(at.address) ? at.address.value : ''), parcel });
+    if (!next?.kept) forget();
+    key = next;
+    if (!key) return;
+    const deps = { fetch: f, now: new Date().toISOString(), timeoutMs: 8000 };
+    if (zip && rents?.zip !== zip && rents?.asking !== zip) {
+      const mine = rents = { ok: false, asking: zip, pending: true };
+      const done = (r) => { if (rents === mine) { rents = r?.ok ? r : { ok: false, asking: zip, failed: true }; paint(true); } };
+      zipRents(zip, deps).then(done, () => done(null));
+    }
+    if (parcel && at.jurisdiction?.value?.city === 'Los Angeles' && cityKey !== parcel) {
+      cityKey = parcel;
+      const set = (c) => { if (cityKey === parcel) { city = c; paint(true); } };
+      laCityFacts({ apn: String(at.parcel_id.value) }, deps).then(set, () => set({ permitsFailed: true }));
+    }
+  }
+
+  const sourceHtml = (id, sources, basis = '') => (sources.length || basis ? `<details class="ys-src" data-ys-src="${esc(id)}"${open.has(id) ? ' open' : ''}><summary>Source</summary><ul>${sources.map((s) => `<li>${esc(s.text ?? s.publisher)} (<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(linkHost(s.url))}</a>)</li>`).join('')}${basis ? `<li>${esc(basis)}</li>` : ''}</ul></details>` : '');
+  const tagHtml = (t) => (t ? ` <span class="ys-tag">${esc(t)}</span>` : '');
+  const chip = (id, act, on, text) => `<button type="button" class="ys-chip" id="${esc(id)}" data-ys="${esc(act)}" aria-pressed="${on}">${esc(text)}</button>`;
+  const step = (id, label, n, min, max) => `<span class="ys-step"><span class="small">${esc(label)}</span><button type="button" id="ys-${id}-down" data-ys="${id}:${n - 1}" aria-label="Fewer: ${esc(label)}"${n <= min ? ' disabled' : ''}>−</button><output>${n}</output><button type="button" id="ys-${id}-up" data-ys="${id}:${n + 1}" aria-label="More: ${esc(label)}"${n >= max ? ' disabled' : ''}>+</button></span>`;
+
+  function spaceHtml(s, r) {
+    const one = s.id === 'one_home', pick = one ? null : r.best.picks[s.id], priced = s.uses.filter((u) => u.monthly > 0), off = !pick && !one;
+    const shown = pick ?? priced[0] ?? null;
+    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.length ? NO_PRICE : 'In use'}</span>`;
+    const waiting = s.uses.filter((u) => u.monthly === null).map((u) => (/^[A-Z]{2}/.test(u.label) ? u.label : u.label.toLowerCase()));
+    const note = s.onlyIfAway ? 'If you move out. Not in the total' : off && priced.length ? 'Not in the total' : '';
+    const chips = !s.onlyIfAway && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${usd(u.monthly)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
+    const guest = s.canBeGuest ? `<div class="ys-chips">${chip('ys-guest', `backBuilding:${answers.backBuilding === 'guest' ? 'garage' : 'guest'}`, answers.backBuilding === 'guest', 'It is a guest house')}</div>` : '';
+    const F = r.facts;
+    const steps = s.id === 'units' || s.id === 'one_home' ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms in each home', F.bedroomsEach, 0, 5)}</div>`
+      : !F.multi && (s.id === 'rooms' || (s.id === 'home' && !r.spaces.some((x) => x.id === 'rooms'))) ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms', F.bedrooms, 0, 9)}${F.liveHere ? step('bedroomsUsed', 'You use', Math.min(F.bedroomsUsed, F.bedrooms), 0, F.bedrooms) : ''}</div>` : '';
+    const right = /^inferred/.test(s.tag ?? '') && (s.id === 'garage' || s.id === 'driveway') ? `<div class="ys-chips">${chip(`ys-yes-${s.id}`, `${s.id}:true`, false, 'Yes, I have this')}${chip(`ys-no-${s.id}`, `${s.id}:false`, false, 'I do not')}</div>` : '';
+    return `<li class="ys-item${off ? ' is-off' : ''}" data-space="${esc(s.id)}"><div class="ys-row"><h3>${esc(s.label)}${shown ? '' : tagHtml(s.tag)}</h3>${money}</div>
+      <p class="small muted">${esc(s.detail)}${note ? `. ${esc(note)}` : ''}</p>${steps}${right}${chips}${guest}
+      ${waiting.length ? `<p class="small muted" style="margin-top:6px">${esc(NO_PRICE)}: ${esc(waiting.join(', '))}</p>` : ''}
+      ${sourceHtml(`s-${s.id}`, shown?.sources ?? [], s.basis)}</li>`;
+  }
+  const years = (p) => (p.low === p.high ? `about ${p.low.toFixed(1)} years` : p.high < 1 ? 'under a year' : `${p.low < 10 ? p.low.toFixed(1) : Math.round(p.low)} to ${p.high < 10 ? p.high.toFixed(1) : Math.round(p.high)} years`);
+  function addHtml(a, r) {
+    const inBest = r.withAdditions.ids.includes(a.id);
+    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)} +${usd(a.addedMonthly)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
+      <p class="small muted">${esc(a.detail)}</p>
+      <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : a.id === 'shed' ? 'Cost not available yet' : 'Cost not available here yet'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
+      ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${inBest ? '<p class="small muted">In the total with additions</p>' : ''}
+      ${sourceHtml(`a-${a.id}`, [...a.sources, ...(a.cost?.sources ?? [])])}</article>`;
+  }
+
+  function mapHtml(profile, r) {
+    const g = profile.geometry, ring = ringsOf(g?.parcel).flat();
+    if (ring.length < 3 || r.facts.condo) return '';
+    const fr = closeFrame(ring), W = 600, H = Math.round(W / fr.aspect), pr = frameProject(NAIP_BACKDROP.frame, fr.bbox, W, H);
+    const path = (geo) => ringsOf(geo).map((q) => `${q.map((p, i) => `${i ? 'L' : 'M'}${pr.toPx(p[0], p[1]).map((n) => n.toFixed(1)).join(' ')}`).join('')}Z`).join('');
+    const area = (id, geo, cls, name, money) => {
+      const ring = ringsOf(geo).sort((p, q) => q.length - p.length)[0].map((p) => pr.toPx(p[0], p[1])), [x, y] = labelPoint(ring).map((n) => n.toFixed(1));
+      shapes.push(`<path data-map="${esc(id)}" class="ys-area ${cls}" d="${path(geo)}"/>`);
+      return `<text x="${x}" y="${y}">${money ? `<tspan x="${x}" dy="-.55em">${esc(name)}</tspan><tspan x="${x}" dy="1.1em">${esc(money)}</tspan>` : esc(name)}</text>`;
+    };
+    const shapes = [];
+    const parts = [], short = { guest_house: 'Guest house', rooms: 'Rooms', home: 'Home', units: 'Homes', garage: r.spaces.find((s) => s.id === 'garage')?.label.startsWith('Back') ? 'Back building' : 'Garage', driveway: 'Parking', shed: 'Shed' };
+    for (const s of r.spaces) {
+      if (s.onlyIfAway && r.spaces.some((x) => x.id === 'rooms')) continue;
+      for (const w of s.where) { const p = r.best.picks[s.id]; parts.push(area(s.id, w, p ? '' : 'is-off', short[s.id] ?? s.label, p ? usd(p.monthly) : '')); }
+    }
+    const adu = r.additions.find((a) => a.id === 'adu');
+    if (adu?.where) parts.push(area('adu', adu.where, 'is-new', 'Add a home', adu.addedMonthly ? `+${usd(adu.addedMonthly)}` : ''));
+    const label = `Your lot from above: ${r.spaces.filter((s) => s.where.length).map((s) => s.label.toLowerCase()).join(', ')}`;
+    return `<div><div class="ys-map" style="aspect-ratio:${W}/${H}"><div class="ys-photo"></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}"><path class="ys-lot" d="${path(g.parcel)}"/>${shapes.join('')}${parts.join('')}</svg></div>
+      <p class="tiny muted" style="margin-top:4px">${esc(NAIP_BACKDROP.credit)}${adu?.where ? '. Dashed: room for a new home' : ''}</p></div>`;
+  }
+
+  // The photo is kept across redraws: first the small picture the lookup already has, then the lot map's own photo, copied from the page once
+  // it is there. No photo is asked for here, so a visit still makes one request for it.
+  let photo = null, photoKey = '';
+  const lotMap = document.getElementById('lot-map');
+  const over = (el, b, bbox) => { const w = bbox[2] - bbox[0], h = bbox[3] - bbox[1]; Object.assign(el.style, { left: `${((b[0] - bbox[0]) / w) * 100}%`, top: `${((bbox[3] - b[3]) / h) * 100}%`, width: `${((b[2] - b[0]) / w) * 100}%`, height: `${((b[3] - b[1]) / h) * 100}%` }); };
+  function copyLotPhoto() {
+    const im = lotMap?.querySelector('.lm-img'), bbox = photo?.bbox;
+    if (!bbox || photo.querySelector('canvas') || !im?.complete || !im.naturalWidth) return;
+    let b; try { b = new URL(im.src).searchParams.get('bbox').split(',').map(Number); } catch { return; }
+    if (b.length !== 4 || !b.every(Number.isFinite) || b[0] > bbox[0] || b[1] > bbox[1] || b[2] < bbox[2] || b[3] < bbox[3]) return; // another lot's photo
+    const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0);
+    over(c, b, bbox); photo.append(c);
+  }
+  lotMap?.addEventListener('load', copyLotPhoto, true);
+  function placePhoto(profile) {
+    const slot = mount.querySelector('.ys-photo'), ring = ringsOf(profile.geometry?.parcel).flat();
+    if (!slot || ring.length < 3) return;
+    const { bbox } = closeFrame(ring), small = profile.geometry.image, k = `${bbox}|${small?.url ?? ''}`;
+    if (k !== photoKey) {
+      photoKey = k; photo = document.createElement('div'); photo.className = 'ys-photo'; photo.bbox = bbox;
+      if (small?.url && small.bbox?.length === 4) {
+        const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.hidden = true; over(im, small.bbox, bbox);
+        im.addEventListener('load', () => { im.hidden = false; }); im.addEventListener('error', () => im.remove());
+        im.src = small.url; photo.append(im);
+      }
+    }
+    slot.replaceWith(photo);
+    copyLotPhoto();
+  }
+
+  function paint(force = false) {
+    const profile = getProfile();
+    if (profile) load(profile);
+    if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
+    const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers });
+    const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
+    const now = JSON.stringify([key, r, early, [...open]]);
+    if (!force && now === sig && !mount.hidden) return;
+    sig = now; last = r;
+    const F = r.facts, focus = mount.contains(document.activeElement) ? document.activeElement.id : null;
+    if (r.notice) {
+      mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>${early ? '<p id="ys-early" class="muted" style="margin-top:8px">Looking up the property record</p>' : `<p id="ys-notice" style="margin-top:8px">${esc(r.notice)}</p><div class="ys-chips">${chip('ys-is-home', 'isHome:true', false, 'It is a home')}</div>`}</section>`;
+      mount.hidden = false;
+      if (focus) document.getElementById('ys-is-home')?.focus({ preventScroll: true });
+      return;
+    }
+    if (F.units > MAX_HOMES) {
+      mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>
+        <p class="ys-total" id="ys-total" aria-live="polite">${r.perHome ? `${usd(r.perHome)} <small>a month for one home</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
+        <p class="small muted" id="ys-big">EverySpace covers homes and buildings of up to ${MAX_HOMES} homes. This one has ${F.units}${F.unitsAtLeast ? ' or more' : ''}, so only the rent of one home is shown.${rents?.failed ? ' <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p>
+        <ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul></section>`;
+      mount.hidden = false;
+      if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+      return;
+    }
+    const more = F.condo || F.land ? '' : `<p class="small" style="margin-top:14px" id="ys-also">Something missing or wrong? Tap to change it.</p><div class="ys-chips" role="group" aria-labelledby="ys-also">
+      ${[['garage', 'Garage', F.garage], ['driveway', 'Driveway', F.driveway], ['pool', 'Pool', F.pool], ['basement', 'Basement', answers.basement], ['attic', 'Attic', answers.attic]].map(([k, t, on]) => chip(`ys-has-${k}`, `${k}:${!on}`, on, t)).join('')}${F.kindKnown && answers.isHome !== true ? '' : chip('ys-is-home', 'isHome:false', true, 'It is a home')}</div>`;
+    const W = r.withAdditions;
+    mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>
+        <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
+        <p class="small muted">${r.best.total ? `The best mix you can rent at the same time${r.best.high > r.best.low ? `, ${usd(r.best.low)} to ${usd(r.best.high)}` : ''}. Before empty months, fees, upkeep and tax.${r.best.unconfirmed ? ' <strong id="ys-unconfirmed">Includes spaces marked assumed or inferred.</strong>' : ''}` : rents?.failed ? 'Rents did not load. <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p></div>
+        <div class="ys-seg" role="group" aria-label="Do you live here?"><button type="button" id="ys-live-yes" data-ys="liveHere:true" aria-pressed="${F.liveHere}">I live here</button><button type="button" id="ys-live-no" data-ys="liveHere:false" aria-pressed="${!F.liveHere}">I don't</button></div></div>
+      <div class="ys-cols">${mapHtml(profile, r)}<div><ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul>${more}</div></div>
+      ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}
+      ${F.permitsFailed ? '<p class="small muted" id="ys-permits" style="margin-top:10px">Could not check permits. <button type="button" class="ys-chip" id="ys-permits-retry" data-ys="permits:1">Try again</button></p>' : ''}
+      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}.</p>` : ''}
+        <p class="small muted">Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;
+    placePhoto(profile);
+    mount.hidden = false;
+    if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+  }
+
+  mount.addEventListener('click', (ev) => {
+    const b = ev.target.closest?.('[data-ys]');
+    if (!b || !last) return;
+    const [k, a, c] = b.dataset.ys.split(':');
+    if (k === 'retry') rents = null;
+    else if (k === 'permits') { city = null; cityKey = ''; }
+    else if (k === 'use') { const use = { ...answers.use }; if (b.getAttribute('aria-pressed') === 'true') delete use[a]; else use[a] = c; answers = { ...answers, use }; }
+    else if (k === 'bedrooms' || k === 'bedroomsUsed') answers = { ...answers, [k]: Number(a) };
+    else if (k === 'backBuilding') answers = { ...answers, backBuilding: a };
+    else answers = { ...answers, [k]: a === 'true' };
+    paint(true);
+  });
+  mount.addEventListener('toggle', (ev) => { const id = ev.target.dataset?.ysSrc; if (id) { if (ev.target.open) open.add(id); else open.delete(id); } }, true);
+  const hot = (ev, on) => { const id = ev.target.closest?.('[data-space],[data-add]'); if (id) mount.querySelectorAll(`.ys-area[data-map="${id.dataset.space ?? id.dataset.add}"]`).forEach((p) => p.classList.toggle('is-hot', on)); };
+  mount.addEventListener('pointerover', (ev) => hot(ev, true)); mount.addEventListener('pointerout', (ev) => hot(ev, false));
+  return { update: () => paint() };
+}

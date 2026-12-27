@@ -1,0 +1,21 @@
+// @ts-check
+// HUD Small Area Fair Market Rents by ZIP, dollars a month for 0 to 4 bedrooms. Los Angeles metro: the FY2027 table kept in this repository
+// (core/data/hud-safmr-la.js). Anywhere else in the US: HUD's own public map layer (FY2026), asked once per ZIP. US government work.
+import { HUD_SAFMR_LA } from '../data/hud-safmr-la.js';
+import { callJson, qs, fail } from './util.js';
+
+export const HUD_LAYER_URL = 'https://services.arcgis.com/VTyQ9soqVukalItT/arcgis/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1';
+
+/** @param {string} zip @param {any} deps @returns {Promise<any>} {ok, zip, byBeds:number[5], source, url} */
+export async function zipRents(zip, deps) {
+  const z = String(zip ?? '').slice(0, 5);
+  if (!/^\d{5}$/.test(z)) return fail('no ZIP code', 'bad_query');
+  const row = /** @type {Record<string,string>} */ (HUD_SAFMR_LA.rows)[z];
+  if (row) return { ok: true, zip: z, byBeds: row.split(' ').map(Number), source: `${HUD_SAFMR_LA.dataset}, ZIP ${z}`, url: HUD_SAFMR_LA.sourceUrl };
+  const r = await callJson(`${HUD_LAYER_URL}/query?` + qs({ where: `ID='${z}'`, outFields: 'ID,SAFMR_0BR,SAFMR_1BR,SAFMR_2BR,SAFMR_3BR,SAFMR_4BR', returnGeometry: 'false', f: 'json' }), deps);
+  if (!r.ok) return r;
+  const a = r.json?.features?.[0]?.attributes;
+  const byBeds = [0, 1, 2, 3, 4].map((n) => Number(a?.[`SAFMR_${n}BR`]));
+  if (!a || !byBeds.every((v) => Number.isFinite(v) && v > 0)) return fail(`HUD has no rent for ZIP ${z}`, 'no_match');
+  return { ok: true, zip: z, byBeds, source: `HUD Small Area Fair Market Rents FY2026, ZIP ${z}`, url: HUD_LAYER_URL };
+}

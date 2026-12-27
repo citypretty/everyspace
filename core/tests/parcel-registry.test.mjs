@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PARCEL_SERVICES } from '../data/parcel-services.js';
+import { PARCEL_SERVICES, COUNTY_HOME_FACTS, COUNTY_HOME_FACTS_ON } from '../data/parcel-services.js';
 import { servicesFor, ringsToGeoJSON } from '../parcel.js';
 import { createParcelRegistryProvider, parcelRegistry, selectServices, queryService, fieldsFromService, UNVERIFIED_TIMEOUT_MS } from '../providers/parcel-registry.js';
 import { createRegistry, covers } from '../providers/registry.js';
@@ -235,4 +235,17 @@ test('bad input; deterministic; no mutation of frozen services, query or deps', 
   const run = () => prov(svcs).lookup(q, deepFreeze({ now: NOW, fetch: router([['county.example', () => answer([feature({ PIN: 'D' })])]]) }));
   const [a, b] = [await run(), await run()];
   assert.deepEqual(a, b);
+});
+
+test('San Diego and Orange counties: the home facts are off, and read rightly if they are ever allowed', () => {
+  assert.equal(COUNTY_HOME_FACTS_ON, false);
+  for (const id of Object.keys(COUNTY_HOME_FACTS)) assert.deepEqual(Object.keys(find(id).fields), ['apn', 'address'], id);
+  const on = (id) => ({ ...find(id), fields: { ...find(id).fields, ...COUNTY_HOME_FACTS[id].fields } });
+  const box = { type: 'Polygon', coordinates: [[[-117.1, 32.7], [-117.0998, 32.7], [-117.0998, 32.7002], [-117.1, 32.7002], [-117.1, 32.7]]] }, ctx = { at: NOW, idConf: 1, method: 'test' };
+  const sd = (code, units = 1) => fieldsFromService(on('san-diego-sangis'), { apn: '1', nucleus_use_cd: code, unitqty: units, bedrooms: '003' }, box, ctx);
+  for (const [code, want] of [['110', 'single_family'], ['115', 'single_family'], ['120', 'multi_family'], ['130', 'multi_family'], ['150', 'multi_family'], ['171', 'condo'], ['210', 'commercial'], ['430', 'commercial'], ['100', 'land']]) assert.equal(sd(code).property_type.value, want, code);
+  for (const code of ['710', '760', '850', '610', '091', '000', '']) assert.equal(sd(code).property_type.value, null, `${code}: not said to be a home`);
+  assert.deepEqual([sd('130', 3).units.value, sd('110', 0).units.value, sd('110').beds.value], [3, null, null], 'bedrooms are not released to the public, so not read');
+  const oc = (beds) => fieldsFromService(on('orange-county-gis'), { ASSESSMENT_NO: '1', NBR_BEDROOMS: beds, YEAR_BUILT: '1950' }, box, ctx);
+  assert.deepEqual([oc(4).beds.value, oc(4).year_built.value, oc(0).beds.value, oc(4).property_type.value], [4, 1950, null, null]);
 });

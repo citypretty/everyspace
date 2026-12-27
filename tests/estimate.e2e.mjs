@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser, tabKey } from './support/browser.mjs';
+import { launchBrowser, tabKey, textBesidesSpaces } from './support/browser.mjs';
 import { resolveAddress, BROWSER_GEOCODERS } from '../core/parcel.js';
 import { applyOwnerCorrection } from '../core/profile.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
@@ -204,7 +204,7 @@ const FORBIDDEN = /failed|error|unavailable|not available|not found|warning|over
 /** Visible text of the page body minus the collapsed sources disclosure and the footer. */
 const ownerText = (page) => page.evaluate(() => {
   const main = document.querySelector('main').cloneNode(true);
-  main.querySelectorAll('details.sources').forEach((d) => d.remove());
+  main.querySelectorAll('details.sources, #your-spaces').forEach((d) => d.remove());
   main.style.position = 'absolute'; main.style.left = '-99999px'; document.body.append(main);
   const t = main.innerText; main.remove(); return t;
 });
@@ -275,7 +275,7 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   assert.match(await text(page, '#status'), /Here is your property\./);
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   // page 1 carries no earnings content at all
-  assert.equal((await page.locator('#view-property').innerText()).includes('$'), false, 'no dollar figure on page 1');
+  assert.equal((await textBesidesSpaces(page, '#view-property')).includes('$'), false, 'no dollar figure on page 1 outside Your spaces');
   assert.equal(await page.locator('#view-property [data-opp-card], #view-property .scen, #view-property #plan-note, #view-property #combo-selected').count(), 0);
   await toEarn(page);
   await openAll(page);
@@ -1195,7 +1195,7 @@ await scenario('non-LA address: county lookup + Overture fill footprint, roof an
   assert.equal(await page.inputValue('#f-lot_area_sqft'), '', 'lot size: simply an empty input');
   assert.equal(await page.locator(row('lot_area_sqft')).getAttribute('data-state'), 'empty');
   for (const k of ['front_yard_sqft', 'back_yard_sqft']) assert.equal(await page.inputValue(`#f-${k}`), '', `${k}: no street reference, so no front is guessed`);
-  assert.doesNotMatch(await text(page, 'main'), FAILURE_WORDS);
+  assert.doesNotMatch(await textBesidesSpaces(page), FAILURE_WORDS);
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   assert.equal(await page.getAttribute('#f-lot_area_sqft', 'placeholder'), 'Add', 'the owner can type the lot size');
   assert.match(await text(page, '#attribution'), /Overture Maps Foundation/);
@@ -1292,8 +1292,8 @@ await scenario('two pages: Next is disabled before a property, page 1 has no mon
   await settled(page);
   assert.equal(await page.locator('#next-earn').isEnabled(), true, 'enabled once the list is on screen');
   assert.equal(await text(page, '#next-earn'), 'Next: see what it could earn');
-  const p1 = await page.locator('main').innerText();
-  assert.equal(p1.includes('$'), false, 'no dollar figure anywhere on page 1');
+  const p1 = await textBesidesSpaces(page);
+  assert.equal(p1.includes('$'), false, 'no dollar figure on page 1 outside Your spaces');
   assert.doesNotMatch(p1, /planning estimates|best combination|conservative|baseline|optimistic|ways your property could earn/i);
   assert.equal(await page.locator('main h1').count(), 1);
   const r = await coreProfile(VENICE);

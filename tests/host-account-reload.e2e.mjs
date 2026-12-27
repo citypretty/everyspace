@@ -23,11 +23,12 @@ function standIn() {
     },
   });
   const db = { a: account('a', 'Alice'), b: account('b', 'Bruno') };
-  const holds = [], fails = new Set(); let current = db[localStorage.getItem(LOGIN)] ?? null, listener = null, made = 0;
+  const saved = (k) => JSON.stringify({ user: { id: `u-${k}` } }), savedAs = (t) => { const v = JSON.parse(t ?? 'null'); return v && !v.offline ? v.user.id.slice(2) : null; };
+  const holds = [], fails = new Set(); let current = db[savedAs(localStorage.getItem(LOGIN))] ?? null, listener = null, made = 0;
   const session = () => (current ? { user: current.user, access_token: 't' } : null);
-  const emit = (event, k) => { current = k ? db[k] : null; if (k) localStorage.setItem(LOGIN, k); else localStorage.removeItem(LOGIN); listener(event, session()); };
+  const emit = (event, k) => { current = k ? db[k] : null; if (k) localStorage.setItem(LOGIN, saved(k)); else localStorage.removeItem(LOGIN); listener(event, session()); };
   window.__t = {
-    db, fails, emit, signOut: 'ok',
+    db, fails, emit, signOut: 'ok', staleSignOut: () => listener('SIGNED_OUT', null),
     hold: (what) => { let go; const gate = new Promise((r) => { go = r; }); holds.push({ what, gate, go, hit: false }); return holds.length - 1; },
     hit: (i) => holds[i].hit, release: (i) => holds[i]?.go(), // after a reload the old request no longer exists
   };
@@ -56,7 +57,7 @@ function standIn() {
     };
     return b;
   };
-  window.supabase = { createClient: () => ({
+  window.supabase = { createClient: (url, key, options) => ({
     from: query, rpc: async () => ({ data: null, error: null }),
     auth: {
       storageKey: LOGIN,
@@ -65,6 +66,8 @@ function standIn() {
       async signUp({ email }) { emit('SIGNED_IN', email[0]); return { data: { session: session() }, error: null }; },
       async signInWithPassword({ email }) { emit('SIGNED_IN', email[0]); return { error: null }; },
       async signOut() {
+        // the real library removes whatever login is saved by the time its turn comes, without looking whose it is
+        if (window.__t.signOut === 'late') { await new Promise((r) => { window.__t.goLate = r; }); (options?.auth?.storage ?? localStorage).removeItem(LOGIN); return { error: null }; }
         if (window.__t.signOut === 'hang') return new Promise(() => {});
         if (window.__t.signOut === 'reject') throw new Error('sign-out rejected');
         if (window.__t.signOut === 'error') return { error: { message: 'sign-out failed' } };
@@ -112,7 +115,7 @@ async function scenario(name, fn) {
     // presses Sign out, and says yes when asked about unsaved work
     signOut: async () => { await h.page.click('[data-act=signout]'); const yes = h.page.locator('dialog[open] [data-act=signoutnow]'); if (await yes.count()) await yes.click(); await h.page.waitForSelector('#authForm'); },
     // the account ends (or another one's login takes its place, as an email link does) while no page is open
-    whileClosed: async (login) => { await page.goto(`${URL_.replace('host/index.html', 'package.json')}`); await page.evaluate((k) => { if (k) localStorage.setItem('standin-login', k); else localStorage.removeItem('standin-login'); }, login); await page.goto(URL_); },
+    whileClosed: async (login) => { await page.goto(`${URL_.replace('host/index.html', 'package.json')}`); await page.evaluate((k) => { if (k) localStorage.setItem('standin-login', k.startsWith('{') ? k : JSON.stringify({ user: { id: `u-${k}` } })); else localStorage.removeItem('standin-login'); }, login); await page.goto(URL_); },
     text: () => page.evaluate(() => document.body.innerText),
     loaded: (who) => page.waitForFunction((w) => typeof S !== 'undefined' && S.ready && S.profile?.full_name === w, who),
     hold: (what) => page.evaluate((w) => __t.hold(w), what),
@@ -307,7 +310,7 @@ await scenario('(control) the same account opening the page again keeps its idea
 });
 
 await scenario('a saved login that could not be renewed (offline): drafts wait for the same account, and go before another one sees anything', async (h) => {
-  const offline = JSON.stringify({ user: { id: 'u-a' } }); // still saved, but the library gives no session
+  const offline = JSON.stringify({ user: { id: 'u-a' }, offline: true }); // still saved, but the library gives no session
   await h.open(); await h.signIn('a', 'Alice'); await h.keep();
   await h.page.evaluate(() => { sessionStorage.setItem('everyspace.pendingPlace', JSON.stringify({ address: '99 Private Way' })); });
   await h.whileClosed(offline); await h.page.waitForSelector('#authForm');
@@ -325,7 +328,7 @@ await scenario('signing out with a listing draft kept only in this browser asks 
     if (stay === 'button') await h.page.click('dialog[open] [data-act=close]'); else await h.page.keyboard.press('Escape');
     await h.page.waitForTimeout(200);
     assert.equal(await h.page.locator('dialog[open]').count(), 0); assert.equal(await h.reloaded(), false);
-    assert.deepEqual(await h.page.evaluate(() => [S.user?.id, localStorage.getItem('standin-login'), localStorage.getItem('everyspace.listing.s-a')]), ['u-a', 'a', DRAFT['everyspace.listing.s-a']]);
+    assert.deepEqual(await h.page.evaluate(() => [S.user?.id, localStorage.getItem('standin-login'), localStorage.getItem('everyspace.listing.s-a')]), ['u-a', '{"user":{"id":"u-a"}}', DRAFT['everyspace.listing.s-a']]);
   }
   await h.page.click('[data-act=signout]'); await h.page.click('dialog[open] [data-act=signoutnow]'); await h.page.waitForSelector('#authForm');
   assert.deepEqual(await h.stored(), []);
@@ -365,8 +368,29 @@ await scenario('a page brought back by Back after the account changed elsewhere 
   const back = () => h.page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })); });
   await h.open(); await h.signIn('a', 'Alice'); await back(); await h.page.waitForTimeout(400);
   assert.equal(await h.reloaded(), false, 'same account');
-  await h.page.evaluate(() => { localStorage.setItem('standin-login', 'b'); localStorage.setItem('everyspace.owner', 'u-b'); });
+  await h.page.evaluate(() => { localStorage.setItem('standin-login', '{"user":{"id":"u-b"}}'); localStorage.setItem('everyspace.owner', 'u-b'); });
   await back(); await h.loaded('Bruno'); await h.none('Alice', 'after Back');
+});
+
+await scenario("a tab slow to leave does not erase the login and drafts of the account signed in meanwhile in another tab", async (h) => {
+  await h.open(); await h.signIn('a', 'Alice'); await h.keep();
+  let go; const gate = new Promise((r) => { go = r; });
+  await h.page.route(/host\/index\.html/, async (route) => { await gate; await route.continue(); }); // the reload stalls
+  await h.page.evaluate(() => { __t.signOut = 'late'; endSession(); });
+  assert.deepEqual(await h.stored(), []);
+  const other = await h.page.context().newPage(); await other.goto(URL_); await other.waitForSelector('#authForm');
+  await other.fill('#authForm input[name=email]', 'b@example.test'); await other.fill('#authForm input[name=password]', 'stand-in-only'); await other.click('#authForm button[type=submit]');
+  await other.waitForFunction(() => S.ready && S.profile?.full_name === 'Bruno');
+  await other.evaluate(() => { window.__sameDocument = true; localStorage.setItem('everyspace.listing.s-b', '{"headline":"Bruno draft"}'); });
+  const kept = () => other.evaluate(() => ['standin-login', 'everyspace.owner', 'everyspace.listing.s-b'].map((k) => localStorage.getItem(k)));
+  const all = ['{"user":{"id":"u-b"}}', 'u-b', '{"headline":"Bruno draft"}'];
+  await h.page.evaluate(() => __t.goLate()); await h.page.waitForTimeout(200);
+  assert.deepEqual(await kept(), all, "after the library's late sign-out");
+  await other.evaluate(() => __t.staleSignOut()); await other.waitForTimeout(300);
+  assert.deepEqual(await other.evaluate(() => [window.__sameDocument, S.user?.id]), [true, 'u-b'], 'a late "signed out" does not end the new account');
+  go(); await h.loaded('Bruno');
+  assert.deepEqual(await kept(), all, 'after the slow tab has gone');
+  await h.none('Alice', 'in the slow tab');
 });
 
 await browser.close(); server.close();

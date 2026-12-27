@@ -482,7 +482,20 @@ const LOCAL_BACKEND = (() => {
 })();
 const SUPABASE_URL = LOCAL_BACKEND ?? 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
 const ANON_KEY = LOCAL_BACKEND ? 'local-anon-key' : 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImhuemN3ZnZ4cGZzeWpwYmViZXZwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ3OTc1OTQsImV4cCI6MjExMDM3MzU5NH0.1f_cTQkLdy4_yph68M-AcTNhbEfmPtMotia-zZPoDCE';
-const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY) : null; // null when the sign-in library could not load
+// Where the sign-in library keeps the login. Once this page is leaving an account (departed), it can touch only that account's login:
+// the library's own late removals and renewals do not check whose login is there, and another tab may have signed someone else in.
+let departed = null;
+const userIdIn = (text) => { try { return JSON.parse(text)?.user?.id ?? null; } catch { return null; } };
+const loginStore = (() => {
+  try { localStorage.getItem('everyspace.owner'); } catch { return null; }
+  const theirs = (text) => departed !== null && userIdIn(text) !== departed;
+  return {
+    getItem: (k) => { const v = localStorage.getItem(k); return theirs(v) ? null : v; },
+    setItem: (k, v) => { if (departed === null || theirs(v)) localStorage.setItem(k, v); },
+    removeItem: (k) => { if (!theirs(localStorage.getItem(k))) localStorage.removeItem(k); },
+  };
+})();
+const sb = window.supabase ? window.supabase.createClient(SUPABASE_URL, ANON_KEY, loginStore ? { auth: { storage: loginStore } } : undefined) : null; // null when the sign-in library could not load
 // Where email links (confirm, reset) send the host back: this same page, never another origin or path.
 const pageUrl = () => (location.origin && location.origin !== 'null' ? location.origin + location.pathname : location.href.split(/[?#]/)[0]);
 // Email links go to the canonical site (host/auth-urls.js): account confirmations to the console, password resets to host/reset/.
@@ -826,22 +839,25 @@ function endSession() { leave(SESSION_ENDED, false, true); }
 const ACCOUNT_KEYS = /^everyspace\.(owner|ideas|about|phototags|pendingPlace|listing\..*)$/;
 const OWNER_KEY = 'everyspace.owner'; // the user id (nothing else) of the account the kept things belong to
 const NOTICE_KEY = 'everyspace.notice'; // one fixed sentence for the sign-in screen after the reload; never account data
-function forgetAccount(session) { // session: also the saved login itself, when the sign-in library could not be relied on to drop it
+// id: only while what is kept here is still that account's (another tab may have signed someone else in since). session: also that
+// account's saved login itself, when the sign-in library could not be relied on to drop it.
+function forgetAccount(id = null, session = false) {
+  const owner = readOwner(), login = session && loginKept(id);
   for (const area of ['localStorage', 'sessionStorage']) {
-    try { const st = window[area]; for (const k of Object.keys(st)) if (ACCOUNT_KEYS.test(k) || (session && k.startsWith(sb.auth.storageKey))) st.removeItem(k); } catch { /* storage off */ }
+    try { const st = window[area]; for (const k of Object.keys(st)) if ((ACCOUNT_KEYS.test(k) && (area === 'sessionStorage' || !id || !owner || owner === id)) || (login && k.startsWith(sb.auth.storageKey))) st.removeItem(k); } catch { /* storage off */ }
   }
 }
 const readOwner = () => { try { return localStorage.getItem(OWNER_KEY); } catch { return null; } };
 const saveOwner = (id) => { try { localStorage.setItem(OWNER_KEY, id); } catch { /* storage off */ } };
-// The saved login of this account is still here although the sign-in library gave no session: it could not reach the server to renew it.
-const loginKept = (id) => { try { return JSON.parse(localStorage.getItem(sb.auth.storageKey))?.user?.id === id; } catch { return false; } };
+// Is the login saved in this browser this account's?
+const loginKept = (id) => { try { return Boolean(id) && userIdIn(localStorage.getItem(sb.auth.storageKey)) === id; } catch { return false; } };
 // Before anything is drawn for a session on a page that shows no account yet: what an account that ended (or was replaced) while no page
 // was open left behind is removed. With no owner on file, a waiting estimate is the visitor's own and stays.
 function settleOwner(id) {
   const owner = readOwner();
   if (!owner) return;
   if (owner === id) { S.pending ??= readPending(); return; } // set aside below while the login could not be renewed
-  if (id || !loginKept(owner)) forgetAccount();
+  if (id || !loginKept(owner)) forgetAccount(); // no session but the login still saved: the server could not be reached to renew it
   S.pending = null;
 }
 // Work that signing out would delete: listing details and photos kept only in this browser, and anything typed or ticked but not saved.
@@ -867,13 +883,14 @@ async function signOutNow() {
 function leave(text = null, ok = false, dropSession = false) {
   if (leaving) return;
   leaving = true;
+  const id = departed = S.user?.id ?? null, tellLibrary = dropSession && loginKept(id);
   document.querySelector('.toast')?.remove();
   dlg().innerHTML = ''; if (dlg().open) dlg().close();
   $('#app').innerHTML = `${authHeader}<div class="wrap auth"><div class="card"><p class="muted" role="status">Signing out…</p></div></div>`;
-  forgetAccount(dropSession);
-  window.addEventListener('pagehide', () => forgetAccount(dropSession)); // again for anything a late answer wrote before the page went
+  forgetAccount(id, dropSession);
+  window.addEventListener('pagehide', () => forgetAccount(id, dropSession)); // again for anything a late answer wrote before the page went
   try { if (text) sessionStorage.setItem(NOTICE_KEY, JSON.stringify({ text, ok })); } catch { /* storage off */ }
-  if (dropSession) { try { sb.auth.signOut({ scope: 'local' })?.catch(() => {}); } catch { /* the saved login is already gone */ } }
+  if (tellLibrary) { try { sb.auth.signOut({ scope: 'local' })?.catch(() => {}); } catch { /* the saved login is already gone */ } }
   location.replace(location.pathname + (LISTED_PRICES ? '?listed=insideairbnb' : ''));
 }
 
@@ -3009,6 +3026,7 @@ function start() {
   if (hp.get('error_code') === 'otp_expired') S.authMode = 'reset';
   sb.auth.onAuthStateChange((event, session) => {
     const was = S.user?.id;
+    if (!leaving && !session && loginKept(was)) return; // a late "signed out" from a tab that left another account: this login is still here
     // Another account, or none, where one was shown. With none and no sign-out pressed, the server ended it (expired or revoked).
     if (leaving || (was && session?.user?.id !== was)) { leave(session || S.signingOut ? null : SESSION_ENDED); return; }
     if (!was) settleOwner(session?.user?.id ?? null);

@@ -10,6 +10,23 @@ import { stripUnit } from '../parcel.js';
 const BASE = 'https://public.gis.lacounty.gov/public/rest/services/CAMS_Locator/GeocodeServer';
 const MIN_SCORE = 85;
 
+/** The matcher writes "…, Los Angeles, CA, 90001"; shown as "…, Los Angeles, CA 90001". @param {string} a */
+export const tidyMatch = (a) => a.trim().replace(/\s+/g, ' ').replace(/,\s*(\d{5}(?:-\d{4})?)$/, ' $1');
+
+/**
+ * Every house-numbered address the locator offers for one line of text (its single-line mode, which needs no commas), best first, no
+ * repeats. Nothing is chosen here: the caller compares each with what was typed, or shows them as suggestions.
+ * @param {string} line @param {any} deps
+ * @returns {Promise<{ok:true, addresses:string[]}|{ok:false, reason:string, code:string}>}
+ */
+export async function addressesFor(line, deps) {
+  const r = await callJson(`${BASE}/findAddressCandidates?` + qs({ 'Single Line Input': line.slice(0, 200), outSR: '4326', maxLocations: '20', f: 'json' }), deps);
+  if (!r.ok) return fail(r.reason, r.code);
+  if (!Array.isArray(r.json?.candidates)) return fail('malformed response', 'malformed_json');
+  const good = r.json.candidates.filter((c) => (num(c?.score) ?? 0) >= MIN_SCORE && /^\d/.test(text(c?.address) ?? '')).sort((a, b) => b.score - a.score);
+  return { ok: true, addresses: [...new Set(good.map((c) => tidyMatch(c.address).slice(0, 200)))] };
+}
+
 /** @type {import('./types.js').AddressProvider} */
 export const laCamsAddress = {
   id: 'la-cams-address', label: 'LA County CAMS locator', kind: 'address', needsKey: false, role: 'primary', priority: 10, verified: true,

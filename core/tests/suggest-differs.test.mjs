@@ -19,6 +19,14 @@ test('the typed address, still being typed, is not labelled', () => {
   assert.deepEqual(suggestionDiffers('33', '3300 Example Ave'), [], 'too little typed to tell');
 });
 
+test('the same without commas: the city still being typed is not labelled; another city is', () => {
+  const S = '3300 Example Ave, Los Angeles, CA 90001';
+  for (const t of ['3300 Example Ave L', '3300 Example Ave Lo', '3300 Example Ave Los Ang', '3300 Example Ave Los Angeles', '3300 Example Ave Los Angeles C', '3300 Example Ave Los Angeles Calif', '3300 Example Ave Los Angeles CA 90001', '3300 Example Ave LA']) assert.deepEqual(suggestionDiffers(t, S), [], t);
+  assert.deepEqual(suggestionDiffers('3300 Example Ave La', '3300 Example Ave, La Mirada, CA 90638'), []);
+  assert.deepEqual(suggestionDiffers('3300 Example Ave Otherton', S), ['city']);
+  assert.deepEqual(suggestionDiffers('3300 Example Ave Los Angeles CA 90002', S), ['ZIP']);
+});
+
 test('only a complete place is checked: a five-digit ZIP, or a city followed by a state or another comma', () => {
   assert.deepEqual(completePlace('3300 Example Ave, Otherton, CA'), { zip: null, city: 'OTHERTON' });
   assert.deepEqual(completePlace('3300 Example Ave, Otherton, CA 92704'), { zip: '92704', city: null });

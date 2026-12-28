@@ -173,6 +173,9 @@ export function fieldsFromParcel(a, boundary, ctx) {
     const said = isBuilding ? describedUnits(a) : null;
     f.units = sourced(imp.units.value, meta(CONFIDENCE.assessor, { method: 'Units1..5 summed', ...many(imp.units, 'Units1..5'),
       ...(said !== null && said !== imp.units.value ? { note: `${imp.units.records > 1 ? `Sum of ${imp.units.records} improvement records (Units1..5). ` : ''}The use description says ${said} units but the unit counts add up to ${imp.units.value}; the recorded counts are used.` } : {}) }));
+  } else if (isBuilding && describedUnits(a) !== null) {
+    // no count in the unit columns, but the record's own use description names one ("Two Units")
+    f.units = sourced(describedUnits(a), meta(CONFIDENCE.assessor, { method: 'UseDescription (Units1..5 empty)', note: `The assessor's use description says "${text(a.UseDescription)}"; the unit columns are empty.` }));
   } else f.units = none('assessor records no unit count (Units1..5 empty or 0)');
   const useCode = text(a.UseCode);
   f.use_code = useCode ? sourced(useCode, meta(CONFIDENCE.assessor, { note: [text(a.UseType), text(a.UseDescription)].filter(Boolean).join(' / ') || undefined })) : none('the layer returned no use code');

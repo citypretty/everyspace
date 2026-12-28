@@ -20,8 +20,8 @@
 //      and the final result are made by the same code.
 //
 // PROGRESSIVE USE (chosen: a callback, not an async iterator): `ctx.onPartial(profileSoFar, {stage})` is called after the address and
-// jurisdiction are known ('address'), after the records group ('records') and after the footprint group ('footprints'), and a last time
-// with the final result ('final', deeply equal to the returned value). Calls are in order, never overlap and never throw into the
+// jurisdiction are known ('address'), after the records group ('records') and after the footprint group ('footprints'), when only the aerial
+// photo is still to come ('measured'), and a last time with the final result ('final', deeply equal to the returned value). Calls are in order, never overlap and never throw into the
 // builder. A partial has the same shape as the final profile; fields that have not arrived yet are 'unavailable' ("still loading").
 // Running with or without onPartial gives an identical result.
 
@@ -811,9 +811,9 @@ export async function buildPropertyProfile(query, ctx) {
     if (!aerialProviders.length) { S.aerialDone = true; return; }
     const lotBox = (/** @type {any} */ g) => { const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates; let w = Infinity, so = Infinity, e = -Infinity, n = -Infinity; for (const r of polys) for (const c of r[0]) { w = Math.min(w, c[0]); e = Math.max(e, c[0]); so = Math.min(so, c[1]); n = Math.max(n, c[1]); } return [w, so, e, n]; };
     const inside = (/** @type {number[]} */ a, /** @type {number[]} */ b) => a[0] >= b[0] && a[1] >= b[1] && a[2] <= b[2] && a[3] <= b[3];
-    const aTimeout = ctx.aerialTimeoutMs ?? 8000;
+    const aTimeout = ctx.aerialTimeoutMs ?? Math.min(8000, ctx.timeoutMs ?? 8000); // the photo service is slower than the rest: a caller may give it its own limit
     for (const p of aerialProviders) {
-      const ask = (/** @type {any} */ qq) => safe(() => p.lookup(qq, { ...deps(p.id), timeoutMs: Math.min(aTimeout, ctx.timeoutMs ?? aTimeout), ...(ctx.decodeImage ? { decodeImage: ctx.decodeImage } : {}) }));
+      const ask = (/** @type {any} */ qq) => safe(() => p.lookup(qq, { ...deps(p.id), timeoutMs: aTimeout, ...(ctx.decodeImage ? { decodeImage: ctx.decodeImage } : {}) }));
       // 1. around the point, at once (in parallel with records, footprints and streets)
       let r = point ? await ask({ lat: point.lat, lng: point.lng, radiusM: AERIAL_RADIUS_M }) : null;
       // 2. once the parcel is known: again by the lot's own box if the first photo does not cover it (or there was no point)
@@ -834,7 +834,10 @@ export async function buildPropertyProfile(query, ctx) {
     mark('overpass-transit', osm.ok ? 'used' : 'failed', osm.ok ? undefined : osm.reason);
   })();
 
-  await Promise.all([recTask, fpTask, streetTask, transitTask, aerialTask].map((t) => t.catch(() => {})));
+  // everything but the photo is in: said at once, so no page has to wait for the slowest service to show the yard
+  await Promise.all([recTask, fpTask, streetTask, transitTask].map((t) => t.catch(() => {})));
+  if (!S.aerialDone) emit('measured');
+  await aerialTask.catch(() => {});
   await chain;
   const result = await assemble('final');
   if (onPartial) { try { onPartial(result, { stage: 'final' }); } catch { /* ignore */ } }

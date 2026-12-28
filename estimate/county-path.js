@@ -39,6 +39,12 @@ export const REQUEST_TIMEOUT_MS = 5000;
 export const COUNTY_MAIN_MS = 7000;
 /** Building outlines that have not arrived this long after the records are dropped silently. */
 export const BUILDINGS_MAX_MS = 6000;
+/**
+ * The aerial photo reading (driveway, paving, planting) is a part of its own that nothing waits for: the photo service took 8 to 15 s in the
+ * audit of 28 Dec 2026. Each photo request may take PHOTO_REQUEST_MS; the part is dropped PHOTO_MAX_MS after the records.
+ */
+export const PHOTO_REQUEST_MS = 20000;
+export const PHOTO_MAX_MS = 25000;
 /** Overpass: hard cap for the optional extras, and the delay before the second mirror is also asked. */
 export const EXTRAS_CAP_MS = 6000;
 export const MIRROR_STAGGER_MS = 1500;
@@ -86,7 +92,8 @@ function arcgisError(buf) {
 /**
  * A fetch that shares one network request between every caller asking for the same thing (same method, URL and body)
  * for the rest of the page session, in memory only. A failed or non-OK answer, or an ArcGIS error body, is forgotten so a later try asks again.
- * Each caller keeps its own abort signal (its own timeout); the shared request itself stops after `hardMs`.
+ * Each caller keeps its own abort signal (its own timeout); the shared request itself stops after `hardMs`, or after the
+ * `maxMs` its first caller asks for when that is longer (the slow photo service).
  * @param {(url:string, init?:any)=>Promise<any>} base
  */
 export function sessionFetch(base, { hardMs = 15000 } = {}) {
@@ -100,8 +107,8 @@ export function sessionFetch(base, { hardMs = 15000 } = {}) {
     let p = cache.get(key);
     if (!p) {
       const ctl = new AbortController();
-      const t = setTimeout(() => ctl.abort(), hardMs);
-      const { signal: _ignored, ...rest } = init;
+      const { signal: _ignored, maxMs = 0, ...rest } = init;
+      const t = setTimeout(() => ctl.abort(), Math.max(hardMs, Number(maxMs) || 0));
       p = Promise.resolve().then(() => base(url, { ...rest, signal: ctl.signal }))
         .then(async (res) => ({ ok: Boolean(res?.ok), status: res?.status ?? 0, body: await res.arrayBuffer(), headers: res.headers ? [...res.headers] : [] }))
         .finally(() => clearTimeout(t));
@@ -305,6 +312,16 @@ export function countyProfile(pj, now) {
   return profile;
 }
 
+/**
+ * The photo part: the finished result once the photo has been read, or null when there is no photo or nothing new. `shownP` is the result
+ * already handed to the page. It starts only after that one is in, so a page never gets the older of the two last.
+ * @param {Promise<any>} shownP @param {Promise<any>} finalP @param {(pj:any)=>any} asPart @param {any} ctx
+ */
+function photoPart(shownP, finalP, asPart, ctx) {
+  const got = within(finalP, ctx.photoMs ?? PHOTO_MAX_MS, null);
+  return Promise.all([shownP, got]).then(([shown, full]) => (full && full !== shown && full.geometry?.image ? asPart(full) : null)).catch(() => null);
+}
+
 /** The lookup query with the owner's answers (unit, what they own, roof type) on it. A bare address stays a bare string when there are none. */
 const withOpts = (q, opts) => (opts && Object.keys(opts).length ? { ...(typeof q === 'string' ? { address: q } : q), ...opts } : q);
 
@@ -362,7 +379,7 @@ export async function runCountyPath(typed, ctx) {
   // request is made once), so the records-only pass returns as soon as the parcel is in and the full pass continues to
   // the building outlines.
   stage('records');
-  const pctx = (reg) => ({ registry: reg, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs });
+  const pctx = (reg) => ({ registry: reg, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs, aerialTimeoutMs: PHOTO_REQUEST_MS });
   // a parcel number handed over with the address (?parcel=): the assessor opens exactly that parcel (core/providers/la-assessor.js)
   const qo = R ? { ...(ctx.queryOpts ?? {}), apn: R.parcelId } : ctx.parcel ? { ...(ctx.queryOpts ?? {}), apn: ctx.parcel } : ctx.queryOpts;
   // the whole of a condominium complex: the rules city comes from one of its own unit records (they share the lot and the city); no key
@@ -371,8 +388,11 @@ export async function runCountyPath(typed, ctx) {
   const rulesOnly = (/** @type {any} */ p, /** @type {any} */ pj) => withRulesJurisdiction(p, { rulesFrom: ctx.rulesFrom ?? null, record: ctx.rulesDisagree ? null : pj?.details?.parcel?.raw ?? null, now: ctx.now });
   const asProfile = (pj) => (R ? withIdentity(countyProfile(pj, ctx.now), R, ctx.now) : rulesOnly(countyProfile(pj, ctx.now), pj));
   const pRecords = buildPropertyProfile(withOpts(query, qo), pctx(recordsOnly(registry)));
-  const pFull = buildPropertyProfile(withOpts(query, qo), pctx(registry));
-  pFull.catch(() => {});
+  // the outlines and the yard are handed over as soon as they are measured ('measured'); the photo follows on its own
+  /** @type {(pj:any)=>void} */ let onMeasured = () => {};
+  const measuredP = new Promise((res) => { onMeasured = res; });
+  const pFull = buildPropertyProfile(withOpts(query, qo), { ...pctx(registry), onPartial: (r, { stage: st }) => { if (st === 'measured') onMeasured(r); } });
+  pFull.then(onMeasured, () => onMeasured(null));
   const pj = await within(pRecords, mainLeft(), null);
   if (!pj) return giveUp('the county lookup took too long');
   const ask = unitRequest(pj);
@@ -391,8 +411,11 @@ export async function runCountyPath(typed, ctx) {
 
   stage('buildings');
   const buildingKeys = BUILDING_KEYS.filter((k) => !(profile.attributes[k] && profile.attributes[k].value !== null));
-  const buildingsDone = within(pFull.then((full) => ({ profile: asProfile(full), geometry: full?.geometry ?? null })), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null)
+  const asPart = (full) => ({ profile: asProfile(full), geometry: full?.geometry ?? null });
+  const shownP = within(measuredP, ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
+  const buildingsDone = within(shownP.then((full) => (full ? asPart(full) : null)), (ctx.buildingsMs ?? BUILDINGS_MAX_MS) + 50, null)
     .then((v) => { if (!v) stopAll.abort(); return v; });
+  const photoDone = photoPart(shownP, pFull, asPart, ctx).then((v) => { stopAll.abort(); return v; });
   const extrasDone = point
     ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx,
       askMap: () => overpassCapped(point, { buildingRadiusM: lotRadius(point, boundary) }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) })
@@ -402,7 +425,7 @@ export async function runCountyPath(typed, ctx) {
     kind: 'ok', profile, summary: `used ${COUNTY_SOURCE}`,
     // the assessor's own situs address of the parcel opened (checked against the typed address when a parcel number was handed over)
     parcelSitus: pj.details?.parcel?.situs ?? null,
-    pending: [{ keys: buildingKeys, part: 'buildings', promise: buildingsDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }],
+    pending: [{ keys: buildingKeys, part: 'buildings', promise: buildingsDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }, { keys: [], part: 'photo', promise: photoDone }],
   };
 }
 
@@ -437,12 +460,12 @@ async function runNationwide(typed, ctx, env) {
   const gate = () => { let ok; const p = new Promise((r) => { ok = r; }); return [p, ok]; };
   const [firstP, onFirst] = gate(), [buildingsP, onBuildings] = gate(), [finalP, onFinal] = gate();
   const registry = createBrowserRegistry({ tryUnverifiedParcelServices: true });
-  const build = buildPropertyProfile(query, { registry, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs, countyCache: ctx.countyCache ?? new Map(),
+  const build = buildPropertyProfile(query, { registry, fetch: f, now: ctx.now, keys: {}, splitYard: browserSplitYard(splitYard), timeoutMs, aerialTimeoutMs: PHOTO_REQUEST_MS, countyCache: ctx.countyCache ?? new Map(),
     onPartial: (r, { stage: st }) => {
       if (st === 'address') stage('records'); else if (st === 'records') stage('buildings');
       onFirst(r);
-      if (st === 'footprints' || st === 'final') onBuildings(r);
-      if (st === 'final') onFinal(r);
+      if (st !== 'address' && st !== 'records') onBuildings(r);
+      if (st === 'measured' || st === 'final') onFinal(r); // all but the photo is in
     } });
   build.then((r) => { onFirst(r); onBuildings(r); onFinal(r); }, () => { onFirst(null); onBuildings(null); onFinal(null); });
   const first = await within(firstP, mainLeft(), null);
@@ -456,6 +479,7 @@ async function runNationwide(typed, ctx, env) {
   const asProfile = (pj) => (pj ? { profile: withRulesJurisdiction(countyProfile(pj, ctx.now), { record: pj.details?.parcel?.raw ?? null, now: ctx.now }), geometry: pj.geometry ?? null } : null); // geometry: the measured outlines, for the satellite view
   const buildingsDone = within(buildingsP.then(asProfile), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
+  const photoDone = photoPart(within(finalP, ctx.lotMs ?? LOT_MAX_MS, null), build, asProfile, ctx).then((v) => { stopAll.abort(); return v; });
   const recordsP = within(finalP, ctx.lotMs ?? LOT_MAX_MS, null).then((pj) => ({ profile: pj ? countyProfile(pj, ctx.now) : profile, boundary: pj?.details?.parcel_boundary ?? null }));
   const extrasDone = mapExtras({ point, state: first.details?.county?.state ?? profile.attributes.jurisdiction?.value?.state, recordsP, ctx,
     askMap: () => overpassCapped(point, { buildingRadiusM: 60 }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) })
@@ -463,7 +487,7 @@ async function runNationwide(typed, ctx, env) {
   return {
     kind: 'ok', profile, summary: `used ${NATIONAL_SOURCE}`,
     parcelSitus: first.details?.parcel?.situs ?? null,
-    pending: [{ keys: unfilled(NATIONAL_BUILDING_KEYS), part: 'buildings', promise: buildingsDone }, { keys: unfilled(NATIONAL_LOT_KEYS), part: 'lot', promise: lotDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }],
+    pending: [{ keys: unfilled(NATIONAL_BUILDING_KEYS), part: 'buildings', promise: buildingsDone }, { keys: unfilled(NATIONAL_LOT_KEYS), part: 'lot', promise: lotDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }, { keys: [], part: 'photo', promise: photoDone }],
   };
 }
 

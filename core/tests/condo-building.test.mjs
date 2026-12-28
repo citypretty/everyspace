@@ -100,14 +100,14 @@ test('classification from LA use codes: condo code, unit counts, vacant, and the
   assert.equal(classifyPropertyType({ useCode: '1100', useType: 'Commercial' }, la), 'commercial');
 });
 
-test('the assessor provider tags property_type as estimated and says why; units are the recorded count or unavailable', async () => {
+test('the assessor provider tags property_type as estimated and says why; units are the recorded count, else the number the use description names', async () => {
   const run = async (file) => (await laAssessor.lookup({ address: '8800 Fixture Way, Los Angeles, CA' }, { fetch: async () => json(fx(file)), now: NOW })).fields;
   const apt = await run('synthetic-assessor-apartments.json');
   assert.equal(apt.property_type.value, 'multi_family'); assert.equal(apt.property_type.tag, 'estimated'); assert.match(apt.property_type.method, /more than one dwelling unit/);
   assert.equal(apt.units.value, 8); assert.equal(apt.units.tag, 'measured'); assert.match(apt.house_sqft.note, /Building total/);
   assert.equal(apt.complex_unit_count.tag, 'unavailable'); assert.equal(apt.unit_label.tag, 'unavailable');
   const two = await run('synthetic-assessor-apartments-nocount.json');
-  assert.equal(two.property_type.value, 'multi_family'); assert.equal(two.units.value, null); assert.equal(two.units.tag, 'unavailable'); assert.match(two.units.note, /no unit count/);
+  assert.equal(two.property_type.value, 'multi_family'); assert.equal(two.units.value, 2); assert.equal(two.units.tag, 'measured'); assert.match(two.units.note, /use description says "Two Units"/);
   const three = await run('synthetic-assessor-threeunits.json');
   assert.equal(three.units.value, 2, 'Units1..5 summed (1 + 1 + 0)'); assert.match(three.units.note, /says 3 units but the unit counts add up to 2/);
   assert.equal(classifyRecord(fx('synthetic-assessor-condo-single.json').features[0].attributes).basis, 'use code');

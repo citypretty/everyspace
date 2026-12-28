@@ -74,6 +74,8 @@ const PAN_TAP_PX = 8; // a press that travels further than this moves the photo;
 const PAN_STEP = 0.25; // one press of a "See more" button moves the view a quarter of the picture
 const PAN_END_MSG = 'That is as far as the photo goes.';
 const PHOTO_WAIT_MSG = 'Getting more of the photo…';
+/** the first photo, while it loads (nothing waits for it) and when it did not load, or has not after FIRST_PHOTO_MS (it is still shown if it comes later) */
+const FIRST_WAIT_MSG = 'Loading the photo…', FIRST_NONE_MSG = 'Photo not available right now', FIRST_PHOTO_MS = 30000;
 const PHOTO_NONE_MSG = 'This part of the photo did not load. The outlines still work here.';
 const KIND_KEYS = ['garage_present', 'garage_area_sqft', 'adu_present', 'adu_area_sqft'];
 const SLIVER_SQFT = 100;
@@ -616,12 +618,12 @@ export function initLotMap(opts) {
     const first = D.img; // the first photo's own element: a wider photo fetched after a move takes its place (see morePhoto)
     first.addEventListener('load', () => {
       if (!M || D.img !== first) return;
-      M.imgState = 'ok'; D.img.hidden = false; showCredit();
+      M.imgState = 'ok'; D.img.hidden = false; showCredit(); applyView();
       if (opts.requirePhoto) { mount.hidden = false; layout(); paint(true); afterRender(); }
     });
     first.addEventListener('error', () => {
       if (!M || D.img !== first) return;
-      M.imgState = 'none'; D.img.hidden = true; D.img.removeAttribute('src'); D.credit.hidden = true;
+      M.imgState = 'none'; D.img.hidden = true; D.img.removeAttribute('src'); D.credit.hidden = true; applyView();
       if (opts.requirePhoto) hide();
     });
     if (typeof ResizeObserver === 'function') { layoutObs?.disconnect(); layoutObs = new ResizeObserver(() => { if (M && !D.body.hidden && D.stage.clientWidth && Math.abs(D.stage.clientWidth - (M.stageW ?? 0)) > 1) { layout(); paint(true); } }); layoutObs.observe(D.stage); }
@@ -721,7 +723,9 @@ export function initLotMap(opts) {
     D.img.style.transform = `translate(${(M.Wd / 2 - (v.cx - r.x) * v.sc).toFixed(2)}px, ${(M.Hd / 2 - (v.cy - r.y) * v.sc).toFixed(2)}px) scale(${v.sc})`;
     D.frame.dataset.zoom = (v.sc / restView().sc).toFixed(2); D.frame.dataset.view = `${v.cx.toFixed(3)},${v.cy.toFixed(3)},${v.sc.toFixed(5)}`;
     D.frame.dataset.moved = M.edit?.at ? '1' : '';
-    const said = (M.wide === 'loading' || M.wide === 'none') && !viewCovered() ? (M.wide === 'loading' ? PHOTO_WAIT_MSG : PHOTO_NONE_MSG) : '';
+    const said = (M.wide === 'loading' || M.wide === 'none') && !viewCovered() ? (M.wide === 'loading' ? PHOTO_WAIT_MSG : PHOTO_NONE_MSG)
+      : M.imgState === 'none' || (M.imgState === 'loading' && M.photoLate) ? FIRST_NONE_MSG : M.imgState === 'loading' ? FIRST_WAIT_MSG : '';
+    D.frame.dataset.photo = M.imgState;
     if (D.photoNote.textContent !== said) D.photoNote.textContent = said;
   }
   // ----- moving the photo (only while an area is edited) --------------------------------------------------------
@@ -1795,6 +1799,9 @@ export function initLotMap(opts) {
     if (!M || M.imgState !== 'idle') return;
     M.imgState = 'loading';
     D.img.src = photoRequest(M.frame.bbox);
+    const m = M;
+    setTimeout(() => { if (M === m && M.imgState === 'loading') { M.photoLate = true; applyView(); } }, FIRST_PHOTO_MS);
+    applyView();
   }
   /**
    * The photo was moved and the view came to rest. If it now shows ground outside the photo, ask once for a photo of the whole reach (and of

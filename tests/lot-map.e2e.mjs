@@ -1748,7 +1748,7 @@ await scenario('no photo at all: the photo still moves, the line says this part 
     await open(page); await mapReady(page); await settled(page);
     await page.waitForFunction(() => { const i = document.querySelector('#lot-map .lm-img'); return i && i.hidden && !i.getAttribute('src'); });
     await edit(page, 'lot');
-    assert.equal(await noteText(page), '', 'nothing is said until the photo is moved off the first box');
+    assert.equal(await noteText(page), 'Photo not available right now', 'the missing photo is said in plain words before anything is moved');
     const n0 = rec.photo.length;
     for (let i = 0; i < 8 && rec.photo.length === n0; i++) { await page.click('#lm-pan-up'); await settleView(page); await page.waitForTimeout(60); }
     await page.waitForFunction(() => /did not load/.test(document.querySelector('#lot-map .lm-photonote').textContent));

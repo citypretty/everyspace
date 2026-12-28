@@ -14,6 +14,9 @@ const has = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && 
 const ringsOf = (g) => (g?.type === 'Polygon' ? [g.coordinates[0]] : g?.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : []);
 const linkHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'source'; } };
 
+/** A photo that has not come after this long is said to be unavailable (it still shows if it comes later). */
+const PHOTO_LATE_MS = 30000;
+
 /** The lot with 5 m around it: closer than the lot map's own frame. */
 function closeFrame(ring) {
   const f = frameFor(ring), m = 10, b = f.bbox, bbox = [b[0] + m / f.kx, b[1] + m / f.ky, b[2] - m / f.kx, b[3] - m / f.ky];
@@ -128,6 +131,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (pad) parts.push(area('parking', pad.where, 'is-new', 'Add parking', pad.addedMonthly ? gain(pad) : ''));
     const label = `Your lot from above: ${r.spaces.filter((s) => s.where.length).map((s) => s.label.toLowerCase()).join(', ')}`;
     return `<div><div class="ys-map" style="aspect-ratio:${W}/${H}"><div class="ys-photo"></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}"><path class="ys-lot" d="${path(g.parcel)}"/>${shapes.join('')}${parts.join('')}</svg></div>
+      <p class="small muted ys-photonote" role="status"></p>
       <p class="tiny muted" style="margin-top:4px">${esc(NAIP_BACKDROP.credit)}${adu?.where ? '. Dashed: room for a new home' : pad ? '. Dashed: room for parking' : ''}</p></div>`;
   }
 
@@ -144,21 +148,34 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0);
     over(c, b, bbox); photo.append(c);
   }
-  lotMap?.addEventListener('load', copyLotPhoto, true);
+  /** The line under the map: the photo is on its way, or did not come. Empty once a picture is there; a late one still takes its place. */
+  function photoSays() {
+    const line = mount.querySelector('.ys-photonote');
+    if (!line || !photo) return;
+    const there = photo.querySelector('canvas, img:not([hidden])');
+    line.textContent = there ? '' : photo.late || lotMap?.querySelector('.lm-frame')?.dataset.photo === 'none' ? 'Photo not available right now' : 'Loading the photo…';
+  }
+  lotMap?.addEventListener('load', () => { copyLotPhoto(); photoSays(); }, true);
+  lotMap?.addEventListener('error', () => setTimeout(photoSays, 0), true); // after the lot map has noted it
   function placePhoto(profile) {
     const slot = mount.querySelector('.ys-photo'), ring = ringsOf(profile.geometry?.parcel).flat();
     if (!slot || ring.length < 3) return;
-    const { bbox } = closeFrame(ring), small = profile.geometry.image, k = `${bbox}|${small?.url ?? ''}`;
+    const { bbox } = closeFrame(ring), small = profile.geometry.image, k = String(bbox);
     if (k !== photoKey) {
       photoKey = k; photo = document.createElement('div'); photo.className = 'ys-photo'; photo.bbox = bbox;
-      if (small?.url && small.bbox?.length === 4) {
-        const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.hidden = true; over(im, small.bbox, bbox);
-        im.addEventListener('load', () => { im.hidden = false; }); im.addEventListener('error', () => im.remove());
-        im.src = small.url; photo.append(im);
-      }
+      const mine = photo;
+      setTimeout(() => { mine.late = true; if (photo === mine) photoSays(); }, PHOTO_LATE_MS);
     }
     slot.replaceWith(photo);
     copyLotPhoto();
+    // the small picture comes with a later part of the lookup; not needed once the lot map's own is there
+    if (small?.url && small.bbox?.length === 4 && photo.small !== small.url && !photo.querySelector('canvas')) {
+      photo.small = small.url;
+      const im = new Image(); im.alt = ''; im.referrerPolicy = 'no-referrer'; im.hidden = true; over(im, small.bbox, bbox);
+      im.addEventListener('load', () => { im.hidden = false; photoSays(); }); im.addEventListener('error', () => im.remove());
+      im.src = small.url; photo.prepend(im);
+    }
+    photoSays();
   }
 
   function paint(force = false) {

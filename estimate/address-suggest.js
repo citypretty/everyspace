@@ -13,6 +13,7 @@
 
 import { parseUnit, withUnit, sameAddress } from './unit-adapter.js';
 import { parseTyped } from '../core/property-identity.js';
+import { tidyMatch } from '../core/providers/la-cams-address.js';
 
 /**
  * How a suggestion differs from what was typed (baseline rerun D2): the house number, the street, its direction or type, the city or
@@ -36,8 +37,11 @@ export function suggestionDiffers(typed, suggestion) {
   if (!streetOk || (T.suffix && tw.length !== sw.length)) d.push('street');
   else if (T.suffix && S.suffix && T.suffix !== S.suffix) d.push('street type');
   if (T.dir && S.dir && T.dir !== S.dir) d.push('direction');
-  const lastPart = raw.split(',').length - 1;
-  if (T.city && S.city && !(lastPart === 1 && !T.state && !T.zip ? S.city.startsWith(T.city) : S.city === T.city)) d.push('city');
+  // the place is still being typed until a state or a ZIP follows it (with or without a comma before it): compared as the start of the city, or
+  // of "city California"; "la" can be Los Angeles or the start of La Mirada
+  const unfinished = raw.split(',').length <= 2 && !T.state && !T.zip;
+  const cityOk = S.city === T.city || (unfinished && (S.city?.startsWith(T.city ?? '') || `${S.city} CALIFORNIA`.startsWith(T.city ?? '') || (/\bla$/i.test(raw) && S.city?.startsWith('LA '))));
+  if (T.city && S.city && !cityOk) d.push('city');
   if (T.state && S.state && T.state !== S.state) d.push('state');
   if (T.zip && S.zip && T.zip !== S.zip) d.push('ZIP');
   return d;
@@ -97,9 +101,6 @@ export function streetPart(suggestion) {
   return m ? m[1].replace(/\s+/g, ' ') : null;
 }
 const houseNumber = (s) => String(s ?? '').trim().split(/\s+/)[0].toLowerCase();
-/** The matcher writes "…, Los Angeles, CA, 91356"; shown as "…, Los Angeles, CA 91356". */
-const tidyMatch = (a) => a.trim().replace(/\s+/g, ' ').replace(/,\s*(\d{5}(?:-\d{4})?)$/, ' $1');
-
 /**
  * The real addresses among the matcher's candidates for one street address: same house number, score at or above the cutoff,
  * best first, no repeats. Pure (exported for tests).

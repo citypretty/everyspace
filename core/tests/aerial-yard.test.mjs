@@ -230,6 +230,12 @@ test('naip-aerial: newest 60 cm flight, one search + one image request, native s
   assert.deepEqual(flightsFrom(stacJson([0, 0, 1, 1]), [0, 0, 1, 1]).map((f) => f.key), ['2024', '2022'], 'the 1 m item is dropped, newest first');
 });
 
+test('naip-aerial: its requests tell the shared fetch how long they may take', async () => {
+  const w = naipWorld(), asked = [];
+  await naipAerial.lookup({ parcel: rect(0, 0, 50, 100) }, { fetch: (u, i) => { asked.push(i.maxMs); return w.fetch(u); }, now: NOW, timeoutMs: 20000 });
+  assert.deepEqual(asked, [20000, 20000]);
+});
+
 test('naip-aerial failure modes: 404, decode error, CORS-blocked (thrown), timeout, too large; USGS fallback only with a decoder', async () => {
   const q = { parcel: rect(0, 0, 50, 100) };
   const nf = await naipAerial.lookup(q, { fetch: naipWorld({ item: () => res(404, 'no') }).fetch, now: NOW });
@@ -358,6 +364,18 @@ test('measureFromGeometry(builder geometry) reproduces the builder exactly; a mo
   const fe = measureFromGeometry({ parcel: L50, buildings: [{ polygon: H50, main: true }], frontEdge: { coordinates: [P(0, 0), P(50, 0)] } }, { now: NOW });
   assert.equal(fe.front_yard_sqft, 1000);
   assert.ok(measureFromGeometry({ parcel: L50, buildings: [H50] }, { now: NOW }).reasons.some((r) => /no street reference/.test(r)));
+});
+
+test('builder: a slow photo holds nothing back: everything measured is handed over first, then the same with the photo', async () => {
+  const got = [], t0 = Date.now();
+  const ctx = (o) => ({ registry: registry({ a: 400 }), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard, onPartial: (r, i) => got.push({ stage: i.stage, at: Date.now() - t0, r }), ...o });
+  const pj = await buildPropertyProfile(Q, ctx({ timeoutMs: 5000 }));
+  assert.deepEqual([got.length, got[0].stage, got[3].stage, got[4].stage], [5, 'address', 'measured', 'final']); // records and footprints land together here, in either order
+  const m = got[3];
+  assert.ok(m.at < 300, `measured after ${m.at} ms`);
+  assert.equal(m.r.fields.front_yard_sqft.value, pj.fields.front_yard_sqft.value);
+  assert.equal(m.r.geometry.image ?? null, null); assert.equal(m.r.fields.green_area_sqft?.value ?? null, null);
+  assert.ok(pj.fields.green_area_sqft.value > 0);
 });
 
 test('builder: roads and the photo run in parallel with records and footprints (total ~ the slowest); a failed photo leaves its facts empty', async () => {

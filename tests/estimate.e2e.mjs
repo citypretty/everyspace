@@ -200,7 +200,7 @@ const row = (key) => `.fact[data-key="${key}"]`;
 const OUTCOME = '#facts, #confirm-yes, #cand-none';
 async function typeFact(page, key, value) { await page.fill(`#f-${key}`, String(value)); await page.press(`#f-${key}`, 'Enter'); }
 const edited = (page, key) => page.waitForSelector(`${row(key)}[data-state="edited"]`);
-const FORBIDDEN = /failed|error|unavailable|not available|not found|warning|overpass|nominatim|lariac|cams|assessor/i;
+const FORBIDDEN = /failed|error|unavailable|(?<!Photo )not available|not found|warning|overpass|nominatim|lariac|cams|(?<!From the county )assessor/i; // two lines are allowed: "Photo not available right now" and "From the county assessor record"
 /** Visible text of the page body minus the collapsed sources disclosure and the footer. */
 const ownerText = (page) => page.evaluate(() => {
   const main = document.querySelector('main').cloneNode(true);

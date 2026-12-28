@@ -2,7 +2,7 @@
 // and its own earnings glue (the same steps as compute() in estimate/app.js, with the default goal), returned as a
 // small, stable result. Nothing is measured, estimated or priced here: every number comes from the lookup or from /core.
 // No DOM, no storage. The only global used is `fetch`, and only when `deps.fetch` is not given.
-import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile } from './county-path.js';
+import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile, BUILDINGS_MAX_MS } from './county-path.js';
 import { createProfile } from '../core/profile.js';
 import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
 import { carriedOverrides } from '../core/handover.js';
@@ -11,6 +11,7 @@ import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
 import { parseUnit, queryOptions, viewFor, TYPE_OF_VIEW } from './unit-adapter.js';
 import { resolveProperty, displayAddress, parseTyped } from '../core/property-identity.js';
+import { resolveTyped } from '../core/loose-address.js';
 import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { addressMismatch } from '../core/parcel.js';
@@ -120,8 +121,11 @@ async function run(address, deps, signal) {
     const at = deps.picked && Number.isFinite(deps.picked.lat) && Number.isFinite(deps.picked.lng) ? { lat: deps.picked.lat, lng: deps.picked.lng } : {};
     try {
       // a parcel key handed over by the estimator is checked together with the address (both must agree, or the owner is asked)
-      const id = await resolveProperty({ address: typed.base, ...(handParcel ? { parcel: handParcel } : {}), ...(answers.unit ? { unit: answers.unit } : {}), ...at }, { fetch: fetchFn, now, timeoutMs: 8000 });
+      const { id, address } = await resolveTyped({ address: typed.base, ...(handParcel ? { parcel: handParcel } : {}), ...(answers.unit ? { unit: answers.unit } : {}), ...at }, { fetch: fetchFn, now, timeoutMs: 8000 });
       if (signal?.aborted) throw reasonOf(signal);
+      typed.base = address; // the same address with its commas
+      // this result has words only, no list to press: the addresses suggested go in the sentence
+      if (id.code === 'address_suggestions') id.reason = `We could not find that exact address. Did you mean ${id.candidates.slice(0, 3).map((c) => c.siteAddress).join(' or ')}? Type yours that way and scan again.`;
       Object.assign(identity, { status: id.status, code: id.code, reason: id.reason, candidates: (id.candidates ?? []).slice(0, 5).map((c) => ({ address: String(c.siteAddress ?? ''), key: c.key ?? null })) });
       const units = id.code === 'several_units' || id.code === 'unit_not_found';
       if (id.status === 'matched') { resolved = id.property; identity.key = id.property.key; }
@@ -147,8 +151,8 @@ async function run(address, deps, signal) {
     let out = null;
     try {
       const c = resolved
-        ? await runCountyPath(displayAddress(resolved), { queryOpts, fetch: fetchFn, now, onStage, resolved })
-        : await runCountyPath(typed.base, { rulesFrom, rulesDisagree, queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
+        ? await runCountyPath(displayAddress(resolved), { photoMs: BUILDINGS_MAX_MS, queryOpts, fetch: fetchFn, now, onStage, resolved })
+        : await runCountyPath(typed.base, { photoMs: BUILDINGS_MAX_MS, rulesFrom, rulesDisagree, queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
       if (c.kind === 'ok' || c.kind === 'confirm' || c.kind === 'unit') out = c;
     } catch (e) { if (signal?.aborted) throw e; /* the older path answers instead */ }
     // the parcel matched but its records could not be read: not an exact match on screen (review #13); the reason says try again

@@ -30,7 +30,7 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const failures = []; let passed = 0;
-async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { permits = [], change = null, permitStatus = 200, photo = false } = {}) {
+async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { permits = [], change = null, permitStatus = 200, photo = false, photoDelay = 0 } = {}) {
   const ctx = await browser.newContext({ viewport, spaces: true, identity: true }), page = await ctx.newPage(), bad = [], photos = [];
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => bad.push(String(e)));
@@ -40,7 +40,7 @@ async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { per
     if (u.protocol === 'data:') return route.continue();
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
     if (u.hostname === 'data.lacity.org') return permitStatus === 200 ? json(permits) : route.fulfill({ status: permitStatus, headers: { 'access-control-allow-origin': '*' }, body: '' });
-    if (u.hostname === 'imagery.nationalmap.gov') { photos.push(u.href); if (photo) return route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PIXEL }); }
+    if (u.hostname === 'imagery.nationalmap.gov') { photos.push(u.href); if (photo) return new Promise((r) => setTimeout(r, photoDelay)).then(() => route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PIXEL })).catch(() => {}); }
     if (/imagery\.nationalmap\.gov|overpass|nominatim|lacounty\.gov/.test(u.hostname)) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
     bad.push(`not doubled: ${u.href.slice(0, 160)}`);
     return route.abort('failed');
@@ -245,6 +245,21 @@ await scenario('two manual entries in a row: "It is a home" stays with its own a
   await again('1 Example St, Los Angeles, CA 90012');
   assert.equal(await page.locator('#ys-notice').count(), 1, 'coming back asks again');
 });
+await scenario('a slow photo holds nothing back: the spaces and the total are there while it loads, then it takes its place', async (page) => {
+  await open(page, '700 Example Ave, Los Angeles, CA 90099');
+  await page.waitForSelector('#ys-total');
+  await page.waitForFunction(() => document.querySelector('.ys-photonote')?.textContent === 'Loading the photo…' && document.querySelector('#lot-map .lm-photonote')?.textContent === 'Loading the photo…');
+  assert.ok(await page.locator('#ys-list li').count() > 0);
+  await page.waitForSelector('.ys-photo canvas', { state: 'attached' });
+  await page.waitForFunction(() => document.querySelector('.ys-photonote').textContent === '' && document.querySelector('#lot-map .lm-photonote').textContent === '');
+}, undefined, { photo: true, photoDelay: 2500 });
+
+await scenario('a photo that does not come: said once in plain words, everything else stays', async (page) => {
+  await open(page, '700 Example Ave, Los Angeles, CA 90099');
+  await page.waitForFunction(() => document.querySelector('.ys-photonote')?.textContent === 'Photo not available right now' && document.querySelector('#lot-map .lm-photonote')?.textContent === 'Photo not available right now');
+  assert.ok(await page.locator('#ys-list li').count() > 0);
+});
+
 await scenario('the photo under the spaces is the lot map\'s own: one request, and it stays after a tap', async (page, photos) => {
   await open(page, FX.house.address);
   await page.waitForSelector('.ys-photo canvas');

@@ -66,30 +66,42 @@ export function parseParcel(v) {
 /** @param {string} ain */
 export const propertyKey = (ain) => `lac-ain:${ain}`;
 
+/** Words after a street that name a part of the building or the street itself, never a city. */
+const NOT_A_CITY = /^(?:APT|APARTMENT|UNIT|STE|SUITE|NO|NUMBER|NUM|SPC|SPACE|RM|ROOM|FLOOR|FL|BLDG|BUILDING|REAR|FRONT|UPPER|LOWER|HALF|AND|[A-Z])$/;
+const PLACE_TAIL = /^(?:(?:[A-Za-z]{2}|California)(?:\s+\d{5}(?:-\d{4})?)?|\d{5}(?:-\d{4})?|USA|US|United States)$/i;
+
 /**
- * An address written the way the county writes a site address, with no commas ("3636 EXAMPLE AVE LOS ANGELES CA 90066"): split into
- * the street (up to its street type) and the place after it. Only when the line has no comma, ends with a state code or a ZIP, and the
- * street has a recognised street type, so the boundary between street and city is known; otherwise null (the caller asks for a comma).
+ * An address typed with no comma between the street and the city ("100 Sample Ave Los Angeles", "100 SAMPLE AVE LOS ANGELES CA 90001",
+ * "100 Sample Ave 90001"): the same address with its commas, its own words and spelling kept. Only when the street has a recognised street
+ * type, so where it ends is known, and every word after it reads as a city, a state or a ZIP; otherwise null, and nothing is guessed. No word is
+ * dropped: the parts go on to be checked against the county record like any typed address, so a wrong split can only end in a question.
+ * "LA" with no other city word is Los Angeles (a Louisiana address would name its city); with a ZIP outside California it stays the state.
  * @param {string} line
- * @returns {string[]|null}
+ * @returns {string|null}
  */
-function assessorStyle(line) {
-  if (line.includes(',')) return null;
-  const t = upper(line).replace(/[.#]/g, ' ').split(/\s+/).filter(Boolean);
-  let end = t.length;
-  if (/^\d{5}(?:-\d{4})?$/.test(t[end - 1] ?? '')) end--;
-  const hasState = end > 0 && (STATES.has(t[end - 1]) || t[end - 1] === 'CALIFORNIA');
-  if (!hasState && end === t.length) return null; // neither a ZIP nor a state at the end: not this shape
-  const p = parseStreet(line);
-  if (!p || !p.suffix) return null;
-  const used = 1 + (p.dir ? 1 : 0) + p.core.length + 1;
-  const place = t.slice(used);
-  if (!place.length) return null;
-  // the city words (between the street and the state or ZIP) must all read as a city: a part that would be dropped (a bare unit number,
-  // say) is refused, so the owner is asked rather than a part thrown away (review #4)
-  const cityWords = t.slice(used, hasState ? end - 1 : end);
-  if (!cityWords.length || !cityWords.every((w) => /^[A-Z]+$/.test(w))) return null;
-  return [t.slice(0, used).join(' '), place.join(' ')];
+export function withCommas(line) {
+  const segs = String(line ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  if (!segs.length || !segs.slice(1).every((x) => PLACE_TAIL.test(x))) return null; // a part of its own already names the city
+  const words = segs[0].replace(/[.#]/g, ' ').split(/\s+/).filter(Boolean);
+  const p = parseStreet(segs[0]);
+  if (!p) return null;
+  const tail = segs.slice(1);
+  if (/^LA(?:\s+9\d{4}(?:-\d{4})?)?$/i.test(tail[0] ?? '') && words.length === 1 + (p.dir ? 1 : 0) + p.core.length + (p.suffix ? 1 : 0)) return [segs[0], tail[0].replace(/^LA/i, 'Los Angeles'), ...tail.slice(1)].join(', ');
+  if (!p.suffix) return null;
+  const rest = words.slice(1 + (p.dir ? 1 : 0) + p.core.length + 1);
+  const street = words.slice(0, words.length - rest.length).join(' ');
+  if (!rest.length) return null;
+  let zip = null, state = null;
+  if (!tail.length) {
+    if (/^\d{5}(?:-\d{4})?$/.test(rest[rest.length - 1])) zip = rest.pop();
+    const st = upper(rest[rest.length - 1]);
+    if (st === 'CALIFORNIA' || STATES.has(st)) state = rest.pop();
+  }
+  if (!rest.length && upper(state) === 'LA' && (!zip || zip.startsWith('9'))) { rest.push('Los', 'Angeles'); state = null; }
+  if (rest.length === 1 && upper(rest[0]) === 'LA') rest.splice(0, 1, 'Los', 'Angeles');
+  if (!rest.length && !zip) return null;
+  if (rest.length && (!rest.every((w) => /^[A-Za-z']+$/.test(w) && !NOT_A_CITY.test(upper(w))) || parseStreet(`1 X ${rest[0]}`)?.suffix)) return null;
+  return [street, rest.join(' '), [state, zip].filter(Boolean).join(' '), ...tail].filter(Boolean).join(', ');
 }
 
 /**
@@ -102,7 +114,7 @@ export function parseTyped(address) {
   if (!t) return bad('empty address');
   if (t.length > 200) return bad('address too long');
   const u = stripUnit(t);
-  const parts = assessorStyle(u.address) ?? u.address.split(',').map((s) => s.trim()).filter(Boolean);
+  const parts = (withCommas(u.address) ?? u.address).split(',').map((s) => s.trim()).filter(Boolean);
   // a line with no comma that ends with a state or ZIP but has no street type: where the street ends cannot be told, so it is asked
   if (parts.length === 1 && /\b(?:[A-Z]{2}|CALIFORNIA)(?:\s+\d{5}(?:-\d{4})?)?$|\b\d{5}(?:-\d{4})?$/i.test(parts[0]) && !parseStreet(parts[0])?.suffix) {
     return bad('where the street name ends could not be told; put a comma before the city');

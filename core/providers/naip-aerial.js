@@ -52,7 +52,7 @@ async function timed(deps, url, ms) {
   /** @type {any} */ let timer;
   const t = new Promise((_, rej) => { timer = setTimeout(() => { ctl?.abort(); rej(Object.assign(new Error(`timeout after ${ms} ms`), { code: 'timeout' })); }, ms); });
   try {
-    return await Promise.race([Promise.resolve(deps.fetch(url, { credentials: 'omit', ...(ctl ? { signal: ctl.signal } : {}) })), t]);
+    return await Promise.race([Promise.resolve(deps.fetch(url, { credentials: 'omit', maxMs: ms, ...(ctl ? { signal: ctl.signal } : {}) })), t]);
   } catch (e) {
     if (/** @type {any} */ (e)?.code === 'timeout') throw e;
     throw Object.assign(new Error(`network error: ${e instanceof Error ? e.message : String(e)}`), { code: 'network' });

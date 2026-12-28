@@ -46,7 +46,7 @@ const e = (value) => ({ value, tag: 'estimated', ...src, confidence: 0.4 });
 const rect = (lng, lat) => ({ type: 'Polygon', coordinates: [[[lng, lat], [lng + 0.0002, lat], [lng + 0.0002, lat + 0.0002], [lng, lat + 0.0002], [lng, lat]]] });
 const LA = { country: 'US', state: 'CA', countyFips: '06037', county: 'Los Angeles County' };
 const BY_AIN = {
-  '9990001001': { address: '100 Sample Ave, Los Angeles, CA 90001', lng: -118.31, lat: 34.01, f: { property_type: e('single_family'), units: m(1), beds: m(3), baths: m(2), house_sqft: m(1500), lot_sqft: m(5000), year_built: m(1950) } },
+  '9990001001': { address: '100 Sample Ave, Los Angeles, CA 90001', lng: -118.31, lat: 34.01, f: { property_type: e('single_family'), units: m(1), beds: { ...m(3), source: 'LA County Assessor parcel records (test)' }, baths: m(2), house_sqft: m(1500), lot_sqft: m(5000), year_built: m(1950) } },
   '9990001002': { address: '104 Sample Ave, Los Angeles, CA 90001', lng: -118.3105, lat: 34.01, f: { property_type: e('single_family'), units: m(1), beds: m(2), baths: m(1), house_sqft: m(1300), lot_sqft: m(5000), year_built: m(1948) } },
   '9990006001': { address: '7700 Sample Ct Unit 1, Los Angeles, CA 90003', lng: -118.32, lat: 34.02, f: { property_type: m('condo'), units: m(1), beds: m(2), house_sqft: m(800), year_built: m(1985) } },
   '9990006002': { address: '7700 Sample Ct Unit 2, Los Angeles, CA 90003', lng: -118.32, lat: 34.02, f: { property_type: m('condo'), units: m(1), beds: m(2), house_sqft: m(800), year_built: m(1985) } },
@@ -103,6 +103,13 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = 
     if (isIdentityRequest(url) && rec.identityDown) { rec.identity.push(url); return route.fulfill({ status: 503, body: '' }); }
     if (isIdentityRequest(url)) { rec.identity.push(url); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(layerAnswer(url)) }); }
     const h = new URL(url).hostname;
+    if (rec.locator && url.includes('LACounty_Parcel') && url.includes('returnCountOnly=true')) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(layerAnswer(url)) });
+    if (rec.locator && (url.includes('CAMS_Locator/GeocodeServer/suggest') || h === 'photon.komoot.io')) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"suggestions":[],"features":[]}' });
+    // the county address locator, only for a scenario that says what it answers
+    if (rec.locator && url.includes('CAMS_Locator') && url.includes('findAddressCandidates')) {
+      const { delay = 0, list } = rec.locator(new URL(url).searchParams.get('Single Line Input'));
+      return new Promise((r) => setTimeout(r, delay)).then(() => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ candidates: list.map((address) => ({ address, score: 96, location: { x: -118.3099, y: 34.0101 } })) }) })).catch(() => {});
+    }
     if (h === 'imagery.nationalmap.gov') return route.fulfill({ status: 404, body: '' });
     if (/^overpass\.private\.coffee$/.test(h)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"elements":[]}' });
     rec.external.push(url);
@@ -140,6 +147,43 @@ await scenario('success: one parcel at exactly this address, key and rules city 
   assert.equal(s.propertyKey, 'lac-ain:9990001001');
   assert.equal(s.rulesPlace.city, 'Los Angeles');
   assert.match(s.reopenLink, /parcel=lac-ain%3A9990001001/);
+});
+
+await scenario('no commas typed: the same parcel opens; a value from the assessor record says so, a typed one says "Edited by you" and stays', async (page) => {
+  await page.goto(at('100 Sample Ave Los Angeles'));
+  await settled(page);
+  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
+  const beds = page.locator('.fact[data-key="bedrooms"]');
+  assert.match(await beds.innerText(), /From the county assessor record/);
+  assert.doesNotMatch(await page.locator('.fact[data-key="bathrooms"]').innerText(), /assessor/, 'only where the assessor is the source');
+  await beds.locator('input').fill('5'); await beds.locator('input').press('Tab');
+  await beds.locator('.edited').waitFor(); assert.doesNotMatch(await beds.innerText(), /assessor/);
+  assert.equal(await beds.locator('input').inputValue(), '5');
+});
+
+await scenario('an address the record does not have: the nearest ones are offered, nothing opens until one is pressed', async (page, rec) => {
+  rec.locator = () => ({ list: ['104 Sample Avenue, Los Angeles, CA, 90001', '100 Sample Avenue, Los Angeles, CA, 90001'] });
+  await page.goto(at('100 Sampel Ave Los Angeles'));
+  await page.waitForSelector('#identity-step');
+  assert.match(await page.locator('#identity-reason').innerText(), /could not find that exact address/i);
+  assert.equal(await page.locator('#facts').count(), 0);
+  const picks = page.locator('[data-act="id-address"]');
+  assert.deepEqual([await picks.count(), await picks.first().getAttribute('data-address')], [2, '100 Sample Avenue, Los Angeles, CA 90001']);
+  await picks.nth(1).click();
+  await settled(page);
+  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001002/, 'the one pressed');
+});
+
+await scenario('the address is changed while the first one is being found: the late answer never appears under the new one', async (page, rec) => {
+  rec.locator = () => ({ delay: 1500, list: ['104 Sample Avenue, Los Angeles, CA, 90001'] });
+  await page.goto(at('104 Sampel Ave Los Angeles'));
+  await page.waitForFunction(() => document.getElementById('address-submit').disabled);
+  await page.fill('#address', '100 Sample Ave Los Angeles');
+  await page.waitForTimeout(1900);
+  assert.equal(await page.locator('#identity-step, #facts').count(), 0, 'the dropped lookup shows nothing');
+  await page.press('#address', 'Enter');
+  await settled(page);
+  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
 });
 
 await scenario('contradiction: a parcel number handed over with another parcel\'s address asks, and shows no property', async (page) => {

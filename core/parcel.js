@@ -143,6 +143,9 @@ export function parseStreet(line) {
   return k < 0 ? { num: t[0], dir, core: rest, suffix: null } : { num: t[0], dir, core: rest.slice(0, k), suffix: SUFFIXES[rest[k]] };
 }
 
+/** An address as words spelt one way: "100 North Sample Avenue, Los Angeles" -> [100, N, SAMPLE, AVE, LOS, ANGELES]. @param {string} a */
+export const normalizeWords = (a) => String(a ?? '').toUpperCase().replace(/'/g, '').replace(/[.,#]/g, ' ').split(/\s+/).filter(Boolean).map((w) => DIRS[/** @type {keyof typeof DIRS} */ (w)] ?? SUFFIXES[w] ?? w);
+
 /** Same street name: equal words and suffix when both have a suffix; otherwise one name is a prefix of the other. */
 function sameStreetName(/** @type {NonNullable<ReturnType<typeof parseStreet>>} */ a, /** @type {NonNullable<ReturnType<typeof parseStreet>>} */ b) {
   const eq = a.core.length === b.core.length && a.core.every((x, i) => x === b.core[i]);

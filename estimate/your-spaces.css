@@ -47,3 +47,5 @@
 .ys-row { flex-wrap: wrap; }
 .ys-money { margin-left: auto; }
 .ys-money:has(.ys-tag) { white-space: normal; text-align: right; } /* notes beside an amount wrap on a phone */
+.ys-photonote { margin-top: 4px; }
+.ys-photonote:empty { display: none; }

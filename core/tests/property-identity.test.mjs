@@ -246,13 +246,18 @@ test('#7 a city name the record does not have is never read as a neighbourhood: 
   assert.ok(r.candidates.every((c) => c.differsBy.includes('city')));
 });
 
-test('#7 words after the street that are not part of it are refused, never dropped', async () => {
+test('#7 words after the street are read as the city or refused, never dropped', async () => {
+  // a comma missing before the city: the words are the city, and a city the record does not have is asked about, never opened
   const t = parseTyped('100 Sample Ave Pasadena, CA 90001');
-  assert.equal(t.ok, false);
-  assert.match(t.why, /PASADENA/);
+  assert.deepEqual([t.ok, t.street, t.city, t.zip], [true, 'SAMPLE', 'PASADENA', '90001']);
   const r = await resolveProperty('100 Sample Ave Pasadena, CA 90001', deps());
-  assert.equal(r.status, 'not_found');
-  assert.equal(r.code, 'bad_query');
+  assert.notEqual(r.status, 'matched');
+  assert.equal(r.property, null);
+  // words that are no city are refused
+  const n = parseTyped('100 Sample Ave Rear, Los Angeles, CA 90001');
+  assert.equal(n.ok, false);
+  assert.match(n.why, /REAR/);
+  assert.equal((await resolveProperty('100 Sample Ave Rear, Los Angeles, CA 90001', deps())).code, 'bad_query');
   // a direction or a second street word after the street name is part of it
   assert.equal(parseTyped('100 Sample Ave N, Los Angeles, CA 90001').ok, true);
   assert.equal(parseTyped('100 Park View Ave, Los Angeles, CA 90001').ok, true);

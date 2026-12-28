@@ -40,7 +40,7 @@ export function labelPoint(ring) {
 }
 
 /** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean}} o isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
-export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false }) {
+export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, wholeLotNote = () => null }) {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
   let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null;
 
@@ -184,7 +184,8 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
     const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers });
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
-    const now = JSON.stringify([key, r, early, isPoolPending(), [...open]]);
+    const lot = wholeLotNote();
+    const now = JSON.stringify([key, r, early, isPoolPending(), lot, [...open]]);
     if (!force && now === sig && !mount.hidden) return;
     sig = now; last = r;
     const F = r.facts, focus = mount.contains(document.activeElement) ? document.activeElement.id : null;
@@ -208,6 +209,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const W = r.withAdditions;
     mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>
         <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
+        ${r.best.total && lot ? `<p class="small" id="ys-whole-lot"><strong>${esc(lot)}.</strong></p>` : ''}
         ${r.best.total ? leftOut(r, 'ys-left-out') : ''}
         <p class="small muted">${r.best.total ? `The best mix you can rent at the same time${r.best.high > r.best.low ? `, ${usd(r.best.low)} to ${usd(r.best.high)} (parking rates: ${esc(r.best.rangeFrom)})` : ''}. Before empty months, fees, upkeep and tax.${r.best.unconfirmed ? ' <strong id="ys-unconfirmed">Includes spaces marked assumed or inferred.</strong>' : ''}` : rents?.failed ? 'Rents did not load. <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p></div>
         <div class="ys-seg" role="group" aria-label="Do you live here?"><button type="button" id="ys-live-yes" data-ys="liveHere:true" aria-pressed="${F.liveHere}">I live here</button><button type="button" id="ys-live-no" data-ys="liveHere:false" aria-pressed="${!F.liveHere}">I don't</button></div></div>

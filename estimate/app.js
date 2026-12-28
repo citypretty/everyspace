@@ -30,7 +30,7 @@ import { keptSearch, linkIdentity, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
-import { buildSummary, cityPrettyLink, encodeSummary, ownChoiceForScope, scopeOf } from '../core/handoff-summary.js';
+import { buildSummary, cityPrettyLink, encodeSummary, lotScope, ownChoiceForScope, scopeOf, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
 import { resolveTyped, findLoose, withSuggestions } from '../core/loose-address.js';
 import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
@@ -212,6 +212,7 @@ if (spacesOn) {
       getAddress: () => S.address,
       isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
       isPoolPending: () => poolPending(),
+      wholeLotNote: () => (scopeNow().unsaid ? WHOLE_LOT_LABEL : null),
       getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
       getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
     });
@@ -545,7 +546,7 @@ function follow(run, pending) {
   for (const p of parts) take(p);
 }
 
-/** The totals on the earnings view as the host reads them, and the options behind them; null while it shows none (the "which part is yours?" question). */
+/** The totals on the earnings view as the host reads them, and the options behind them; null while it shows none. */
 function earnShown() {
   if (S.page !== 'earn') return null;
   const totals = [['earn-feasible-net', 'Realistic net'], ['earn-feasible-net-other', 'Realistic net if you do not live here'], ['earn-headline', feasibleOn() ? 'Upper estimate' : 'Total'], ['earn-headline-other', `${feasibleOn() ? 'Upper estimate' : 'Total'} if you do not live here`]]
@@ -616,7 +617,7 @@ function resetSession() {
   dropNotes(); S.hostEdit = false; S.askedRun = -1; S.hostRun = -1;
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.latePool = 0; S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
-  S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
+  S.unit = null; S.typedUnit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
   S.path = ''; S.countyMatched = ''; S.picked = null; S.pickedDiff = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
@@ -1654,7 +1655,7 @@ function summaryHtml(view) {
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
-  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? (S.identity?.status === 'matched' ? S.identity.property?.unit ?? null : null) : null, linkScope: S.linkScope ?? null,
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: scopeNow().unsaid ? null : view.view ?? null, unit: view.view === 'condo' ? S.unit ?? (S.identity?.status === 'matched' ? S.identity.property?.unit ?? null : null) : null, linkScope: S.linkScope ?? null,
     netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
   const text = JSON.stringify(summary, null, 1);
   S.summaryText = text;
@@ -1717,6 +1718,7 @@ function planNote(view) {
 
 function earnHtml(view) {
   const { opt, estimates, byId, opps, hold } = view;
+  const unsaid = scopeNow().unsaid;
   const err = S.error ? `<div class="callout bad" role="alert" id="input-error">${esc(S.error)}</div>` : '';
   S.error = '';
   const verifiedLine = view.places.length ? `Verified ${view.places.join(' and ')} rules (checked Nov 29, 2026) are applied where an option shows them: night caps, occupancy tax and fees, and who may rent short stays. ` : '';
@@ -1762,11 +1764,11 @@ function earnHtml(view) {
   return `<div class="earn-page">
     <div id="late-pool" role="status">${autoNoteHtml()}</div>
     <p>${BACK_LINK}</p>
-    <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>
+    <div class="earn-title"><h1 id="h-earn" tabindex="-1">What ${unsaid ? 'the whole lot' : 'your property'} could earn</h1>
       ${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
     ${residenceHtml(view)}
     <section class="card earn-overview" aria-label="Summary">
-      <div class="earn-total">${view.feas ? feasHeadlineHtml(view) : ''}${earnHeadline(view, Boolean(nextSteps))}</div>
+      <div class="earn-total">${unsaid ? scopeHtml() : typedUnitHtml()}${view.feas ? feasHeadlineHtml(view) : ''}${earnHeadline(view, Boolean(nextSteps))}</div>
       ${included}
     </section>
     ${notice}
@@ -1781,7 +1783,7 @@ function earnHtml(view) {
       <section class="card earn-group" id="asking-prices" aria-labelledby="h-asking" hidden></section>
       ${controlsHtml()}
     </div>
-    ${hostHandoffHtml(view)}
+    ${unsaid ? '' : hostHandoffHtml(view)}
   </div>`;
 }
 
@@ -1842,29 +1844,32 @@ function holdHtml(hold) {
 
 /** Page 2. Computed here, on demand: the page-1 list never pays for it. */
 /**
- * Two or more homes on the parcel and the owner has not said what they own: the whole property or one unit decides every option, so it is
- * asked before any figure is shown (owner rule: whole property vs one unit, feasibility before revenue). A condominium unit record (its own
- * parcel) is one unit already and is not asked.
+ * Whole property or one unit (core/handoff-summary.js lotScope). Until it is said, the figures are shown for the whole lot and labelled as
+ * that, and nothing that would carry them as the owner's own (the Host Console link, the ownership in the summary) is made.
  */
-function scopeNeeded() {
-  if (!S.profile || S.ownerType || S.wholeBuilding || S.unit) return false;
-  return viewIsMulti() && viewNow().view !== 'condo';
+function scopeNow() {
+  if (!S.profile) return { unsaid: false, unit: null };
+  const u = S.profile.attributes.units;
+  return lotScope({ units: hasValue(u) ? u.value : null, view: viewNow().view, ownership: S.ownerType, wholeBuilding: S.wholeBuilding, unit: S.unit, typedUnit: parseUnit(S.address ?? '').unit });
 }
+const scopeNeeded = () => { const s = scopeNow(); return s.unsaid || Boolean(s.unit); };
 function scopeHtml() {
   const n = Number(S.profile.attributes.units.value);
   const at = S.profile.attributes;
   // a house with a possible second home on the record (core/identity-profile.js): the whole property is the house view with an ADU
   const aduLot = n === 2 && hasValue(at.adu_area_sqft) && hasValue(at.property_type) && at.property_type.value === 'single_family';
-  const a = S.profile.attributes.address;
-  const street = hasValue(a) ? String(a.value).split(',')[0] : S.address;
-  return `<div class="earn-page stack"><p>${BACK_LINK}</p>
-    <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
-    <section class="card" id="scope-ask" aria-labelledby="h-scope"><h2 id="h-scope">Do you own or control the whole property, or one unit?</h2>
-      <p class="stack" style="margin-top:8px">The county record shows <strong>${esc(nf.format(n))} homes</strong> on this parcel (${esc(PARCEL_CREDIT)}). What can be rented, and what it could earn, is different for the whole property and for one unit, so nothing is worked out until you say.</p>
+  return `<div id="scope-ask" role="group" aria-labelledby="h-scope">
+      <p class="callout warn" id="h-scope"><strong>${esc(WHOLE_LOT_LABEL)}.</strong></p>
+      <p class="small stack" style="margin-top:8px">The county record shows <strong>${esc(nf.format(n))} homes</strong> on this parcel (${esc(PARCEL_CREDIT)}). Do you own or control the whole property, or one unit?</p>
       ${aduLot ? `<p class="small" id="scope-adu">The record reads as a house with a possible second home (${esc(nf.format(Number(at.adu_area_sqft.value)))} sq ft): not an apartment building. Confirm it on the property page.</p>` : ''}
       <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="${esc(ownChoiceForScope('whole', S.profile))}">${aduLot ? 'The whole property (the house and the second home)' : `The whole property (all ${esc(nf.format(n))} homes)`}</button>
       <button class="btn" id="scope-unit" type="button" data-act="scope" value="condo">One unit</button></div>
-      <p class="small muted" style="margin-top:8px">One unit: the building's totals (bedrooms, yard, parking) are not counted as yours; you add your own unit's facts.</p></section></div>`;
+      <p class="small muted" style="margin-top:8px">One unit: the building's totals (bedrooms, yard, parking) are not counted as yours; you add your own unit's facts.</p></div>`;
+}
+/** The unit was taken from the typed address: said beside the figures, with the way to change it. */
+function typedUnitHtml() {
+  if (!S.typedUnit || S.ownerType !== 'condo' || S.unit !== S.typedUnit) return '';
+  return `<p class="small" id="scope-typed">Figures are for Unit ${esc(S.unit)}, from the address you typed. <button class="linkbtn" id="scope-change" type="button" data-act="scope" value="${esc(ownChoiceForScope('whole', S.profile))}">I own the whole property</button></p>`;
 }
 
 function renderEarn() {
@@ -1877,7 +1882,13 @@ function renderEarn() {
     chooseOwn(ownChoiceForScope(S.linkScope.scope, S.profile) ?? 'multi_family', S.focusId);
     return;
   }
-  if (scopeNeeded()) { els.earn.innerHTML = scopeHtml(); return; }
+  // a unit typed in the address answers it; said on the page, and changeable there
+  const typedUnit = scopeNow().unit;
+  if (typedUnit) {
+    S.unit = S.typedUnit = typedUnit;
+    chooseOwn('condo', S.focusId);
+    return;
+  }
   let view;
   try { view = compute(); } catch (e) {
     els.earn.innerHTML = `<div class="stack"><p>${BACK_LINK}</p><h1 id="h-earn" tabindex="-1">What your property could earn</h1><div class="callout bad" role="alert">Something went wrong while working out the estimates. Go back, change a value and try again.</div></div>`;

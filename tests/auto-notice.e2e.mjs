@@ -20,6 +20,7 @@ const STAND_IN = `export * from './county-path.js?real';
 import * as real from './county-path.js?real';
 export async function runCountyPath(...a) {
   const r = await real.runCountyPath(...a);
+  if (r.kind === 'ok' && window.__units) r.profile.attributes.units = { value: window.__units, tag: 'measured', source: 'LA County Assessor' };
   if (r.kind === 'ok') r.pending = ['buildings', 'lot', 'extras', 'late-pool', 'photo'].map((part) => ({ keys: [], part, late: part === 'late-pool',
     promise: new Promise((done) => { (window.__release ??= {})[part] = (attrs) => done(attrs ? { attrs } : null); }) }));
   return r;
@@ -50,9 +51,10 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 
 const browser = await launchBrowser();
 const failures = [];
-async function scenario(name, fn, { parts = true, asking = false } = {}) {
+async function scenario(name, fn, { parts = true, asking = false, units = null } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, stops: true });
   const page = await ctx.newPage();
+  if (units) await page.addInitScript((n) => { window.__units = n; }, units);
   page.setDefaultTimeout(8000);
   const rec = { external: [], errors: [] };
   const gate = new Promise((r) => { rec.releaseAsking = r; });
@@ -253,6 +255,16 @@ await scenario('an edit that only hides a total drops its line and keeps the res
   assert.ok(text.includes(`changed to ${now}`), text || 'no notice');
   assert.ok(!text.includes('if you do not live here'), text);
 });
+
+await scenario('which part is yours not yet said: whole-lot totals and the notice still show', async (page) => {
+  await page.waitForSelector('#scope-ask');
+  const was = await total(page);
+  await release(page, 'late-pool', POOL);
+  const now = await total(page), text = await noteText(page);
+  assert.equal(await page.locator('#scope-ask').count(), 1, 'still not answered');
+  assert.notEqual(now, was);
+  assert.ok(text.includes(`was ${was}; changed to ${now}`), text || 'no notice');
+}, { units: 3 });
 
 await scenario('a result for the previous property never shows a notice', async (page) => {
   await page.locator('#back-property').click(); await page.waitForSelector('#facts');

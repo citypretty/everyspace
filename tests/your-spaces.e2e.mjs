@@ -237,6 +237,11 @@ await scenario('nor does the "whole property" button on the earnings page', asyn
   if (await page.locator('#back-property').isVisible()) await page.click('#back-property');
   await page.waitForSelector('#ys-notice'); await stillNotAHome(page);
 }, undefined, { change: CHURCH });
+await scenario('several homes, which part not yet said: the monthly total says it is for the whole lot', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-total');
+  assert.match(await text(page, '#ys-whole-lot'), /For the whole lot — tell us which part is yours/);
+}, undefined, { change: { units: { value: 3, tag: 'measured', source: 'LA County Assessor' }, property_type: { value: 'multi_family', tag: 'measured', source: 'LA County Assessor' } } });
 await scenario('two manual entries in a row: "It is a home" stays with its own address, and no address keeps no answer', async (page) => {
   const manual = async (address) => {
     if (!(await page.locator('#manual-start').isVisible())) await page.goto(`${ORIGIN}/estimate/`);

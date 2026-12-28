@@ -36,6 +36,21 @@ export const ESTIMATOR_URL = 'https://citypretty.github.io/everyspace/estimate/'
 /** 'whole' (the owner controls the whole property) or 'unit' (one home in it), from what the owner said they own; null when not said. */
 export const scopeOf = (/** @type {string|null} */ ownership) => (ownership === 'condo' ? 'unit' : ownership === 'house' || ownership === 'building' || ownership === 'land' ? 'whole' : null);
 
+/** Said beside every figure worked out for a parcel with several homes before the owner has said which part is theirs. */
+export const WHOLE_LOT_LABEL = 'For the whole lot \u2014 tell us which part is yours to narrow it';
+
+/**
+ * Whole property or one unit, on a parcel with 2+ homes: `unsaid` while nothing says which (the figures are then the whole lot's, labelled,
+ * never the owner's own). `typedUnit` is a unit in the address the owner typed: it answers for them, and they can change it.
+ * @param {{units:unknown, view:string|null, ownership?:string|null, wholeBuilding?:boolean, unit?:string|null, typedUnit?:string|null}} p
+ * @returns {{unsaid:boolean, unit:string|null}} `unit`: the typed unit to pre-select, else null
+ */
+export function lotScope({ units, view, ownership = null, wholeBuilding = false, unit = null, typedUnit = null }) {
+  const open = !ownership && !wholeBuilding && !unit && view !== 'condo' && Number(units) >= 2;
+  const pick = open && typedUnit ? String(typedUnit) : null;
+  return { unsaid: open && !pick, unit: pick };
+}
+
 /**
  * A link that reopens the estimator on exactly this parcel with the same scope: the property key in the query, the address in the
  * fragment (never sent to a server). Null without a Los Angeles County property key.

@@ -118,18 +118,44 @@ const PL = {
 const entry = (p, search = '', extra = '') => `${ORIGIN}/estimate/${search}#address=${encodeURIComponent(p.address)}&lat=${p.lat}&lng=${p.lng}&precision=rooftop&source=Photon${extra}`;
 const settled = (page) => page.waitForFunction(() => document.getElementById('progress').hidden && document.getElementById('facts'), null, { timeout: 15000 });
 async function toEarn(page) { await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); }
-/** A parcel with 2+ homes: the earnings page first asks "whole property or one unit?" (defect D5) and works nothing out until answered. */
+/** A parcel with 2+ homes: until the owner says "whole property or one unit" (defect D5), the figures are the whole lot's and say so. */
 async function toEarnWhole(page) {
   await settled(page); await page.click('#next-earn'); await page.waitForSelector('#scope-ask');
-  assert.equal(await page.locator('#earn-headline').count(), 0, 'no figure before the owner says what they control');
+  await page.waitForSelector('#earn-headline');
+  assert.match(await page.locator('#scope-ask').innerText(), /For the whole lot — tell us which part is yours to narrow it/);
+  assert.equal(await page.locator('#earn-handoff').count(), 0, 'whole-lot figures are not carried off as the owner\'s');
   await page.click('#scope-whole'); await settled(page);
   if (!(await page.locator('#earn-headline').count())) { if (await page.locator('#view-earn').isHidden()) await page.click('#next-earn'); }
   await page.waitForSelector('#earn-headline');
 }
 const rows = (page) => page.locator('[data-feas-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.feasRow, feasible: e.dataset.feasible, legal: e.dataset.legal, physical: e.dataset.physical })));
+const summary = async (page) => JSON.parse(await page.locator('#feas-summary-json').textContent());
 const headline = (page) => page.locator('#earn-headline').innerText().then((t) => t.replace(/\s+/g, ' ').trim());
 
 console.log('property-specific e2e');
+
+await scenario('several homes, not yet said which part: whole-lot totals, labelled, then the answer drops the label', async (page) => {
+  await page.goto(entry(PL.triplex));
+  await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+  assert.equal(await page.locator('#h-earn').innerText(), 'What the whole lot could earn');
+  assert.match(await page.locator('.earn-total #scope-ask').innerText(), /For the whole lot/);
+  assert.equal((await summary(page)).ownership, null);
+  await page.click('#scope-whole'); await settled(page);
+  await page.waitForSelector('#earn-handoff');
+  assert.equal(await page.locator('#scope-ask').count(), 0);
+  assert.equal(await page.locator('#h-earn').innerText(), 'What your property could earn');
+});
+
+await scenario('a unit typed in the address is pre-selected, said, and can be changed', async (page) => {
+  await page.goto(entry({ ...PL.triplex, address: '400 N Example Ave Unit 2, Los Angeles, CA 90027' }));
+  await settled(page); await page.click('#next-earn'); await page.waitForSelector('#scope-typed');
+  assert.match(await page.locator('#scope-typed').innerText(), /Unit 2, from the address you typed/);
+  assert.equal(await page.locator('#scope-ask').count(), 0);
+  await page.click('#scope-change'); await settled(page);
+  await page.waitForSelector('#earn-handoff');
+  assert.equal(await page.locator('#scope-typed, #scope-ask').count(), 0);
+  assert.equal((await summary(page)).ownership, 'building');
+});
 
 await scenario('escape ?feasible=0: the older page (no feasibility section, no realistic net)', async (page) => {
   await page.goto(entry(PL.house, '?feasible=0'));

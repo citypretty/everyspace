@@ -47,3 +47,13 @@ test('#16 "whole" on a house with its ADU keeps the house (single_family), as th
   assert.equal(ownChoiceForScope('unit', houseAdu), 'condo');
   assert.equal(ownChoiceForScope('nonsense', duplex), null);
 });
+
+test('which part is yours: unsaid on a lot with several homes until something says, and a typed unit answers it', async () => {
+  const { lotScope, WHOLE_LOT_LABEL } = await import('../handoff-summary.js');
+  assert.match(WHOLE_LOT_LABEL, /^For the whole lot/);
+  assert.deepEqual(lotScope({ units: 3, view: 'building' }), { unsaid: true, unit: null });
+  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2' }), { unsaid: false, unit: '2' });
+  for (const said of [{ ownership: 'multi_family' }, { wholeBuilding: true }, { unit: '1' }, { view: 'condo' }, { units: 1 }, { units: null }]) {
+    assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2', ...said }), { unsaid: false, unit: null }, JSON.stringify(said));
+  }
+});

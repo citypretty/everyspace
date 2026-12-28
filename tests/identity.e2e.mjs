@@ -51,7 +51,7 @@ const BY_AIN = {
   '9990006001': { address: '7700 Sample Ct Unit 1, Los Angeles, CA 90003', lng: -118.32, lat: 34.02, f: { property_type: m('condo'), units: m(1), beds: m(2), house_sqft: m(800), year_built: m(1985) } },
   '9990006002': { address: '7700 Sample Ct Unit 2, Los Angeles, CA 90003', lng: -118.32, lat: 34.02, f: { property_type: m('condo'), units: m(1), beds: m(2), house_sqft: m(800), year_built: m(1985) } },
   '9990006003': { address: '7700 Sample Ct Unit 3, Los Angeles, CA 90003', lng: -118.32, lat: 34.02, f: { property_type: m('condo'), units: m(1), beds: m(2), house_sqft: m(800), year_built: m(1985) } },
-  '9990004001': { address: '55 Hill Rd, Los Angeles, CA 90002', lng: -118.34, lat: 34.03, f: { property_type: e('multi_family'), units: m(2), beds: m(5), house_sqft: m(2900), lot_sqft: m(5000), year_built: m(1955) } },
+  '9990004001': { address: '55 Hill Rd, Los Angeles, CA 90002', lng: -118.34, lat: 34.03, f: { property_type: e('multi_family'), units: { ...m(2), source: 'LA County Assessor parcel records (test)', method: 'UseDescription "Two Units" (Units1..5 empty)' }, beds: m(5), house_sqft: m(2900), lot_sqft: m(5000), year_built: m(1955) } },
   '9990008001': { address: '9 Markup Ln, Los Angeles, CA 90004', lng: -118.35, lat: 34.04, f: { property_type: e('single_family'), units: m(1), beds: m(2), house_sqft: m(1100), lot_sqft: m(5000), year_built: m(1960) } },
 };
 export async function buildPropertyProfile(query, ctx) {
@@ -59,6 +59,12 @@ export async function buildPropertyProfile(query, ctx) {
   (window.__idCalls ??= []).push(JSON.parse(JSON.stringify(q)));
   const ain = String(q.apn ?? '').replace(/-/g, '');
   const p = BY_AIN[ain];
+  // outside the county: a house made from the point and the address handed over
+  if (!p && /Santa Ana/.test(q.address ?? '') && Number.isFinite(q.lat)) {
+    const out = { fields: { address: m(q.address), lat: m(q.lat), lng: m(q.lng), property_type: e('single_family'), beds: m(/^100 /.test(q.address) ? 7 : 2) }, details: { jurisdiction: { country: 'US', state: 'CA', countyFips: '06059', county: 'Orange County' }, buildings: [] } };
+    try { ctx.onPartial?.(out, { stage: 'address' }); ctx.onPartial?.(out, { stage: 'final' }); } catch {}
+    return out;
+  }
   if (!p) return { fields: { address: { value: null, tag: 'unavailable', ...src } }, details: {} };
   const owner = q.ownerPropertyType ?? null;
   const fields = { address: m(p.address), lat: m(p.lat + 0.0001), lng: m(p.lng + 0.0001), apn: m(ain), ...p.f, ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}) };
@@ -85,14 +91,14 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
-async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = {}) {
-  const ctx = await browser.newContext({ viewport, identity: true });
+async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, outside = null } = {}) {
+  const ctx = await browser.newContext({ viewport, identity: true, ...(outside ? { spaces: true } : {}) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   const rec = { external: [], pageErrors: [], consoleErrors: [], identity: [] };
   page.on('pageerror', (e) => rec.pageErrors.push(String(e.stack ?? e)));
   page.on('console', (m) => { if (m.type() === 'error') rec.consoleErrors.push(m.text()); });
-  await ctx.route('**/*', (route) => {
+  await ctx.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith(ORIGIN)) {
       const u = new URL(url);
@@ -101,10 +107,18 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 } } = 
     }
     if (url.startsWith('data:')) return route.continue();
     if (isIdentityRequest(url) && rec.identityDown) { rec.identity.push(url); return route.fulfill({ status: 503, body: '' }); }
+    if (isIdentityRequest(url) && outside?.held && /SitusHouseNo='102'/.test(decodeURIComponent(url))) await new Promise((r) => setTimeout(r, outside.held));
     if (isIdentityRequest(url)) { rec.identity.push(url); return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(layerAnswer(url)) }); }
     const h = new URL(url).hostname;
     if (rec.locator && url.includes('LACounty_Parcel') && url.includes('returnCountOnly=true')) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(layerAnswer(url)) });
     if (rec.locator && (url.includes('CAMS_Locator/GeocodeServer/suggest') || h === 'photon.komoot.io')) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"suggestions":[],"features":[]}' });
+    // an address outside the county: the address search answers after a wait of its own; `held` slows the county's answer about number 102
+    if (outside) {
+      const send = (ms, body) => new Promise((r) => setTimeout(r, ms)).then(() => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) })).catch(() => {});
+      if (url.includes('returnCountOnly=true')) return send(0, { count: 0 });
+      if (h === 'photon.komoot.io') { const [ms, features] = outside.search(new URL(url).searchParams.get('q')); return send(ms, { features }); }
+      return send(0, { features: [], candidates: [], suggestions: [], elements: [] });
+    }
     // the county address locator, only for a scenario that says what it answers
     if (rec.locator && url.includes('CAMS_Locator') && url.includes('findAddressCandidates')) {
       const { delay = 0, list } = rec.locator(new URL(url).searchParams.get('Single Line Input'));
@@ -186,6 +200,25 @@ await scenario('the address is changed while the first one is being found: the l
   assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
 });
 
+const santaAna = (housenumber, street, lng) => ({ geometry: { coordinates: [lng, 33.75] }, properties: { housenumber, street, city: 'Santa Ana', state: 'California', postcode: '92701', countrycode: 'US', type: 'house' } });
+const late = { held: 3500, search: (q) => (/^100/.test(q) ? [2500, [santaAna('100', 'Main St', -117.86)]] : [300, [santaAna('102', 'Main St', -117.87)]]) };
+await scenario('overlap outside the county: 100 Main changed to 102 Main while 100 is still being found; 100\'s late answer is never used for 102', async (page) => {
+  await page.goto(at('100 Main St, Santa Ana'));
+  await page.waitForRequest((r) => r.url().includes('photon.komoot.io'));
+  // 100's answer (2.5 s) lands while 102 is still at its first step (3.5 s)
+  await page.fill('#address', '102 Main St, Santa Ana'); await page.press('#address', 'Enter');
+  await page.waitForSelector('#facts', { timeout: 30000 });
+  assert.equal(await page.locator('.fact[data-key="bedrooms"] input').inputValue(), '2', '102\'s own facts');
+  const calls = await page.evaluate(() => window.__idCalls);
+  assert.ok(calls.length && calls.every((q) => /^102 /.test(q.address) && q.lng === -117.87), JSON.stringify(calls));
+}, { outside: late });
+
+await scenario('outside the county, only a direction differs (102 / 102 N): asked, not opened', async (page) => {
+  await page.goto(at('102 Main St, Santa Ana'));
+  await page.waitForSelector('#identity-step');
+  assert.match(await page.locator('#identity-step').innerText(), /102 N(?:orth)? Main St/); assert.equal(await page.locator('#facts').count(), 0);
+}, { outside: { search: () => [0, [santaAna('102', 'North Main Street', -117.87)]] } });
+
 await scenario('contradiction: a parcel number handed over with another parcel\'s address asks, and shows no property', async (page) => {
   await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '', '&parcel=9990001002'));
   await page.waitForSelector('#identity-step');
@@ -228,6 +261,7 @@ await scenario('jurisdiction kept (#8): postal city Los Angeles but unincorporat
   await page.goto(at('55 Hill Rd, Los Angeles, CA 90002'));
   await settled(page);
   assert.match(await page.locator('#identity-line').innerText(), /unincorporated Los Angeles County/);
+  assert.match(await page.locator('.fact[data-key="units"]').innerText(), /From the county assessor record's description \(“Two Units”\)/, 'a count read from the words says so');
   await page.click('#next-earn'); await page.waitForSelector('#scope-ask');
   await page.click('#scope-whole'); await settled(page);
   if (!(await page.locator('#earn-headline').count())) { if (await page.locator('#view-earn').isHidden()) await page.click('#next-earn'); }

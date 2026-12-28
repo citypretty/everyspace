@@ -17,7 +17,7 @@
 // so the answer is the assessor's parcel, never a point on a street. Every value placed in a `where` clause is validated, never escaped.
 // Pure apart from the injected fetch; the clock is injected (deps.now). Never throws.
 
-import { parseStreet, streetLeftover, stripUnit, cleanUnit, unitsMatch, normalizeUnit, compareUnits, ringsToGeoJSON, text, pos } from './parcel.js';
+import { parseStreet, streetLeftover, stripUnit, cleanUnit, unitsMatch, normalizeUnit, compareUnits, ringsToGeoJSON, text, pos, directionDiffers, hasDirection } from './parcel.js';
 import { pointInPolygon, centroid, polygonAreaSqft } from './geometry.js';
 import { callJson, qs, isoNow } from './providers/util.js';
 import { summarizeImprovements, classifyRecord } from './providers/la-assessor.js';
@@ -402,7 +402,12 @@ export async function resolveProperty(input, deps = {}) {
     // --- an address -----------------------------------------------------------------------------------------------------
     const r = await ask({ where: `SitusHouseNo='${T.houseNo}' AND SitusStreet LIKE '${T.street}%'`, outFields: OUT_FIELDS, returnGeometry: 'false', resultRecordCount: '1000' }, 'parcels with this house number and street');
     if (!r.ok) return out('not_found', 'service_error', `The county parcel service did not answer (${r.reason}). Nothing is assumed.`);
-    const sameStreet = rows(r.json).map((f) => f.attributes).filter((a) => !streetDiff(T, a).length);
+    // a direction added or changed is a near match ("100 Main St" / "100 N Main St"): kept here, and asked about below, never opened as is
+    const line = withCommas(String(q.address)) ?? String(q.address), recLine = (/** @type {any} */ a) => [text(a.SitusHouseNo), text(a.SitusDirection), text(a.SitusStreet)].filter(Boolean).join(' ');
+    const turned = (/** @type {any} */ a) => directionDiffers(line, recLine(a));
+    const near1 = rows(r.json).map((f) => f.attributes).filter((a) => !streetDiff(T, a).filter((d) => d !== 'direction').length);
+    const sameStreet = hasDirection(line) && near1.some((a) => !turned(a)) ? near1.filter((a) => !turned(a)) : near1;
+    const askDirection = (/** @type {any} */ a) => out('needs_confirmation', 'direction_differs', `The county record has this address as ${siteAddressOf(a)}: the direction (N, S, E or W) is not as typed. It is never assumed: choose it if it is yours, or type the address that way.`, { candidates: [candidate(a, ['direction'])], candidateCount: 1 });
     // is the typed place in the county at all? (only asked when it decides the answer)
     const countWhere = async (/** @type {string} */ where, /** @type {string} */ purpose) => { const c = await ask({ where, returnCountOnly: 'true' }, purpose); return c.ok ? Number(c.json?.count ?? 0) : null; };
     const placeOutside = async () => {
@@ -459,6 +464,7 @@ export async function resolveProperty(input, deps = {}) {
         const c = candidate(rec, ['unit']);
         return out('needs_confirmation', 'unit_not_found', `No unit ${unit} is on file at this address; the only record here is unit ${c.unit}. It is never assumed: choose it if it is yours, or check the unit.`, { candidates: [c], candidateCount: 1 });
       }
+      if (turned(rec)) return askDirection(rec);
       if (unit && !cleanUnit(rec.SitusUnit)) notes.push(`Unit ${unit} is not a separate parcel: the parcel is the whole building. Say whether you own the whole property or one unit.`);
       return open(/** @type {string} */ (ains[0]), 'one assessor parcel at exactly this address');
     }
@@ -466,7 +472,7 @@ export async function resolveProperty(input, deps = {}) {
     if (unitRecs.length >= 2 && unitRecs.length >= placed.length - 1) {
       if (unit) {
         const hit = unitRecs.filter((a) => unitsMatch(a.SitusUnit, unit));
-        if (hit.length === 1) return open(/** @type {string} */ (ainOf(hit[0])), `the condominium unit record for unit ${unit}`);
+        if (hit.length === 1) return turned(hit[0]) ? askDirection(hit[0]) : open(/** @type {string} */ (ainOf(hit[0])), `the condominium unit record for unit ${unit}`);
       }
       const cands = dedupe(unitRecs.sort((a, b) => compareUnits(a.SitusUnit, b.SitusUnit)).map((a) => candidate(a, ['unit'])));
       return out('needs_confirmation', unit ? 'unit_not_found' : 'several_units',

@@ -176,7 +176,7 @@ await scenario('county path: screen < 2.5 s, building lines < 4 s, settled < 8 s
   assert.equal(await page.inputValue('#f-transit_distance_m'), '', 'no transit value without an answer');
   for (const k of ['pool_present', 'transit_distance_m']) assert.match(await page.locator(`.fact[data-key="${k}"]`).innerText(), /Could not check/, `${k}: said, not hidden`);
   const t = await textBesidesSpaces(page);
-  assert.doesNotMatch(t, /overpass|openstreetmap|fail|error|unavailable|(?<!Photo )not available|not found|warning/i, 'no service names or failure words');
+  assert.doesNotMatch(t, /overpass|openstreetmap|fail|error|unavailable|not available(?<!^Photo not available(?= right now$))|not found|warning/im, 'no service names or failure words');
   const pv = await page.evaluate(() => window.__pv);
   checkProgress(pv, 'county');
   assert.ok(pv.some((x) => /^Measuring buildings and yard/.test(x.label)) && pv.some((x) => /^Finishing up/.test(x.label)), 'stages advance to the end');

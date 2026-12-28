@@ -14,7 +14,7 @@ import { resolveProperty, displayAddress, parseTyped } from '../core/property-id
 import { resolveTyped } from '../core/loose-address.js';
 import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
-import { addressMismatch } from '../core/parcel.js';
+import { addressMismatch, directionDiffers } from '../core/parcel.js';
 import { priceInputs } from '../core/price-inputs.js';
 import { summarize } from '../core/revenue.js';
 import { askingInputs, loadAskingLib } from '../core/asking-inputs.js';
@@ -189,6 +189,7 @@ async function run(address, deps, signal) {
       }
       const fips = hasValue(at2.jurisdiction) ? at2.jurisdiction.value?.countyFips ?? null : null;
       const c = matched ? cityConflict(typed.base, matched, { countyFips: fips, sameStreet: !addressMismatch(typed.base, matched) }) : null;
+      if (!c && matched && directionDiffers(typed.base, matched)) { progress.end(); return { ...empty(), identity: { ...identity, status: 'not_checked', reason: `We found ${matched}: the direction (N, S, E or W) is not as typed, so nothing was opened. Type it that way if it is yours.` } }; }
       if (c) { progress.end(); return { ...empty(), identity: { ...identity, status: 'not_checked', reason: outsideAreaText(c, /** @type {string} */ (matched)) } }; }
     }
 

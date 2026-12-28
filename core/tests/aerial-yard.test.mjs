@@ -368,9 +368,9 @@ test('measureFromGeometry(builder geometry) reproduces the builder exactly; a mo
 
 test('builder: a slow photo holds nothing back: everything measured is handed over first, then the same with the photo', async () => {
   const got = [], t0 = Date.now();
-  const ctx = (o) => ({ registry: registry({ a: 400 }), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard, onPartial: (r, i) => got.push({ stage: i.stage, at: Date.now() - t0, r }), ...o });
+  const ctx = (o) => ({ registry: registry({ f: 40, a: 400 }), fetch: async () => { throw new Error('no fetch'); }, now: NOW, jurisdiction: J, splitYard, onPartial: (r, i) => got.push({ stage: i.stage, at: Date.now() - t0, r }), ...o });
   const pj = await buildPropertyProfile(Q, ctx({ timeoutMs: 5000 }));
-  assert.deepEqual([got.length, got[0].stage, got[3].stage, got[4].stage], [5, 'address', 'measured', 'final']); // records and footprints land together here, in either order
+  assert.deepEqual(got.map((g) => g.stage), ['address', 'records', 'footprints', 'measured', 'final']);
   const m = got[3];
   assert.ok(m.at < 300, `measured after ${m.at} ms`);
   assert.equal(m.r.fields.front_yard_sqft.value, pj.fields.front_yard_sqft.value);

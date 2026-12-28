@@ -146,6 +146,22 @@ export function parseStreet(line) {
 /** An address as words spelt one way: "100 North Sample Avenue, Los Angeles" -> [100, N, SAMPLE, AVE, LOS, ANGELES]. @param {string} a */
 export const normalizeWords = (a) => String(a ?? '').toUpperCase().replace(/'/g, '').replace(/[.,#]/g, ' ').split(/\s+/).filter(Boolean).map((w) => DIRS[/** @type {keyof typeof DIRS} */ (w)] ?? SUFFIXES[w] ?? w);
 
+/** The N/S/E/W before the street name and after its street type ("100 N Main St" -> "N/", "100 Main St West" -> "/W"). @param {string} line */
+function directionsOf(line) {
+  const seg = String(line ?? '').split(',')[0], p = parseStreet(seg);
+  if (!p) return null;
+  const w = seg.toUpperCase().replace(/[.#]/g, ' ').split(/\s+/).filter(Boolean);
+  const after = p.suffix ? w[1 + (p.dir ? 1 : 0) + p.core.length + 1] : undefined;
+  return `${p.dir ?? ''}/${DIRS[/** @type {keyof typeof DIRS} */ (after ?? '')] ?? ''}`;
+}
+/** Has one address a street direction the other lacks, or another one? "100 Main St" and "100 N Main St" can be two houses: asked, never assumed. @param {string} a @param {string} b */
+export function directionDiffers(a, b) {
+  const x = directionsOf(a), y = directionsOf(b);
+  return x !== null && y !== null && x !== y;
+}
+/** Was a direction typed at all? @param {string} a */
+export const hasDirection = (a) => (directionsOf(a) ?? '/') !== '/';
+
 /** Same street name: equal words and suffix when both have a suffix; otherwise one name is a prefix of the other. */
 function sameStreetName(/** @type {NonNullable<ReturnType<typeof parseStreet>>} */ a, /** @type {NonNullable<ReturnType<typeof parseStreet>>} */ b) {
   const eq = a.core.length === b.core.length && a.core.every((x, i) => x === b.core[i]);

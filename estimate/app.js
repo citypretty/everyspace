@@ -217,8 +217,10 @@ async function placeOutsideLA(text) {
   try {
     const { photonAddress } = await import('../core/providers/photon-address.js');
     const r = await photonAddress.suggest(text, { fetch: lookupFetch });
-    return (r.ok ? r.suggestions : []).find((s) => !CORE_PARCEL.addressMismatch(text, s.text) && !cityConflict(text, s.text)) ?? null;
-  } catch { return null; }
+    const same = (r.ok ? r.suggestions : []).filter((s) => !CORE_PARCEL.addressMismatch(text, s.text) && !cityConflict(text, s.text));
+    const exact = same.find((s) => !CORE_PARCEL.directionDiffers(text, s.text)) ?? null;
+    return { exact, near: exact ? null : same[0]?.text ?? null }; // near: only a direction (N/S/E/W) differs, to be confirmed
+  } catch { return { exact: null, near: null }; }
 }
 
 const unitUi = { q: '', active: -1 };
@@ -320,9 +322,11 @@ async function lookup(extra = {}) {
     else { const r = await resolveTyped(input, idDeps); id = r.id; typed.base = r.address; }
     if (run !== S.run) return;
     if (spacesOn && !pick && !S.picked && id.status === 'outside_coverage' && !otherState(typed.base)) {
-      S.picked = await placeOutsideLA(typed.base); if (run !== S.run) return;
+      const place = await placeOutsideLA(typed.base); if (run !== S.run) return; // checked before S is written: another address may be on its way
+      S.picked = place.exact;
+      if (place.near) id = withSuggestions(id, [place.near]);
       // a city name the county record does not use (a neighbourhood, a misspelling): the locator's own addresses, to choose from
-      if (!S.picked && !S.handParcel && !/\d{5}\s*$/.test(asTyped)) { const l = await findLoose(asTyped, { ...idDeps, timeoutMs: 5000 }); if (run !== S.run) return; id = withSuggestions(id, l.exact ? [l.exact] : l.suggestions); }
+      else if (!S.picked && !S.handParcel && !/\d{5}\s*$/.test(asTyped)) { const l = await findLoose(asTyped, { ...idDeps, timeoutMs: 5000 }); if (run !== S.run) return; id = withSuggestions(id, l.exact ? [l.exact] : l.suggestions); }
     }
     // a match must be the parcel asked for: a handed-over or picked parcel number is never swapped for another one
     const wanted = pick ?? S.handParcel ?? null;
@@ -379,6 +383,7 @@ async function lookup(extra = {}) {
     }
     try {
       const c = await runCountyPath(typed.base, { rulesFrom, rulesDisagree, queryOpts, fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(S.picked ? { picked: S.picked } : {}), ...(extra.confirmMatchedAddress && S.countyMatched ? { confirmedAddress: S.countyMatched } : {}) });
+      if (run !== S.run) return;
       if (c.kind === 'ok') { out = c; S.path = 'county'; }
       else if (c.kind === 'confirm') { out = c; S.path = 'county'; S.countyMatched = c.matchedAddress; }
       else if (c.kind === 'unit') { out = c; S.path = 'county'; }
@@ -394,6 +399,7 @@ async function lookup(extra = {}) {
       runOlderPath(query, { fetch: lookupFetch, now, onStage, nominatimLimiter: S.limiter, ...(extra.confirmMatchedAddress ? { confirmMatchedAddress: true } : {}), ...(extra.parcelApn ? { parcelApn: extra.parcelApn } : {}) })
         .then((r) => { clearTimeout(t); resolve(r); }, () => { clearTimeout(t); resolve({ kind: 'none', profile: createProfile(), pending: [], serviceDown: true }); });
     });
+    if (run !== S.run) return;
     if (out.kind === 'confirm') S.countyMatched = out.matchedAddress;
   }
   if (run !== S.run) return;
@@ -401,7 +407,7 @@ async function lookup(extra = {}) {
   // never accept a match in a different city from the one typed (core/place-check.js): say so instead of showing another property
   // never accept a match in another city, or a handed-over parcel at another address, without the owner saying so (core/place-check.js):
   // show what was found and ask; "Yes" uses exactly that answer, "No" goes back to the address
-  const away = S.placeOk || resolved ? null : placeConflict(typed.base, out);
+  const away = S.placeOk || resolved ? null : placeConflict(typed.base, out, Boolean(extra.confirmMatchedAddress || extra.parcelApn));
   if (away) {
     progress.done(); S.phase = 'confirm'; S.base = null; S.extra = {}; recompute();
     // a handed-over parcel at another address: "Yes" opens that parcel at its own address (the profile is never a mix of the two)
@@ -460,7 +466,7 @@ function acceptOk(out, run, extra, render = true) {
 }
 
 /** The "outside the area on file" sentence when a lookup answer is in another city than the one typed; null when it is fine. */
-function placeConflict(typed, out) {
+function placeConflict(typed, out, chosen = false) {
   if (!out || !typed) return null;
   let matched = null, fips = null;
   if (out.kind === 'confirm' || out.kind === 'unit') matched = out.matchedAddress ?? null;
@@ -481,7 +487,9 @@ function placeConflict(typed, out) {
     if (CORE_PARCEL.addressMismatch(typed, situs)) return { matched: situs, reopen: situs, text: `The parcel number handed over (${S.handParcel}) is at ${situs}, not at the address given (${typed}). Is ${situs} your property?` };
   }
   const c = cityConflict(typed, matched, { countyFips: fips, sameStreet });
-  return c ? { matched, text: outsideAreaText(c, matched) } : null;
+  if (c) return { matched, text: outsideAreaText(c, matched) };
+  // a direction added or changed is another house until the owner says so (unless they just chose this very address)
+  return !chosen && out.kind === 'ok' && CORE_PARCEL.directionDiffers(typed, matched) ? { matched, text: `We found ${matched}: the direction (N, S, E or W) is not as you typed it. Is this your property?` } : null;
 }
 
 /** Fill in the values that arrive after the first screen. Each arrival re-renders without moving focus or typed text. */
@@ -885,7 +893,8 @@ function shownText(key, a) {
   return u.factor === 1 ? nf.format(shown) : new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(shown);
 }
 
-const ASSESSOR_NOTE = 'From the county assessor record';
+/** Where an assessor value is from; a count read from the record's words (la-assessor.js, its method) says which words. */
+const assessorNote = (a) => { const said = /^UseDescription "([^"]+)"/.exec(String(a.method ?? ''))?.[1]; return `From the county assessor record${said ? `'s description (“${said}”)` : ''}`; };
 const fromAssessor = (a) => a?.tag !== 'owner-confirmed' && /\bassessor\b/i.test(String(a?.source ?? ''));
 function factRow(key) {
   const a = S.profile.attributes[key];
@@ -916,7 +925,7 @@ function factRow(key) {
     labelHtml = `<label class="flabel" for="${id}"${qTitle}>${esc(label)}</label>`;
     ctl = `${approx}<input id="${id}" type="text" ${kind === 'number' ? 'inputmode="decimal" ' : ''}autocomplete="off" spellcheck="false" data-fact="${esc(key)}" data-kind="${kind}" value="${esc(shownText(key, a))}" placeholder="Add"${loading ? ' class="loading" aria-busy="true"' : ''}${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}${describe}>${kind === 'number' ? `<span class="unit"${u.label ? '' : ' aria-hidden="true"'}>${esc(u.label)}</span>` : ''}`;
   }
-  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : has && fromAssessor(a) ? `<span class="small muted">${ASSESSOR_NOTE}</span>` : !has && !loading && unchecked(a) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
+  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : has && fromAssessor(a) ? `<span class="small muted">${esc(assessorNote(a))}</span>` : !has && !loading && unchecked(a) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
   return `<div class="fact${kind === 'number' ? ' num' : ''}" data-key="${esc(key)}" data-state="${mine ? 'edited' : loading ? 'loading' : has ? (est ? 'estimated' : 'value') : 'empty'}">
     ${labelHtml}<div class="fact-ctl">${ctl}</div><div class="fact-meta">${meta}</div>${hint}</div>`;
 }
@@ -1563,16 +1572,18 @@ function summaryHtml(view) {
 async function loadDemand() {
   // listed asking prices feed the feasibility estimates only on explicit opt-in (?listed=insideairbnb with feasibility on; OFF by default)
   if (!(listedPricesOn() && feasibleOn()) || S.path !== 'county' || !S.profile) return;
-  const view = viewNow().view;
+  const view = viewNow().view, run = S.run;
   // everything the asking inputs read, the ADU on file included (review #11): core/asking-inputs.js askingKey
   let ai;
   try { ai = await import('../core/asking-inputs.js'); } catch { return; }
+  if (run !== S.run || !S.profile) return; // another address since
   const key = ai.askingKey(S.profile, view);
   if (S.demandFor === key) return;
   S.demandFor = key;
   try {
     // the same rule as the Host Console quick scan (core/asking-inputs.js)
     const lib = await ai.loadAskingLib();
+    if (run !== S.run || !S.profile) return;
     if (!lib) return; // the aggregate file is not in this build: no listed prices, the page keeps its own labelled planning defaults
     const { asking, demand } = ai.askingInputs(S.profile, { view }, lib);
     if (S.demandFor !== key) return;
@@ -1870,6 +1881,7 @@ async function fillAskingPrices(view) {
       slot.hidden = false; foldOnPhone();
       return;
     }
+    if (S.view !== view || !slot.isConnected) return;
     const short = ai.askingInputs(S.profile, { view: viewNow().view }, lib).asking.short;
     const multi = viewIsMulti();
     const found = rows.filter((r) => !(multi && r.id === 'entire_home')).map((r) => ({ r, a: short[r.id] ?? null })).filter((x) => x.a);
@@ -2322,7 +2334,9 @@ if (performance.getEntriesByType('navigation')[0]?.type === 'reload') {
   if (!addr && handParcel) {
     // a parcel with no address: the parcel's own site address from the assessor record is shown and used; nothing else is assumed
     try { history.replaceState(null, '', location.pathname + keptSearch(location.search)); } catch { /* ignore */ }
+    const run = S.run, boxed = els.input.value;
     resolveProperty({ parcel: handParcel }, { fetch: lookupFetch, now: nowIso(), timeoutMs: 8000 }).then((id) => {
+      if (run !== S.run || els.input.value !== boxed) return; // the visitor typed an address meanwhile
       if (id.status !== 'matched') { announce(`${id.reason}`, true); els.input.focus(); return; }
       const a = displayAddress(id.property);
       els.input.value = a; S.nextParcel = handParcel; S.nextAddress = a;

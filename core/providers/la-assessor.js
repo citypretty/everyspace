@@ -119,7 +119,9 @@ const rowsOf = (features) => (Array.isArray(features) ? features : []).filter((f
 });
 
 /** The use count the description names ("Two Units" -> 2, "Three Units (Any Combination)" -> 3, "Four Units ..." -> 4), else null. @param {any} a */
-const describedUnits = (a) => ({ two: 2, three: 3, four: 4 })[/** @type {'two'|'three'|'four'} */ ((/\b(two|three|four) units\b/i.exec(String(a?.UseDescription ?? '')) ?? [])[1]?.toLowerCase())] ?? null;
+const describedUnits = (a) => ({ two: 2, three: 3, four: 4 })[/** @type {'two'|'three'|'four'} */ (describedAs(a)?.split(' ')[0].toLowerCase())] ?? null;
+/** The words that say it ("Three Units"), as the record has them. @param {any} a */
+const describedAs = (a) => /\b(?:two|three|four) units\b/i.exec(String(a?.UseDescription ?? ''))?.[0] ?? null;
 
 /**
  * What kind of property one assessor record is, and why. `basis` is set for a condominium ('use code' or 'legal description').
@@ -175,7 +177,7 @@ export function fieldsFromParcel(a, boundary, ctx) {
       ...(said !== null && said !== imp.units.value ? { note: `${imp.units.records > 1 ? `Sum of ${imp.units.records} improvement records (Units1..5). ` : ''}The use description says ${said} units but the unit counts add up to ${imp.units.value}; the recorded counts are used.` } : {}) }));
   } else if (isBuilding && describedUnits(a) !== null) {
     // no count in the unit columns, but the record's own use description names one ("Two Units")
-    f.units = sourced(describedUnits(a), meta(CONFIDENCE.assessor, { method: 'UseDescription (Units1..5 empty)', note: `The assessor's use description says "${text(a.UseDescription)}"; the unit columns are empty.` }));
+    f.units = sourced(describedUnits(a), meta(CONFIDENCE.assessor, { method: `UseDescription "${describedAs(a)}" (Units1..5 empty)`, note: `The assessor's use description says "${text(a.UseDescription)}"; the unit columns are empty.` }));
   } else f.units = none('assessor records no unit count (Units1..5 empty or 0)');
   const useCode = text(a.UseCode);
   f.use_code = useCode ? sourced(useCode, meta(CONFIDENCE.assessor, { note: [text(a.UseType), text(a.UseDescription)].filter(Boolean).join(' / ') || undefined })) : none('the layer returned no use code');

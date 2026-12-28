@@ -8,6 +8,7 @@ import { resolveTyped, findLoose, sameWords, MAX_SUGGESTIONS } from '../loose-ad
 import { scanProperty } from '../../estimate/quick-scan.js';
 import { runCountyPath, sessionFetch, mergeProfile, settleProfile } from '../../estimate/county-path.js';
 import { BUILDING_FACTS } from '../../estimate/unit-adapter.js';
+import { buildSpaces } from '../spaces.js';
 import { cityConflict } from '../place-check.js';
 
 const NOW = '2026-12-28T12:00:00.000Z';
@@ -145,7 +146,7 @@ test('34 homes on one parcel: the record fills the building lines; what it does 
 test('the number of homes from the use description when the unit columns are empty; 0 and an unreadable use are not a number', async () => {
   const of = async (code, over) => (await look('3100 Example Ave Los Angeles', world({ homes: { 3: home(3, code, slot(1, null, 3, 2, 1630, 1952), over) } }))).profile.attributes;
   const two = (await of('0200', {})).units;
-  assert.equal(two.value, 2); assert.match(two.note, /use description says "Two Units"/);
+  assert.equal(two.value, 2); assert.match(two.note, /use description says "Two Units"/); assert.match(two.method, /^UseDescription "Two Units"/, 'what the page\'s note is made from');
   assert.equal((await of('0200', { Units1: 0 })).units.value, 2);
   assert.ok(!known((await of('0500', { Units1: 0 })).units), '"five or more" is not a number');
   const zero = await of('0100', { Units1: 0, Bedrooms1: 0, Bathrooms1: 0, SQFTmain1: 0, YearBuilt1: '0000', EffectiveYear1: '0000' });
@@ -184,4 +185,23 @@ test('the shared request may last as long as its caller asks, and that never rea
   const f = sessionFetch(base, { hardMs: 30 });
   let t0 = Date.now(); await assert.rejects(f('https://x.test/a')); assert.ok(aborted - t0 < 100);
   t0 = Date.now(); await assert.rejects(f('https://x.test/b', { maxMs: 200 })); assert.ok(aborted - t0 >= 180); assert.ok(!('maxMs' in seen));
+});
+
+test('a described two-unit record gives the total it gave before (447ece7 had no count and assumed 2)', async () => {
+  const R = fx('spaces-recorded.json'), d = R.duplex, two = (await look('3100 Example Ave Los Angeles', world({ homes: { 3: home(3, '0200', slot(1, null, 3, 2, 1630, 1952)) } }))).profile.attributes.units;
+  const total = (units) => { const r = buildSpaces({ profile: { attributes: { ...d.attributes, units } }, geometry: d.geometry, rents: d.rents, city: d.city, answers: {} }); return [r.best.total, r.best.low, r.best.high, r.withAdditions.total]; };
+  const before = total({ value: null, tag: 'unavailable', source: 'LA County Assessor', confidence: 0 });
+  assert.equal(two.value, 2); assert.ok(before[0] > 0); assert.deepEqual(total(two), before);
+});
+
+// ---------------------------------------------------------------- overlapping lookups
+test('in lookup(), every wait is followed by the "is this still the lookup asked for?" check before anything is kept', () => {
+  const body = APP.slice(APP.indexOf('async function lookup('), APP.indexOf('/** Show a found property'));
+  assert.doesNotMatch(body, /\bS\.\w+ = await/, 'an answer is never written straight into the page state');
+  const waits = [...body.matchAll(/\bawait /g)];
+  assert.ok(waits.length >= 7);
+  for (const w of waits) {
+    const after = body.slice(w.index), check = after.search(/if \(run !== S\.run\) return/), write = after.search(/\b(?:S\.\w+ = |els\.|renderAll|announce\()/);
+    assert.ok(check >= 0 && (write < 0 || check < write), `unchecked: ${after.slice(0, 90)}`);
+  }
 });

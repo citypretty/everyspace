@@ -251,13 +251,13 @@ test('#7 words after the street are read as the city or refused, never dropped',
   const t = parseTyped('100 Sample Ave Pasadena, CA 90001');
   assert.deepEqual([t.ok, t.street, t.city, t.zip], [true, 'SAMPLE', 'PASADENA', '90001']);
   const r = await resolveProperty('100 Sample Ave Pasadena, CA 90001', deps());
-  assert.notEqual(r.status, 'matched');
-  assert.equal(r.property, null);
+  assert.deepEqual([r.status, r.code, r.property], ['needs_confirmation', 'different_city', null], 'read, and found only with another city: not "could not be read"');
   // words that are no city are refused
   const n = parseTyped('100 Sample Ave Rear, Los Angeles, CA 90001');
   assert.equal(n.ok, false);
   assert.match(n.why, /REAR/);
-  assert.equal((await resolveProperty('100 Sample Ave Rear, Los Angeles, CA 90001', deps())).code, 'bad_query');
+  const b = await resolveProperty('100 Sample Ave Rear, Los Angeles, CA 90001', deps());
+  assert.deepEqual([b.status, b.code], ['not_found', 'bad_query']);
   // a direction or a second street word after the street name is part of it
   assert.equal(parseTyped('100 Sample Ave N, Los Angeles, CA 90001').ok, true);
   assert.equal(parseTyped('100 Park View Ave, Los Angeles, CA 90001').ok, true);
@@ -293,4 +293,16 @@ test('review #4: the comma-free form never drops a part it cannot read (a bare u
   // the same address with the unit written out still reads
   const u = parseTyped('100 SAMPLE AVE UNIT 2 LOS ANGELES CA 90001');
   if (u.ok) assert.equal(u.city, 'LOS ANGELES');
+});
+
+test('a street direction added or changed is a near match: asked, even when it is the only parcel', async () => {
+  for (const typed of ['200 Center St, Alpha, CA 91801', '200 Center St Alpha', '200 W Center St, Alpha, CA 91801', '200 E Center St W, Alpha, CA 91801']) {
+    const r = await resolveProperty(typed, deps());
+    assert.deepEqual([r.status, r.code, r.property], ['needs_confirmation', 'direction_differs', null], typed);
+    assert.deepEqual(r.candidates.map((c) => [c.parcelId, c.differsBy[0]]), [['9990005001', 'direction']]); assert.match(r.reason, /200 E/i);
+  }
+  const added = await resolveProperty('100 N Sample Ave, Los Angeles, CA 90001', deps());
+  assert.equal(added.code, 'direction_differs', 'a direction the record does not have');
+  assert.equal((await resolveProperty('200 East Center Street, Alpha, CA 91801', deps())).status, 'matched', 'the same direction spelt out');
+  assert.equal((await resolveProperty({ parcel: '9990005001' }, deps())).status, 'matched', 'choosing it opens it');
 });

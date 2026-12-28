@@ -127,7 +127,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, col
 
 // ---- helpers --------------------------------------------------------------------------------------------------------------------------------------------
 const text = async (page, sel) => (await page.locator(sel).first().innerText()).replace(/\s+/g, ' ').trim();
-const FORBIDDEN = /failed|error|unavailable|(?<!Photo )not available|not found|warning/i; // two lines are allowed: "Photo not available right now" and "From the county assessor record"
+const FORBIDDEN = /failed|error|unavailable|not available(?<!^Photo not available(?= right now$))|not found|warning/im; // two lines are allowed: "Photo not available right now" and "From the county assessor record"
 const ownerText = (page) => page.evaluate(() => {
   const main = document.querySelector('main').cloneNode(true);
   main.querySelectorAll('details.sources, #your-spaces').forEach((d) => d.remove());

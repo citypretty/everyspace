@@ -42,7 +42,7 @@ test('every price carries a source and a use without one stays empty', () => {
       if (u.monthly === null) continue;
       assert.ok(u.monthly >= 0 && u.sources.length > 0 && u.sources.every((s) => /^https:\/\//.test(s.url)), `${k} ${u.id}`);
     }
-    for (const id of ['nightly', 'mid', 'office', 'events', 'garden', 'rv', 'hourly']) for (const s of r.spaces) for (const u of s.uses) if (u.id === id) assert.equal(u.monthly, null, `${k} ${id}`);
+    for (const id of ['nightly', 'mid', 'office', 'events', 'garden', 'boat', 'rv', 'hourly']) for (const s of r.spaces) for (const u of s.uses) if (u.id === id) assert.equal(u.monthly, null, `${k} ${id}`);
     for (const a of r.additions) if (a.cost) assert.ok(a.cost.low <= a.cost.high && a.cost.sources.length);
   }
 });
@@ -62,11 +62,15 @@ test('boat storage and EV charging: the public price in Los Angeles County only,
   const drive = { driveway_area_sqft: { value: 400, tag: 'estimated' } }, add = (r, id) => r.additions.find((x) => x.id === id);
   const r = run('smallHouse', {}, drive), ev = add(r, 'ev');
   assert.deepEqual([ev.bench.low, ev.bench.high, ev.bench.per], [0.28, 0.45, 'per kWh'], 'the surcharge every driver pays is in the low end');
-  assert.match(ev.bench.sources[1].text, /so \$0\.28 to \$0\.40$/);
+  assert.match(ev.bench.sources.at(-1).text, /so \$0\.28 to \$0\.40$/);
   assert.match(ev.bench.what, /electricity out of it\. What a home charger earns is not known/);
-  assert.match(BENCHMARKS.boatStorage.what, /Not an RV price\. What a home space earns is not known/);
-  const rv = by(r, 'yard').uses.find((x) => x.id === 'rv');
-  assert.deepEqual([rv.bench.low, rv.monthly], [123, null]);
+  assert.match(ev.bench.what, /low end includes Long Beach's 15% surcharge/);
+  assert.match(ev.bench.what, /read 28 December 2026; they give no effective date/);
+  assert.ok(ev.bench.sources.some((s) => /Library.*4 to 8 p\.m\./.test(s.text)), 'the other published peak hours are shown');
+  assert.match(BENCHMARKS.boatStorage.what, /City of Long Beach lot, boat plus trailer up to 25 ft, 2026 rate, a public facility's charge\. What a home space earns is not known/);
+  const yard = (id) => by(r, 'yard').uses.find((x) => x.id === id);
+  assert.deepEqual([yard('boat').bench.low, yard('boat').monthly], [123, null]);
+  assert.deepEqual([yard('rv').bench, yard('rv').monthly], [null, null], 'a boat price is not shown for an RV');
   const cards = Object.keys(R).flatMap((k) => { const x = run(k, k === 'noRecord' ? HOME : {}, drive); return x.additions.filter((a) => a.bench).map((a) => ({ a, x })); });
   assert.ok(cards.some(({ a }) => a.id === 'ev'));
   for (const { a, x } of cards) { assert.deepEqual([a.monthly, a.addedMonthly, a.payback], [null, null, null], a.id); assert.ok(!x.withAdditions.ids.includes(a.id), a.id); }
@@ -369,11 +373,13 @@ test('a space with no price is named next to the total', () => {
   assert.ok(run('noRecord', HOME, at(34.1450, -118.0300)).best.total > 0);
   assert.equal(notIncluded(run('noRecord', HOME, at(34.1450, -118.0300)).best.unpriced), 'Not included: driveway parking — price not available yet');
   assert.equal(notIncluded(run('noRecord', HOME, at(34.03, -118.476)).best.unpriced), '');
-  assert.equal(notIncluded(run('house').best.unpriced), '', 'nothing is left out here');
+  assert.equal(notIncluded(run('house').best.unpriced), 'Not included: backyard — price not available yet', 'a comparison is not a price');
+  for (const k of ['smallHouse', 'triplex', 'duplex']) assert.ok(run(k).best.unpriced.includes('backyard'), k);
+  assert.deepEqual(run('house', { pool: true }).best.unpriced, ['backyard', 'pool']);
   const away = run('house', { ...HOME, basement: true }, { ...at(30.27, -97.74), jurisdiction: { value: { city: 'Austin', state: 'TX', countyFips: '48453' }, tag: 'measured' } });
   assert.equal(notIncluded(away.best.unpriced), 'Not included: back building (garage or workshop), backyard, basement — price not available yet');
   const noRent = buildSpaces({ profile: { attributes: R.house.attributes }, geometry: R.house.geometry, rents: { ok: false }, city: null });
-  assert.equal(notIncluded(noRent.best.unpriced), 'Not included: 2 spare bedrooms — price not available yet');
+  assert.equal(notIncluded(noRent.best.unpriced), 'Not included: 2 spare bedrooms, backyard — price not available yet');
 });
 
 test('a use priced from a rate whose effective date is not confirmed carries the flag, and a range names every publisher and date behind it', () => {

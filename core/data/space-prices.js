@@ -114,11 +114,12 @@ export const BENCHMARKS = Object.freeze({
     { text: 'City of Torrance, read 27 December 2026: $120 for two years', url: 'https://www.torranceca.gov/Our-Community/Community-Gardens' }] },
   pool: { low: 210, high: 210, per: 'an hour', what: 'What Los Angeles County charges a group for a whole public pool, before staff and utilities. Not a home pool price', sources: [PARK_FEES] },
   // boats only: no city or county price for storing an RV was found in Los Angeles County
-  boatStorage: { low: 123, high: 123, per: 'a month', what: 'What the City of Long Beach charges to keep a boat on its trailer in a fenced city lot, up to 25 ft in all. Not an RV price. What a home space earns is not known', sources: [
+  boatStorage: { low: 123, high: 123, per: 'a month', what: 'City of Long Beach lot, boat plus trailer up to 25 ft, 2026 rate, a public facility\'s charge. What a home space earns is not known', sources: [
     { text: 'City of Long Beach, Alamitos Bay Slip & Storage Rates 2026: dry boat storage, $123.00 a month up to 25 ft', url: 'https://longbeach.gov/globalassets/park/media-library/documents/marine/forms-and-permits/marina-forms/abm_rate_flyer_2026' },
     { text: 'City of Long Beach, Dry Boat Storage: fenced stalls for vessels on trailers, open to the public, 25 ft at most with the trailer', url: 'https://www.longbeach.gov/park/marine/marinas/dry-boat-storage/' }] },
-  evCharging: { low: lbEv(LB_EV.nonPeak), high: 0.45, per: 'per kWh', what: 'What drivers pay at public chargers run by Los Angeles County and the City of Long Beach. You would pay for the electricity out of it. What a home charger earns is not known', sources: [
+  evCharging: { low: lbEv(LB_EV.nonPeak), high: 0.45, per: 'per kWh', what: 'What drivers pay at public chargers run by Los Angeles County and the City of Long Beach. The low end includes Long Beach\'s 15% surcharge. Pages read 28 December 2026; they give no effective date. You would pay for the electricity out of it. What a home charger earns is not known', sources: [
     { text: 'County of Los Angeles, LACO Charging Network, read 28 December 2026: 30 cents per kWh before 4 p.m., 45 cents from 4 to 9 p.m.', url: 'https://ctep.lacounty.gov/ev-charging/laco-charging-network/' },
+    { text: 'LA County Library, read 28 December 2026: the same two prices, but with the 45 cents from 4 to 8 p.m.', url: 'https://lacountylibrary.org/ev-charging-locations/' },
     { text: `City of Long Beach, Electric Vehicle Charging, read 28 December 2026: Level 2, $0.2404 to $0.3450 per kWh plus a 15% surcharge, so $${lbEv(LB_EV.nonPeak).toFixed(2)} to $${lbEv(LB_EV.peak).toFixed(2)}`, url: 'https://www.longbeach.gov/pw/projects/energy-efficiency-infrastructure-projects/evcharging/' }] },
 });
 /** Los Angeles home-sharing rules, in short, from the city's Home-Sharing eligibility page. */

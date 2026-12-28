@@ -102,7 +102,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       <p class="small muted">${esc(a.detail)}</p>
       <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not known'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
       ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
-      ${a.bench ? `<ul class="ys-other">${benchHtml(a, { id: a.id, label: a.benchLabel, bench: a.bench })}</ul>` : ''}
+      ${a.bench ? `<ul class="ys-other">${benchHtml(a, { id: a.id, label: a.benchLabel, bench: a.bench })}</ul>${a.unpriced ? `<p class="small muted">${esc(NO_PRICE)}: ${esc(a.unpriced)}</p>` : ''}` : ''}
       ${sourceHtml(`a-${a.id}`, [...a.sources, ...(a.cost?.sources ?? [])])}</article>`;
   }
 

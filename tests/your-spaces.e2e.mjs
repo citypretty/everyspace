@@ -92,16 +92,17 @@ const DRIVE = { driveway_area_sqft: { value: 400, tag: 'estimated', source: 'tes
 await scenario('a space with no price is named under each total', async (page) => {
   await open(page, FX.smallHouse.address); await ready(page);
   assert.match(await text(page, '[data-space="driveway"]'), /Price not available yet/);
-  for (const id of ['#ys-left-out', '#ys-with-left-out']) assert.match(await text(page, id), /^Not included: driveway parking — price not available yet$/, id);
-  assert.match(await text(page, '[data-space="yard"] .ys-money'), /^Not in the total$/, 'every yard use has a comparison price, as the pool does');
+  for (const id of ['#ys-left-out', '#ys-with-left-out']) assert.match(await text(page, id), /^Not included: driveway parking, backyard — price not available yet$/, id);
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'left-out.png') });
 }, undefined, { change: { ...DRIVE, ...near(34.1450, -118.0300) } });
 await scenario('an EV charger and a boat on the yard show the public price as a comparison, not income', async (page) => {
   await open(page, FX.smallHouse.address); await ready(page);
-  assert.match(await text(page, '[data-add="ev"]'), /Driveway EV charger Not in the total .*Public charging: \$0\.28 to \$0\.45 per kWh\. What drivers pay at public chargers.*What a home charger earns is not known\./);
-  assert.match(await text(page, '[data-space="yard"] [data-bench="rv"]'), /: \$123 a month\. What the City of Long Beach charges.*Not an RV price/);
+  assert.match(await text(page, '[data-add="ev"]'), /Driveway EV charger Not in the total .*Public charging: \$0\.28 to \$0\.45 per kWh\. What drivers pay at public chargers.*low end includes Long Beach's 15% surcharge.*read 28 December 2026; they give no effective date.*What a home charger earns is not known\./);
+  assert.match(await text(page, '[data-space="yard"] [data-bench="boat"]'), /Boat storage: \$123 a month\. City of Long Beach lot, boat plus trailer up to 25 ft, 2026 rate, a public facility's charge\./);
+  assert.equal(await page.locator('[data-bench="rv"]').count(), 0);
+  assert.match(await text(page, '[data-space="yard"]'), /Price not available yet: RV or other trailer storage/);
   await page.locator('[data-ys-src="b-ev-ev"] summary').click();
-  assert.equal(await page.locator('[data-ys-src="b-ev-ev"] li a').count(), 2);
+  assert.equal(await page.locator('[data-ys-src="b-ev-ev"] li a').count(), 3);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   if (SHOTS) await page.locator('[data-add="ev"]').screenshot({ path: path.join(SHOTS, 'ev.png') });
 }, { width: 390, height: 844 }, { change: DRIVE });

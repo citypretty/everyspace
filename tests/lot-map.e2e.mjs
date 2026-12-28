@@ -166,6 +166,7 @@ async function scenario(name, fn, { patch = null, viewport = { width: 1280, heig
       const out = { ...g };
       if (o.driveway) out.driveway = { polygon: { type: 'Polygon', coordinates: [[[-118.299995, 33.99998], [-118.299955, 33.99998], [-118.299955, 34.000068], [-118.299995, 34.000068], [-118.299995, 33.99998]]] }, areaSqft: 0, source: 'test', confidence: 0.4 };
       if (o.kind) out.buildings = g.buildings.map((b) => ({ ...b, kind: b.main ? 'house' : 'garage' }));
+      if ('otherKind' in o) out.buildings = g.buildings.map((b) => (b.main ? b : { ...b, kind: o.otherKind }));
       if (o.outlinesWhy) out.outlinesWhy = 'the building outlines found look incomplete'; // review #9
       return out;
     };
@@ -713,6 +714,29 @@ const legendHas = async (page, re) => assert.match(await page.locator('#lot-map 
 // the options found for this property; the fixed list of ten ways to earn (#asset-types) always names every kind, so it is left out
 const earnText = async (page) => { await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); const t = (await page.locator('#view-earn').innerText()).replace(await page.locator('#asset-types').innerText(), ''); await page.click('#back-property'); await page.waitForSelector('#facts'); return t; };
 const driveStable = async (page) => { await frames(page); };
+
+// ---- no label is ever "undefined" or "null", whatever kind the lookup states for a second building -------------------------------------------
+const NAMED = { garage: 'Garage', adu: 'ADU / guest house', shed: 'Shed', carport: 'Carport', pool_house: 'Pool house', other: 'Other' };
+for (const kind of [...Object.keys(NAMED), 'house', null, undefined, 'barn', 'constructor']) {
+  await scenario(`a second building of kind ${kind}: every legend line, button and aria-label has a true name`, async (page) => {
+    world = 'county'; photoMode = 'png';
+    await open(page); await mapReady(page); await settled(page);
+    const texts = () => page.evaluate(() => { const m = document.querySelector('#lot-map'); return [m.innerText, ...[...m.querySelectorAll('[aria-label], [title], svg text, button, option')].map((e) => `${e.getAttribute('aria-label') ?? ''} ${e.getAttribute('title') ?? ''} ${e.textContent}`)]; });
+    const clean = async () => { for (const t of await texts()) assert.doesNotMatch(t, /undefined|\bnull\b/i); };
+    const bid = await smallBuildingId(page);
+    const row = page.locator(`#lot-map .lm-legend li[data-row="${bid}"]`);
+    const name = Object.hasOwn(NAMED, kind) ? NAMED[kind] : null;
+    assert.equal((await row.locator('.lm-name').innerText()).trim(), name ? `${name} ≈` : 'Other building');
+    if (!name) {
+      assert.equal(await row.locator('select.lm-what').inputValue(), '', 'no kind is pre-selected');
+      assert.equal(await row.locator('.lm-editbtn').innerText(), 'Edit other building');
+    }
+    await clean();
+    await edit(page, bid); await page.waitForSelector('#lm-kind-bar', { state: 'visible' });
+    if (!name) assert.ok(await page.locator('#lot-map .lm-h[aria-label^="Other building corner"]').count() > 0, 'corner labels name it');
+    await clean();
+  }, { patch: { otherKind: kind } });
+}
 
 await scenario('driveway from the lookup: drawn with its area; dragging a corner updates Driveway and the usable yard; add and remove a corner; it cannot leave the lot', async (page) => {
   world = 'county'; photoMode = 'png'; lariacDelay = 1200;

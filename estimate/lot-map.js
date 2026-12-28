@@ -59,6 +59,9 @@ const ALL_KEYS = ['lot_area_sqft', 'building_footprint_sqft', 'roof_area_sqft', 
 /** What an outline other than the house can be called (the choice relabels it and tells the earnings logic about garages and guest houses). */
 const WHAT = [['garage', 'Garage'], ['adu', 'ADU / guest house'], ['shed', 'Shed'], ['carport', 'Carport'], ['pool_house', 'Pool house'], ['other', 'Other']];
 const WHAT_NAME = Object.fromEntries(WHAT);
+/** The name the map holds for a building kind from a lookup: one of the choices above, else null (unnamed). The lookup can also say 'house'
+ * for a second building on the lot; the map has no name of its own for that, so it stays an unidentified building. */
+export const whatOf = (kind) => (typeof kind === 'string' && Object.hasOwn(WHAT_NAME, kind) ? kind : null);
 /** Which area of the picture a list line is about (hover, focus or scrolling to the line lights that area up). */
 const LINE_AREAS = { lot_area_sqft: ['lot'], roof_area_sqft: ['house'], building_footprint_sqft: ['house'], driveway_area_sqft: ['drv'], front_yard_sqft: ['front'], back_yard_sqft: ['back'],
   usable_yard_sqft: ['usable'], usable_front_yard_sqft: ['usable'], usable_back_yard_sqft: ['usable'], yard_area_sqft: ['front', 'back'], garage_area_sqft: ['garage'], adu_area_sqft: ['adu'] };
@@ -463,8 +466,8 @@ export function initLotMap(opts) {
     if (!M.frontSet) { M.frontIds = null; }
     M.baseFront = null; if (M.base) { M.base.front = null; M.base.frontSet = false; }
     if (src.driveway && !(M.drv && M.drv.touched) && !(M.base && M.base.drv)) { try { M.drv = makeShape(src.driveway, 'drv', false, 'Driveway'); if (M.base) M.base.drv = cloneShape(M.drv); } catch { /* keep none */ } }
-    for (const b of M.blds) { const sb = src.buildings.find((x) => sigOf(x.polygon) === sigOf(toGeo(b))); if (sb?.kind && !b.main && b.whatSrc !== 'owner') { b.what = sb.kind; b.whatSrc = 'lookup'; } }
-    if (M.base) for (const bb of M.base.blds) { const sb = src.buildings.find((x) => sigOf(x.polygon) === sigOf(toGeo(bb))); if (sb?.kind && !bb.main) { bb.what = sb.kind; bb.whatSrc = 'lookup'; } }
+    for (const b of M.blds) { const sb = src.buildings.find((x) => sigOf(x.polygon) === sigOf(toGeo(b))); if (whatOf(sb?.kind) && !b.main && b.whatSrc !== 'owner') { b.what = sb.kind; b.whatSrc = 'lookup'; } }
+    if (M.base) for (const bb of M.base.blds) { const sb = src.buildings.find((x) => sigOf(x.polygon) === sigOf(toGeo(bb))); if (whatOf(sb?.kind) && !bb.main) { bb.what = sb.kind; bb.whatSrc = 'lookup'; } }
     if (M.starter) return;
     M.m = measureNow(); M.baseM = baselineMeasure();
     if (M.edited && !M.drag) { // the owner already moved an outline: the lookup's street side now gives it front and back figures, so the list gets them too
@@ -491,7 +494,7 @@ export function initLotMap(opts) {
       Wd: 0, Hd: 0, frame: null, reach: null, photoBbox: null, wide: 'idle', wideReq: null, pan: null, viewTo: null, drag: null, lastTap: null, bundleRef: src.ref ?? null,
     };
     try {
-      src.buildings.forEach((b) => { try { const sh = makeShape(b.polygon, 'bld', b.main, b.main ? 'House' : 'Building'); if (b.kind && !b.main) { sh.what = b.kind; sh.whatSrc = 'lookup'; } M.blds.push(sh); } catch { /* skip an outline that is not a polygon */ } });
+      src.buildings.forEach((b) => { try { const sh = makeShape(b.polygon, 'bld', b.main, b.main ? 'House' : 'Building'); if (whatOf(b.kind) && !b.main) { sh.what = b.kind; sh.whatSrc = 'lookup'; } M.blds.push(sh); } catch { /* skip an outline that is not a polygon */ } });
       pickMain();
       if (src.driveway) { try { M.drv = makeShape(src.driveway, 'drv', false, 'Driveway'); } catch { M.drv = null; } }
       if (src.parcel) M.lot = makeShape(src.parcel, 'lot', false, 'Lot');
@@ -860,7 +863,7 @@ export function initLotMap(opts) {
 
   const areaOfShape = (sh) => (sh.kind === 'lot' ? 'lot' : sh.kind === 'drv' ? 'drv' : sh.kind === 'yard' ? sh.id : sh.main ? 'house' : sh.id);
   const areaShape = (a) => (a === 'house' ? live().find((b) => b.main) : shapeOf(a));
-  const areaName = (a) => { if (AREA_LABEL[a]) return AREA_LABEL[a]; const sh = shapeOf(a); return sh?.what ? WHAT_LOWER[sh.what] : 'building'; };
+  const areaName = (a) => { if (AREA_LABEL[a]) return AREA_LABEL[a]; const sh = shapeOf(a); return sh?.what ? WHAT_LOWER[sh.what] : 'other building'; };
   function structure() {
     // outlines, tap areas, and (only for the area being edited) edges, plus marks and corners; rebuilt whenever the corner list or the mode changes; positions are set by paint()
     D.gShapes.textContent = ''; D.gAreas.textContent = ''; D.gEdges.textContent = ''; D.gPlus.textContent = ''; D.gHandles.textContent = ''; D.maskG.textContent = ''; D.legend.textContent = '';
@@ -911,7 +914,7 @@ export function initLotMap(opts) {
     buildLegend();
   }
 
-  const shapeName = (sh) => (sh.kind === 'lot' ? 'Lot' : sh.kind === 'drv' ? 'Driveway' : sh.kind === 'yard' ? (sh.id === 'front' ? 'Front yard' : 'Back yard') : sh.main ? 'House' : sh.what ? WHAT_NAME[sh.what] : 'Building');
+  const shapeName = (sh) => (sh.kind === 'lot' ? 'Lot' : sh.kind === 'drv' ? 'Driveway' : sh.kind === 'yard' ? (sh.id === 'front' ? 'Front yard' : 'Back yard') : sh.main ? 'House' : sh.what ? WHAT_NAME[sh.what] : 'Other building');
   const swatch = (kind) => {
     const defsRef = (id) => `url(#${uid}-${id})`;
     const body = {
@@ -1878,7 +1881,7 @@ export function initLotMap(opts) {
   /** building outlines arrived (or changed) for the property on screen: swap them in place, keeping the frame and the photo */
   function refreshBuildings(src, sigB) {
     M.sigB = sigB; M.blds = [];
-    for (const b of src.buildings) { try { const sh = makeShape(b.polygon, 'bld', b.main, b.main ? 'House' : 'Building'); if (b.kind && !b.main) { sh.what = b.kind; sh.whatSrc = 'lookup'; } M.blds.push(sh); } catch { /* skip */ } }
+    for (const b of src.buildings) { try { const sh = makeShape(b.polygon, 'bld', b.main, b.main ? 'House' : 'Building'); if (whatOf(b.kind) && !b.main) { sh.what = b.kind; sh.whatSrc = 'lookup'; } M.blds.push(sh); } catch { /* skip */ } }
     pickMain();
     if (src.driveway && !(M.drv && M.drv.touched)) { try { M.drv = makeShape(src.driveway, 'drv', false, 'Driveway'); } catch { /* keep none */ } }
     const gb = M.drag ? M.gestureBefore : null; // a corner being dragged keeps the snapshot it started from

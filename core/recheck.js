@@ -154,15 +154,27 @@ function inWords(diff, before, after) {
 }
 
 /**
+ * The saved row with only the host's answer noted (MARKER_FIELDS), every saved value as it was. Null after a change of address: those values are
+ * the earlier address's. The part they had already said is no new answer, so nothing at all is written over it, its count of homes included.
+ * @param {{address:string|null, about:any, ideas:any[]}} before @param {any} about the marked `about` the check would save
+ */
+function keepRow(before, about) {
+  if (before.about?.addressChanged === true) return null;
+  if (partSaid(before.about)?.scope === about?.scope) return before;
+  return { ...before, about: { ...before.about, ...Object.fromEntries(Object.entries(about ?? {}).filter(([k]) => MARKER_FIELDS.includes(k))) } };
+}
+
+/**
  * The complete row the check would save (`after`), and every difference from the saved one in words (`changes`). Nothing else says what changes:
- * no changes means only MARKER_FIELDS are added, and any change is written only once the host has confirmed the list.
+ * no changes means only MARKER_FIELDS are added, and any change is written only once the host has confirmed the list. `keep` is the row written
+ * instead when they keep their saved values; null when that cannot be offered.
  * Whatever the lookup found takes the saved value's place in that row, also at the same address, so that a difference is listed and never dropped;
  * an idea without a figure now stays by name. Only a lookup that says nothing of the home leaves the saved values as they are. At the same address
  * and part, a count of homes this record does not give takes nothing away.
  * @param {{address:string|null, about:any, ideas:any[]}} before the row as the store has it
  * @param {{address?:string|null, about:any, ideas:any[], source:string|null}} found as a new scan would save it; `address` only with a unit the host
  *   named just now; `source`: core/lot-scope.js Part
- * @returns {{after:{address:string|null, about:any, ideas:any[]}, changes:Array<{text:string, paths:string[][]}>}}
+ * @returns {{after:{address:string|null, about:any, ideas:any[]}, keep:{address:string|null, about:any, ideas:any[]}|null, changes:Array<{text:string, paths:string[][]}>}}
  */
 export function recheckPlan(before, found) {
   const { scope, homes = null } = found.about ?? {}, said = partSaid(before.about), ideas = before.ideas ?? [];
@@ -179,7 +191,7 @@ export function recheckPlan(before, found) {
       return figure(x) === null ? x : without(x, FIGURE);
     }), ...found.ideas.filter((x) => !had.has(x.key))];
   }
-  return { after, changes: inWords(rowDiff(before, after), before, after) };
+  return { after, keep: keepRow(before, after.about), changes: inWords(rowDiff(before, after), before, after) };
 }
 
 /** Both stores (place id -> about, place id -> ideas) with this place's row put in exactly as it is, and every other place's untouched.

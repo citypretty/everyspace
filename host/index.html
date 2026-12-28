@@ -2084,9 +2084,9 @@ function mountAdd(root, { pending = null, onCancel = null, recheck = null } = {}
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : recheck ? { address: fullAddress(recheck) } : null,
-    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), changes: (result) => { const { changes } = recheckPlanFor(recheck, result); recheck.listed = JSON.stringify(changes); return changes; } } : null,
+    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), changes: (result) => { const { changes, keep } = recheckPlanFor(recheck, result); recheck.listed = JSON.stringify(changes); return { changes, canKeep: keep !== null }; } } : null,
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
-    onDone: (result) => (recheck ? saveRecheck(recheck, result) : saveProperty(result, pending)),
+    onDone: (result, { keep = false } = {}) => (recheck ? saveRecheck(recheck, result, keep) : saveProperty(result, pending)),
     ...(onCancel ? { onCancel } : {}),
   });
   // An address that arrives from the estimator is scanned straight away. The panel has no option for that, so its address form is sent as if the host had pressed "Scan my property".
@@ -2142,14 +2142,15 @@ function storeRow(placeId, row) {
     throw new Error('This browser did not keep the answer. Nothing was changed.');
   }
 }
-async function saveRecheck(tapped, result) {
+/** @param keepSaved the host keeps their saved values: only their answer is written (recheckPlan's `keep`) */
+async function saveRecheck(tapped, result, keepSaved) {
   const placeId = tapped.id, stored = async (query) => { try { return must(await query); } catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; } };
   // another tab or device may have changed the place since the tap: the row is read from the store, not from this page's copy
   const row = await stored(sb.from('properties').select('id, address, city, state, postal_code').eq('id', placeId).maybeSingle());
   const place = S.properties.find((p) => p.id === placeId); if (!row || !place) throw new Error('That place is no longer here.');
   if (['address', 'city', 'state', 'postal_code'].some((k) => (row[k] ?? null) !== (tapped[k] ?? null)) || keptWith(placeId) !== tapped.kept) return placeChanged(placeId);
-  const before = { about: readAbout()[placeId] ?? null, ideas: ideasOf(placeId) }, { after, changes } = recheckPlanFor(row, result);
-  if (JSON.stringify(changes) !== tapped.listed) return placeChanged(placeId); // only what was listed is ever written
+  const before = { about: readAbout()[placeId] ?? null, ideas: ideasOf(placeId) }, plan = recheckPlanFor(row, result), { changes } = plan, after = keepSaved ? plan.keep : plan.after;
+  if (JSON.stringify(changes) !== tapped.listed || !after) return placeChanged(placeId); // only what was listed is ever written
   storeRow(placeId, after);
   const wrote = keptWith(placeId), undo = () => { if (keptWith(placeId) === wrote) storeRow(placeId, before); };
   if (after.address !== row.address) {
@@ -2161,7 +2162,7 @@ async function saveRecheck(tapped, result) {
   }
   if (dlg().open) closeDialog();
   redrawPlace(place);
-  toast(!changes.length ? 'Checked — nothing changed' : after.about?.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.'
+  toast(!changes.length ? 'Checked — nothing changed' : keepSaved ? 'Checked. Your saved values are kept.' : after.about?.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.'
     : after.about?.homes >= 2 ? 'Saved: the whole lot is yours.' : 'Checked and saved.', false, true);
 }
 /** Not the place that was checked any more: nothing of the answer is used, and the page shows the place as it is now. */

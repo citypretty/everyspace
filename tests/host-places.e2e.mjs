@@ -1135,8 +1135,13 @@ try {
     const YARD_LINE = 'Backyard: $2,497 to $7,001 a year (local rules not applied), becomes $2,497 to $7,001 a year (local rules none on file)';
     const NEW_LINES = ['Private room: $2,844 to $5,619 a year (local rules applied), added as an idea', 'Garden bed space: $115 to $322 a year (local rules none on file), added as an idea'];
     const YARD_ADDED = 'Backyard: $2,497 to $7,001 a year (local rules none on file), added as an idea';
+    // the ways to answer the list: the saved values can be kept, except after a change of address, and then the reason is said
+    const answers = async (page, canKeep, what) => {
+      const got = await page.locator('dialog[open] [data-add-panel] .ap-actions button').allInnerTexts(), note = await page.locator('dialog[open] [data-ap=recheck-keep-note]').innerText();
+      check(JSON.stringify(got) === JSON.stringify(['Use these values', ...(canKeep ? ['Keep my saved values'] : []), 'Cancel']) && note === (canKeep ? '“Keep my saved values” only notes which part of the lot is yours. Every other value stays as you saved it.'
+        : 'The address was changed after these values were saved. They belong to the earlier address, so they cannot be kept for this one.'), `${what}: the answers offered (${got.join(' | ')}; ${note})`); };
     const listed = async (page, lines, what) => { await page.waitForSelector('dialog[open] [data-ap=recheck-changes]'); const got = await page.locator('dialog[open] [data-ap=recheck-changes] li').allInnerTexts();
-      check(JSON.stringify(got) === JSON.stringify(lines), `${what}: every difference is listed, old and new (${JSON.stringify(got)})`); };
+      check(JSON.stringify(got) === JSON.stringify(lines), `${what}: every difference is listed, old and new (${JSON.stringify(got)})`); await answers(page, true, what); };
     const confirmList = async (page) => { await page.click('dialog[open] [data-ap=recheck-confirm]'); const told = await toastText(page); await closed(page); return told; };
     const ask = async (page) => { await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=part-ask]'); };
     const noWrites = (b) => !b.log.some((r) => r.method !== 'GET' && /\/rest\/v1\/(properties|spaces)/.test(r.path));
@@ -1292,12 +1297,30 @@ try {
       const { context, page, b } = await savedPlace(LOT12, PICKED);
       await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-unit]'); await page.waitForSelector('dialog[open] [data-ap=recheck-changes]'); await shot(page, 'recheck-lost');
       const lost = await page.locator('dialog[open] [data-ap=recheck-changes] li').allInnerTexts();
-      check(JSON.stringify(lost) === JSON.stringify(['Kind of home: House, becomes Condo', 'Bedrooms: 12, removed', 'Backyard: $2,497 to $7,001 a year (local rules not applied), removed (the idea stays, without a figure)']), `"One home on it": what would go is listed (${JSON.stringify(lost)})`);
+      check(JSON.stringify(lost) === JSON.stringify(['Kind of home: House, becomes Condo', 'Bedrooms: 12, removed', 'Backyard: $2,497 to $7,001 a year (local rules not applied), removed (the idea stays, without a figure)']), `"One home on it": what would go is listed (${JSON.stringify(lost)})`); await answers(page, true, '"One home on it"');
       await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
       check(await same(page, LOT12, PICKED), 'Cancel at the list: untouched');
       await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-unit]'); await page.click('dialog[open] [data-ap=recheck-confirm]'); await toastText(page); await closed(page);
       const s = await store(page);
       check(s.about.scope === 'unit' && s.about.homes === 8 && s.about.bedrooms === null && JSON.stringify(s.ideas) === JSON.stringify([{ key: 'backyard', label: 'Backyard' }, { key: 'pool', label: 'Pool' }]) && noWrites(b), `confirmed: the lot's beds and yard figure are gone, the ideas stay by name (${JSON.stringify(s)})`);
+      await context.close();
+    }
+    {
+      // the whole lot is theirs, the beds are corrected and the private room was ruled out: the answer is saved without losing either
+      const mine = { ...LOT12, type: null, bedrooms: 4 }, lines = ['Bedrooms: 4, becomes 12', YARD_LINE, ...NEW_LINES];
+      const { context, page, b } = await savedPlace(mine, PICKED), address = b.db.properties[0].address;
+      await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, 'the whole lot, with corrections'); await shot(page, 'recheck-keep');
+      check(await same(page, mine, PICKED) && noWrites(b), 'nothing is saved before an answer');
+      await page.click('dialog[open] [data-ap=recheck-keep]'); const said = await toastText(page); await closed(page);
+      const answeredRow = { ...mine, scope: 'whole', homes: 8 };
+      check(said === 'Checked. Your saved values are kept.' && await same(page, answeredRow, PICKED) && b.db.properties[0].address === address && noWrites(b), `"Keep my saved values": the answer is saved, the beds and ideas are byte for byte the same (${said}; ${JSON.stringify(await store(page))})`);
+      check(!(await subject(page)).ideas.some(([k]) => k === 'private_room'), 'and no private room comes back');
+      await noToast(page); await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, 'checked once more');
+      await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
+      check(await same(page, answeredRow, PICKED) && noWrites(b), 'Cancel after that: untouched');
+      await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, 'and again');
+      const told = await confirmList(page), s = await store(page);
+      check(told === 'Saved: the whole lot is yours.' && isDeepStrictEqual(s, { about: { ...answeredRow, bedrooms: 12 }, ideas: [YARD, POOL, ROOM, BED] }) && noWrites(b), `"Use these values": exactly what was listed is saved (${told}; ${JSON.stringify(s)})`);
       await context.close();
     }
     {
@@ -1354,7 +1377,7 @@ try {
       const waiting = JSON.stringify(await store(page));
       await noToast(page); await page.click('[data-part-notice=address] [data-act=checkplace]'); await page.waitForSelector('dialog[open] [data-ap=recheck-changes]');
       const near = await page.locator('dialog[open] [data-ap=recheck-changes] li').allInnerTexts();
-      check(near.some((t) => /^Backyard: \$2,497 to \$7,001 a year/.test(t)) && !near.some((t) => /^(Kind|Bedrooms|Map|Address)/.test(t)), `another address at the same spot, same kind and bedrooms: the earlier figure is listed, not kept as current (${JSON.stringify(near)})`);
+      check(near.some((t) => /^Backyard: \$2,497 to \$7,001 a year/.test(t)) && !near.some((t) => /^(Kind|Bedrooms|Map|Address)/.test(t)), `another address at the same spot, same kind and bedrooms: the earlier figure is listed, not kept as current (${JSON.stringify(near)})`); await answers(page, false, 'another address at the same spot');
       await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
       check(JSON.stringify(await store(page)) === waiting && await page.locator('[data-part-notice=address]').count() === 1, 'Cancel: nothing is written, not even the marker, and the line about the previous address stays');
       await page.click('[data-part-notice=address] [data-act=checkplace]'); await page.click('dialog[open] [data-ap=recheck-confirm]'); const told = await toastText(page); await closed(page);
@@ -1367,7 +1390,7 @@ try {
       await edit(() => page.fill('dialog[open] #place-address', STREET));
       await noToast(page); await again(page, '[data-ap=recheck-changes]');
       const lost = await page.locator('dialog[open] [data-ap=recheck-changes] li').allInnerTexts();
-      check(lost[0] === 'Kind of home: Condo, becomes House' && lost[1] === 'Bedrooms: 5, becomes 3' && lost[2] === 'Map position: 34.176, -118.562, becomes 34.06, -118.26' && lost.some((t) => /^Backyard: \$2,497 to \$7,001 a year/.test(t)), `another property: what the old one had is listed first (${JSON.stringify(lost)})`);
+      check(lost[0] === 'Kind of home: Condo, becomes House' && lost[1] === 'Bedrooms: 5, becomes 3' && lost[2] === 'Map position: 34.176, -118.562, becomes 34.06, -118.26' && lost.some((t) => /^Backyard: \$2,497 to \$7,001 a year/.test(t)), `another property: what the old one had is listed first (${JSON.stringify(lost)})`); await answers(page, false, 'another property');
       await page.click('dialog[open] [data-ap=recheck-confirm]'); await toastText(page); await closed(page);
       const s = await store(page);
       check(s.about.bedrooms === 3 && s.about.lat === 34.06 && s.about.scope === 'whole' && !s.about.addressChanged && posts(b, 'properties').length === 0, `then the new address's record is kept (${JSON.stringify(s.about)})`);

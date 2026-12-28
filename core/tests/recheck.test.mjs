@@ -48,7 +48,8 @@ test('at the same address, one home or the whole lot: equal values add only the 
   const about = saved(HERE);
   for (const [scope, homes, source] of [['whole', 1, 'one_home'], ['whole', 8, 'host'], ['unit', null, 'record']]) {
     const p = plan(about, [YARD], { about: { ...about, scope, homes }, ideas: [YARD], source });
-    assert.deepEqual(p, { after: { address: typedAt(), about: { ...about, scope, homes }, ideas: [YARD] }, changes: [] });
+    const row = { address: typedAt(), about: { ...about, scope, homes }, ideas: [YARD] };
+    assert.deepEqual(p, { after: row, keep: row, changes: [] });
     assert.deepEqual(texts(plan(about, [YARD], { about: { ...about, bedrooms: 9, scope, homes }, ideas: [YARD], source })), ['Bedrooms: 3, becomes 9']);
   }
 });
@@ -106,6 +107,31 @@ test('a part or a count the host already had is listed when it is replaced; a co
   assert.deepEqual(texts(p), ['Bedrooms: 3, becomes 12', 'Your part: One home, becomes The whole lot', 'Backyard: $2,497 to $7,001 a year (local rules not applied), removed (the idea stays, without a figure)']);
 });
 
+test('"The whole lot" with a private room ruled out and the beds corrected: keeping the saved values saves only the answer', async () => {
+  const whole = answerScan(await scanOf('apartments'), 'whole'), ideas = whole.ideas.filter((i) => i.lowCents !== null).map(({ key, label, lowCents, highCents }) => ({ key, label, lowCents, highCents, rulesApplied: false, rulesCoverage: 'none', fromScan: true }));
+  const room = ideas.find((i) => i.key === 'private_room'), beds = whole.facts.find((f) => f.key === 'bedrooms').value;
+  assert.ok(room && beds !== 4, 'the record offers the room and gives another count of beds');
+  for (const mark of [{}, { scope: 'whole_unsaid', homes: 8 }]) {
+    const about = saved(HERE, { bedrooms: 4, photo: { yardSqft: 400, corrected: true }, ...mark }), mine = [YARD, { key: 'pool', label: 'My pool' }], was = JSON.stringify([about, mine]);
+    const p = plan(about, mine, { about: { type: 'house', bedrooms: beds, ...HERE, scope: 'whole', homes: 8 }, ideas, source: 'host' });
+    assert.deepEqual(p.keep, { address: typedAt(), about: { ...about, scope: 'whole', homes: 8 }, ideas: mine });
+    // a removed idea is kept as nothing at all, so it is listed as any idea that is not saved now
+    assert.ok(texts(p).includes(`Bedrooms: 4, becomes ${beds}`));
+    assert.equal(texts(p).filter((t) => t.startsWith(`${room.label}: `) && t.endsWith(', added as an idea')).length, 1);
+    assert.ok(p.after.ideas.some((i) => i.key === 'private_room'));
+    assert.equal(JSON.stringify([about, mine]), was);
+  }
+});
+
+test('the saved values can be kept only at the address they were saved for; a part already said is left as it was, with its count', () => {
+  const marked = saved(HERE, { scope: 'whole', homes: 8 }), A = '12 Elm St, Los Angeles, CA 90097';
+  const found = { about: { ...marked, bedrooms: 5, homes: 1 }, ideas: [NEW_YARD] };
+  assert.equal(plan(aboutAfterEdit(marked, A, '14 Elm St, Los Angeles, CA 90097'), [YARD], found).keep, null);
+  for (const same of ['12 Elm Street, Los Angeles, CA 90097-0001', '12 Elm St, Los Angeles, CA']) { const about = aboutAfterEdit(marked, A, same); assert.deepEqual(plan(about, [YARD], found).keep, { address: typedAt(), about, ideas: [YARD] }); }
+  assert.deepEqual(plan(marked, [YARD], { about: { ...found.about, scope: 'unit', homes: 8 } }).keep.about, { ...marked, scope: 'unit' });
+  assert.deepEqual(plan(marked, [YARD], { ...found, address: typedAt('Unit 1') }).keep.address, typedAt(), 'a unit named now goes into the address only with the values found');
+});
+
 test('local rules, a unit the host names now, and fields this file has no words for are listed as well', () => {
   const about = { ...saved(HERE), addressChanged: true }, to = saved(HERE, { scope: 'whole', homes: 1 });
   assert.deepEqual(texts(plan(about, [{ ...YARD, rulesApplied: true, rulesCoverage: 'full' }], { about: to, ideas: [YARD] })), ['Backyard: $2,497 to $7,001 a year (local rules applied), becomes $2,497 to $7,001 a year (local rules not applied)']);
@@ -131,7 +157,7 @@ test('400 made-up places: the fields the write changes are exactly the fields li
   const home = () => ({ type: pick('house', 'condo', null), bedrooms: pick(null, 0, 2, 3, 12), lat: pick(null, 34.06, 34.0601), lng: pick(null, -118.26, -118.2601) });
   const spaces = () => ['s1', 's2'].filter(() => rnd() < 0.5).map((id) => ({ id, title: pick('Whole home', 'Yard') }));
   const photo = () => (rnd() < 0.3 ? { photo: { yardSqft: pick(400, 900), corrected: true } } : {}), listings = () => (rnd() < 0.3 ? { listings: [{ id: 'l1', channel: pick('airbnb', 'vrbo') }] } : {});
-  let quiet = 0, listed = 0;
+  let quiet = 0, listed = 0, kept = 0, refused = 0;
   for (let n = 0; n < 400; n++) {
     const mark = pick(null, null, { scope: 'unit', homes: pick(null, 8) }, { scope: 'whole', homes: pick(1, 8) }, { scope: 'whole_unsaid', homes: 8 });
     let about = rnd() < 0.1 ? null : { ...home(), ...photo(), ...listings(), ...(rnd() < 0.3 ? { spaces: spaces() } : {}), ...mark };
@@ -155,8 +181,26 @@ test('400 made-up places: the fields the write changes are exactly the fields li
     assert.equal(rowDiff(before, row).length, paths.length);
     for (const x of p.changes) { assert.ok(x.text.trim() && !/undefined|NaN|\[object|null/.test(x.text), x.text); const m = /^[^:]+: (.*), becomes (.*)$/.exec(x.text); if (m) assert.notEqual(m[1], m[2], x.text); }
     if (about?.addressChanged) for (const i of row.ideas) assert.ok(!i.lowCents || found.ideas.some((f) => f.key === i.key && f.lowCents === i.lowCents && f.highCents === i.highCents), 'no figure of the earlier address is left');
+    // the three answers, each written into the stores and read back
+    const read = (o) => ({ about: o.about.p1 ?? null, ideas: o.ideas.p1 ?? [] }), saving = (r) => JSON.parse(JSON.stringify(putRow(stores, 'p1', r))), bare = (o) => JSON.stringify(Object.entries(o ?? {}).filter(([k]) => !MARKER_FIELDS.includes(k)));
+    assert.deepEqual(read(stores), { about: before.about, ideas: before.ideas }, 'Cancel: the saved row');
+    assert.deepEqual({ address: p.after.address, ...read(wrote) }, JSON.parse(JSON.stringify(p.after)), 'Use these values: exactly `after`');
+    assert.equal(p.keep === null, about?.addressChanged === true);
+    if (p.keep) {
+      const w = saving(p.keep), r = read(w);
+      assert.equal(p.keep.address, before.address);
+      assert.equal(JSON.stringify(r.ideas), JSON.stringify(before.ideas));
+      assert.equal(bare(r.about), bare(before.about), 'Keep my saved values: nothing but the answer differs');
+      assert.equal(r.about.scope, scope);
+      if (about?.scope === scope) assert.deepEqual(r.about, about);
+      assert.deepEqual([w.about.p2, w.ideas.p2], [other.about.p2, other.ideas.p2]);
+      if (paths.length) kept++;
+    } else refused++;
+    // an idea that is not saved now, also one taken off earlier, comes in only with its own line
+    for (const i of row.ideas) if (!before.ideas.some((x) => x.key === i.key)) assert.equal(p.changes.filter((x) => x.text.startsWith(`${i.label}: `) && x.text.endsWith(', added as an idea')).length, 1, input);
     if (paths.length) listed++; else quiet++;
   }
+  assert.ok(kept > 200 && refused > 20, `kept ${kept}, not offered ${refused}`);
   assert.ok(quiet > 20 && listed > 200, `both kinds are met (${quiet} with nothing to list, ${listed} with a list)`);
 });
 

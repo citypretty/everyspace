@@ -1,0 +1,18 @@
+/* Host Console: the first visit in 3 steps (host/first-visit.js). Colours and type come from the page. */
+.fv { margin: 0 0 20px; }
+.fv-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fv-head h2 { margin: 0; min-width: 0; }
+.fv .btn { min-height: 44px; }
+.fv .fv-hide { min-width: 44px; flex: none; }
+.fv-steps { list-style: none; margin: 12px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.fv-step { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.fv-step[data-state="next"] { border-color: var(--accent); background: var(--accent-soft); }
+.fv-state { margin: 0; font-size: .8125rem; font-weight: 700; color: var(--muted); }
+.fv-step[data-state="done"] .fv-state { color: var(--ok); }
+.fv-step[data-state="next"] .fv-state { color: var(--ink); }
+.fv-step h3 { margin: 0; font-size: 1rem; }
+.fv-text { margin: 0 0 6px; font-size: .875rem; color: var(--ink-2); }
+.fv-step .btn { margin-top: auto; width: 100%; justify-content: center; }
+.fv .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 700px) { .fv-steps { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .fv, .fv * { transition: none; animation: none; } }

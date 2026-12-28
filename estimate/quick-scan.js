@@ -2,7 +2,7 @@
 // and its own earnings glue (the same steps as compute() in estimate/app.js, with the default goal), returned as a
 // small, stable result. Nothing is measured, estimated or priced here: every number comes from the lookup or from /core.
 // No DOM, no storage. The only global used is `fetch`, and only when `deps.fetch` is not given.
-import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile, BUILDINGS_MAX_MS } from './county-path.js';
+import { runCountyPath, runOlderPath, sessionFetch, mergeProfile, settleProfile, BUILDINGS_MAX_MS, EXTRAS_CAP_MS } from './county-path.js';
 import { createProfile } from '../core/profile.js';
 import { legalIncomeView, RULE_PLACES } from '../core/legal-income.js';
 import { carriedOverrides } from '../core/handover.js';
@@ -151,8 +151,8 @@ async function run(address, deps, signal) {
     let out = null;
     try {
       const c = resolved
-        ? await runCountyPath(displayAddress(resolved), { photoMs: BUILDINGS_MAX_MS, queryOpts, fetch: fetchFn, now, onStage, resolved })
-        : await runCountyPath(typed.base, { photoMs: BUILDINGS_MAX_MS, rulesFrom, rulesDisagree, queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
+        ? await runCountyPath(displayAddress(resolved), { photoMs: BUILDINGS_MAX_MS, mapMs: EXTRAS_CAP_MS, queryOpts, fetch: fetchFn, now, onStage, resolved })
+        : await runCountyPath(typed.base, { photoMs: BUILDINGS_MAX_MS, mapMs: EXTRAS_CAP_MS, rulesFrom, rulesDisagree, queryOpts, fetch: fetchFn, now, onStage, nominatimLimiter: limiter, ...(deps.picked ? { picked: deps.picked } : {}) });
       if (c.kind === 'ok' || c.kind === 'confirm' || c.kind === 'unit') out = c;
     } catch (e) { if (signal?.aborted) throw e; /* the older path answers instead */ }
     // the parcel matched but its records could not be read: not an exact match on screen (review #13); the reason says try again

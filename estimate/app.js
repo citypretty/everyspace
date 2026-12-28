@@ -497,7 +497,7 @@ function follow(run, pending) {
   const parts = pending.filter((p) => p && p.promise);
   if (!parts.length) { progress.done(); return; }
   for (const p of parts) for (const k of p.keys ?? []) S.loading.add(k);
-  const left = new Set(parts.filter((p) => p.part !== 'photo')); // the photo is the slowest and nothing waits for it, the progress line included
+  const left = new Set(parts.filter((p) => p.part !== 'photo' && !p.late)); // the photo and a late map answer are the slowest and nothing waits for them, the progress line included
   const nextStage = () => {
     if (!left.size) { progress.done(); return; }
     progress.stage([...left].some((p) => p.part === 'buildings') ? 'buildings' : 'finishing');

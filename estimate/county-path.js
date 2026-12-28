@@ -6,9 +6,10 @@
 // layer, LARIAC building outlines), assembled by core/property-profile.js. Only when that path cannot answer does the
 // older path in core/parcel.js run (OpenStreetMap Nominatim, then the county parcel service).
 // The optional extras (pool, transit stop) prefer official sources: the stop from Caltrans' California Transit Stops
-// layer, the pool from the LA County Assessor use code where it shows one. OpenStreetMap's Overpass service (often slow:
-// one attempt per mirror, a hard cap of EXTRAS_CAP_MS) is asked at the same time and used for what those cannot answer,
-// and on the older path also for building outlines. "Could not check" is shown when both fail. Nothing is stored outside memory.
+// layer, the pool from the LA County Assessor use code where it shows one. OpenStreetMap's Overpass service (often slow or
+// answering 504) is asked only for what those cannot answer: the pool in a small request of its own, stops in another, each tried
+// again once, and on the older path also building outlines. After EXTRAS_CAP_MS the page says "Could not check" and stops
+// waiting; a pool answer that comes later (up to MAP_MAX_MS) still fills in. Nothing is stored outside memory.
 //
 // Everywhere else (an address the county locator does not know, a typed state other than CA, or a suggestion chosen with coordinates) the
 // "nationwide path" runs through the same assembler: county from the map location (FCC, TIGERweb), building outline from Overture Maps,
@@ -45,8 +46,12 @@ export const BUILDINGS_MAX_MS = 6000;
  */
 export const PHOTO_REQUEST_MS = 20000;
 export const PHOTO_MAX_MS = 25000;
-/** Overpass: hard cap for the optional extras, and the delay before the second mirror is also asked. */
+/** Overpass: how long the page waits for the optional extras, and the delay before the second mirror is also asked. */
 export const EXTRAS_CAP_MS = 6000;
+/** Overpass: one attempt, the pause before the only retry, and the whole time a late pool answer is still used. */
+export const MAP_ATTEMPT_MS = 12000;
+export const MAP_RETRY_MS = 1000;
+export const MAP_MAX_MS = 25000;
 export const MIRROR_STAGGER_MS = 1500;
 export const OVERPASS_ENDPOINTS = OVERPASS;
 /** A map server that says "too many requests" or refuses the connection is left alone this long, unless it names a time itself. */
@@ -93,7 +98,8 @@ function arcgisError(buf) {
  * A fetch that shares one network request between every caller asking for the same thing (same method, URL and body)
  * for the rest of the page session, in memory only. A failed or non-OK answer, or an ArcGIS error body, is forgotten so a later try asks again.
  * Each caller keeps its own abort signal (its own timeout); the shared request itself stops after `hardMs`, or after the
- * `maxMs` its first caller asks for when that is longer (the slow photo service).
+ * `maxMs` its first caller asks for when that is longer (the slow photo service), or after exactly `exactMs` (a request that
+ * will be tried again: the first try must be over, or the second would only join it).
  * @param {(url:string, init?:any)=>Promise<any>} base
  */
 export function sessionFetch(base, { hardMs = 15000 } = {}) {
@@ -107,8 +113,8 @@ export function sessionFetch(base, { hardMs = 15000 } = {}) {
     let p = cache.get(key);
     if (!p) {
       const ctl = new AbortController();
-      const { signal: _ignored, maxMs = 0, ...rest } = init;
-      const t = setTimeout(() => ctl.abort(), Math.max(hardMs, Number(maxMs) || 0));
+      const { signal: _ignored, maxMs = 0, exactMs = 0, ...rest } = init;
+      const t = setTimeout(() => ctl.abort(), Number(exactMs) || Math.max(hardMs, Number(maxMs) || 0));
       p = Promise.resolve().then(() => base(url, { ...rest, signal: ctl.signal }))
         .then(async (res) => ({ ok: Boolean(res?.ok), status: res?.status ?? 0, body: await res.arrayBuffer(), headers: res.headers ? [...res.headers] : [] }))
         .finally(() => clearTimeout(t));
@@ -193,43 +199,52 @@ function lotRadius(point, boundary) {
 }
 
 /**
- * Overpass with one attempt per mirror: the first mirror at once, the next after MIRROR_STAGGER_MS or as soon as the
- * previous one fails; the first good answer wins and the rest are cancelled. Gives up after `capMs` in total. Never rejects.
+ * Overpass: the first mirror at once, the next after MIRROR_STAGGER_MS or as soon as the previous one fails; the first good
+ * answer wins and the rest are cancelled. When all have failed and the last failure was the server being busy (500, 502, 504, a
+ * runtime error in the answer, or no answer in `attemptMs`), one more try after `retryMs`. Gives up after `capMs` in total. Never rejects.
  * A server that answered 429 or 503, or could not be reached, is not asked again until its Retry-After (or MAP_REST_MS) has passed.
  */
-export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, staggerMs = MIRROR_STAGGER_MS, endpoints: all = OVERPASS_ENDPOINTS, nowMs = Date.now } = {}) {
+export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, attemptMs = MAP_ATTEMPT_MS, retryMs = MAP_RETRY_MS, staggerMs = MIRROR_STAGGER_MS, endpoints: all = OVERPASS_ENDPOINTS, nowMs = Date.now } = {}) {
   const rest = mapRest.get(deps.fetch) ?? new Map();
   mapRest.set(deps.fetch, rest);
   const endpoints = all.filter((ep) => !(rest.get(ep) > nowMs()));
   if (!endpoints.length) return Promise.resolve({ ok: false, reason: 'map server resting' });
   const stop = new AbortController();
   const live = stoppable(deps.fetch, stop.signal);
+  const tryMs = Math.min(attemptMs, capMs);
+  let busy = false; // was the last failure one that a second try can cure?
   const f = async (url, init) => {
+    busy = false;
     const ep = endpoints.find((e) => String(url).startsWith(e)) ?? '';
     try {
-      const res = await live(url, init);
+      const res = await live(url, { ...init, exactMs: tryMs });
+      busy = [200, 500, 502, 504].includes(res?.status); // 200: only looked at when the answer turns out to hold an error
       const after = Number(res?.headers?.get?.('retry-after'));
       if (res?.status === 429 || res?.status === 503) rest.set(ep, nowMs() + (after > 0 ? Math.min(after * 1000, 86400000) : MAP_REST_MS));
       return res;
     } catch (e) {
-      if (e?.name !== 'AbortError') rest.set(ep, nowMs() + MAP_REST_MS);
+      if (e?.name !== 'AbortError') rest.set(ep, nowMs() + MAP_REST_MS); else busy = true;
       throw e;
     }
   };
   return new Promise((resolve) => {
-    let settled = false, failed = 0, next = 0, timer = null;
+    let settled = false, failed = 0, next = 0, timer = null, retried = false;
     const finish = (v) => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(cap); stop.abort(); resolve(v); };
     const cap = setTimeout(() => finish({ ok: false, reason: 'cap' }), capMs);
+    const failure = (r) => {
+      if (settled) return;
+      if (++failed < endpoints.length) { launch(); return; }
+      if (!busy || retried) { finish(r); return; }
+      retried = true; failed = endpoints.length - 1; next = endpoints.length - 1;
+      timer = setTimeout(launch, retryMs);
+    };
     const launch = () => {
       if (settled || next >= endpoints.length) return;
       const ep = endpoints[next++];
       clearTimeout(timer);
       if (next < endpoints.length) timer = setTimeout(launch, staggerMs);
-      overpassNear(point, opts, { ...deps, fetch: f, overpassEndpoints: [ep], timeoutMs: capMs }).then((r) => {
-        if (r.ok) finish(r);
-        else if (++failed >= endpoints.length) finish(r);
-        else launch();
-      }, () => { if (++failed >= endpoints.length) finish({ ok: false, reason: 'error' }); else launch(); });
+      overpassNear(point, opts, { ...deps, fetch: f, overpassEndpoints: [ep], timeoutMs: tryMs })
+        .then((r) => (r.ok ? finish(r) : failure(r)), () => failure({ ok: false, reason: 'error' }));
     };
     launch();
   });
@@ -241,14 +256,17 @@ const osmMeta = (osm, confidence, extra = {}) => ({ tag: 'estimated', source: OS
 /** The map did not answer: pool and transit are said to be unchecked, never left out without a word. */
 const extrasUnchecked = () => Object.fromEntries(EXTRA_KEYS.map((k) => [k, unavailable(NOT_CHECKED, OSM_NAME)]));
 
-/** Pool and transit stop from one Overpass answer, as the older path records them. Only values that were found. */
-async function poolAndTransit(osm, point, boundary, deps) {
-  const attrs = {};
+/** A pool mapped on the parcel, or null: a map without one never means there is none. */
+async function poolFromMap(osm, point, boundary, deps) {
   const pl = await poolNear(point, deps, { osm, parcel: boundary });
-  if (pl?.ok && boundary && pl.pools.length) attrs.pool_present = sourced(true, osmMeta(osm, CONFIDENCE.osmPool, { method: 'OSM swimming_pool feature on the parcel', note: 'A mapped pool; the owner should confirm.' }));
+  return pl?.ok && boundary && pl.pools.length ? sourced(true, osmMeta(osm, CONFIDENCE.osmPool, { method: 'OSM swimming_pool feature on the parcel', note: 'A mapped pool; the owner should confirm.' })) : null;
+}
+
+/** Transit stop from an Overpass answer. */
+async function transitFromMap(osm, point, deps) {
   const tr = await transitNear(point, deps, { osm });
-  if (tr?.ok && tr.nearest) attrs.transit_distance_m = sourced(Math.round(tr.nearest.distanceM), osmMeta(osm, CONFIDENCE.transit, { unit: 'm', method: `straight-line distance to the nearest mapped ${tr.nearest.kind.replace('_', ' ')}${tr.nearest.name ? ' (' + tr.nearest.name + ')' : ''}`, note: 'Not walking distance; OSM may be incomplete.' }));
-  return attrs;
+  if (!tr?.ok || !tr.nearest) return null;
+  return sourced(Math.round(tr.nearest.distanceM), osmMeta(osm, CONFIDENCE.transit, { unit: 'm', method: `straight-line distance to the nearest mapped ${tr.nearest.kind.replace('_', ' ')}${tr.nearest.name ? ' (' + tr.nearest.name + ')' : ''}`, note: 'Not walking distance; OSM may be incomplete.' }));
 }
 
 /**
@@ -264,31 +282,52 @@ export function poolFromRecord(profile, now) {
 }
 
 /**
- * Pool and transit stop: the official sources, with Overpass (`askMap`) as the fallback for what they cannot answer. All
- * requests start at once and share one deadline; the map answer is waited for only when it is needed.
- * `recordsP` resolves to {profile, boundary} once the county record is in; no request waits for it.
+ * Pool and transit stop: the official sources first, Overpass for what they cannot answer. The pool question (`askPool`) goes out at once
+ * unless the record at hand (`record`) already shows a pool; the map is asked for stops at once outside California, else only when Caltrans
+ * did not answer. The page waits until one shared deadline. `recordsP` resolves to {profile, boundary} once the county record is in.
+ * @returns {{shown: Promise<Record<string, any>>, late: Promise<Record<string, any>|null>}} `late`: a pool answer that came after the deadline
  */
-async function mapExtras({ point, state, recordsP, askMap, ctx }) {
-  const timeoutMs = Math.min(ctx.stopsTimeoutMs ?? STOPS_TIMEOUT_MS, ctx.extrasCapMs ?? EXTRAS_CAP_MS);
-  const stopP = state === 'CA' ? nearestStateStop(point, { fetch: ctx.fetch, now: ctx.now, timeoutMs }) : Promise.resolve({ ok: false });
-  const mapP = askMap();
-  const [{ profile, boundary }, stop] = await Promise.all([recordsP, stopP]);
-  const pool = poolFromRecord(profile, ctx.now);
-  let attrs = {};
-  if (!pool || !stop.ok) {
-    const osm = await mapP;
-    attrs = osm.ok ? await poolAndTransit(osm, point, boundary, { fetch: ctx.fetch, now: ctx.now }) : extrasUnchecked();
-  }
-  if (pool) attrs.pool_present = pool;
-  if (stop.ok) {
-    const n = stop.nearest;
-    attrs.transit_distance_m = n
-      ? sourced(Math.round(n.distanceM), { tag: 'estimated', source: STOPS_NAME, sourceUrl: STOPS_URL, retrievedAt: stop.retrievedAt, confidence: 0.8, unit: 'm',
-        method: `straight-line distance to the nearest published stop${n.name ? ` (${n.name}${n.agency ? ', ' + n.agency : ''})` : ''}`, note: 'Not walking distance. Service frequency is not considered.' })
-      : unavailable(`no transit stop published within ${stop.radiusM} m`, STOPS_NAME);
-  }
-  return attrs;
+function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
+  const cap = ctx.extrasCapMs ?? EXTRAS_CAP_MS, end = Date.now() + cap, left = () => Math.max(0, end - Date.now());
+  const deps = { fetch: ctx.fetch, now: ctx.now };
+  const poolP = record && poolFromRecord(record, ctx.now) ? Promise.resolve(null) : askPool();
+  const stopP = state === 'CA' ? nearestStateStop(point, { ...deps, timeoutMs: Math.min(ctx.stopsTimeoutMs ?? STOPS_TIMEOUT_MS, cap) }) : Promise.resolve({ ok: false });
+  const mapStopP = stopP.then((stop) => (stop.ok || left() < 500 ? null : overpassCapped(point, { want: ['stops'], serverSeconds: Math.ceil(left() / 1000) }, deps, { capMs: left() })));
+  // {pool} once it is known: a value, or null when the map answered and shows none; {} when it could not be checked
+  const poolAnswer = (async () => {
+    const [{ profile, boundary }, osm] = await Promise.all([recordsP, poolP]);
+    const onRecord = poolFromRecord(profile, ctx.now);
+    return onRecord ? { pool: onRecord } : osm?.ok ? { pool: await poolFromMap(osm, point, boundary, deps) } : {};
+  })();
+  const settledRecord = recordsP.then(({ profile }) => poolFromRecord(profile, ctx.now));
+  const shown = (async () => {
+    const [onRecord, stop] = await Promise.all([settledRecord, stopP]);
+    const attrs = extrasUnchecked();
+    const [pool, osm] = await Promise.all([onRecord ? { pool: onRecord } : within(poolAnswer, left(), {}), stop.ok ? null : within(mapStopP, left(), null)]);
+    if ('pool' in pool) { if (pool.pool) attrs.pool_present = pool.pool; else delete attrs.pool_present; }
+    if (!stop.ok && osm?.ok) { const t = await transitFromMap(osm, point, deps); if (t) attrs.transit_distance_m = t; else delete attrs.transit_distance_m; }
+    if (stop.ok) {
+      const n = stop.nearest;
+      attrs.transit_distance_m = n
+        ? sourced(Math.round(n.distanceM), { tag: 'estimated', source: STOPS_NAME, sourceUrl: STOPS_URL, retrievedAt: stop.retrievedAt, confidence: 0.8, unit: 'm',
+          method: `straight-line distance to the nearest published stop${n.name ? ` (${n.name}${n.agency ? ', ' + n.agency : ''})` : ''}`, note: 'Not walking distance. Service frequency is not considered.' })
+        : unavailable(`no transit stop published within ${stop.radiusM} m`, STOPS_NAME);
+    }
+    return attrs;
+  })();
+  // null clears "could not check" when the map did answer in the end and shows no pool: the line is then an ordinary blank
+  const late = Promise.all([shown, poolAnswer]).then(([attrs, a]) => (attrs.pool_present?.note === NOT_CHECKED && 'pool' in a ? { pool_present: a.pool } : null)).catch(() => null);
+  return { shown, late };
 }
+
+/** The pool question on its own: a small request about the lot, with time for a second try. */
+function askPoolOf(point, radiusM, ctx) {
+  const capMs = ctx.mapMs ?? ctx.extrasCapMs ?? MAP_MAX_MS;
+  return overpassCapped(point, { buildingRadiusM: radiusM, want: ['pools'], serverSeconds: Math.ceil(Math.min(capMs, MAP_ATTEMPT_MS) / 1000) }, { fetch: ctx.fetch, now: ctx.now }, { capMs });
+}
+/** The two pending parts of the extras: what the page waits for, and the pool answer that comes after it (`late`: nothing waits for it). */
+const extrasParts = (x) => [{ keys: EXTRA_KEYS, part: 'extras', promise: x ? x.shown.then((attrs) => ({ attrs })).catch(() => ({ attrs: extrasUnchecked() })) : Promise.resolve(null) },
+  { keys: [], part: 'late-pool', late: true, promise: x ? x.late.then((attrs) => (attrs ? { attrs } : null)) : Promise.resolve(null) }];
 
 /** The county assembler's output -> the estimator's profile (same additions as before: city, total open ground). */
 export function countyProfile(pj, now) {
@@ -416,16 +455,13 @@ export async function runCountyPath(typed, ctx) {
   const buildingsDone = within(shownP.then((full) => (full ? asPart(full) : null)), (ctx.buildingsMs ?? BUILDINGS_MAX_MS) + 50, null)
     .then((v) => { if (!v) stopAll.abort(); return v; });
   const photoDone = photoPart(shownP, pFull, asPart, ctx).then((v) => { stopAll.abort(); return v; });
-  const extrasDone = point
-    ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx,
-      askMap: () => overpassCapped(point, { buildingRadiusM: lotRadius(point, boundary) }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) })
-      .then((attrs) => ({ attrs })).catch(() => ({ attrs: extrasUnchecked() }))
-    : Promise.resolve(null);
+  const extras = extrasParts(point ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, record: profile, recordsP: Promise.resolve({ profile, boundary }), ctx,
+    askPool: () => askPoolOf(point, lotRadius(point, boundary), ctx) }) : null);
   return {
     kind: 'ok', profile, summary: `used ${COUNTY_SOURCE}`,
     // the assessor's own situs address of the parcel opened (checked against the typed address when a parcel number was handed over)
     parcelSitus: pj.details?.parcel?.situs ?? null,
-    pending: [{ keys: buildingKeys, part: 'buildings', promise: buildingsDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }, { keys: [], part: 'photo', promise: photoDone }],
+    pending: [{ keys: buildingKeys, part: 'buildings', promise: buildingsDone }, ...extras, { keys: [], part: 'photo', promise: photoDone }],
   };
 }
 
@@ -481,13 +517,11 @@ async function runNationwide(typed, ctx, env) {
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
   const photoDone = photoPart(within(finalP, ctx.lotMs ?? LOT_MAX_MS, null), build, asProfile, ctx).then((v) => { stopAll.abort(); return v; });
   const recordsP = within(finalP, ctx.lotMs ?? LOT_MAX_MS, null).then((pj) => ({ profile: pj ? countyProfile(pj, ctx.now) : profile, boundary: pj?.details?.parcel_boundary ?? null }));
-  const extrasDone = mapExtras({ point, state: first.details?.county?.state ?? profile.attributes.jurisdiction?.value?.state, recordsP, ctx,
-    askMap: () => overpassCapped(point, { buildingRadiusM: 60 }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) })
-    .then((attrs) => ({ attrs })).catch(() => ({ attrs: extrasUnchecked() }));
+  const extras = extrasParts(mapExtras({ point, state: first.details?.county?.state ?? profile.attributes.jurisdiction?.value?.state, recordsP, ctx, askPool: () => askPoolOf(point, 60, ctx) }));
   return {
     kind: 'ok', profile, summary: `used ${NATIONAL_SOURCE}`,
     parcelSitus: first.details?.parcel?.situs ?? null,
-    pending: [{ keys: unfilled(NATIONAL_BUILDING_KEYS), part: 'buildings', promise: buildingsDone }, { keys: unfilled(NATIONAL_LOT_KEYS), part: 'lot', promise: lotDone }, { keys: EXTRA_KEYS, part: 'extras', promise: extrasDone }, { keys: [], part: 'photo', promise: photoDone }],
+    pending: [{ keys: unfilled(NATIONAL_BUILDING_KEYS), part: 'buildings', promise: buildingsDone }, { keys: unfilled(NATIONAL_LOT_KEYS), part: 'lot', promise: lotDone }, ...extras, { keys: [], part: 'photo', promise: photoDone }],
   };
 }
 
@@ -514,9 +548,9 @@ export async function runOlderPath(address, ctx) {
   const boundary = profile.attributes.parcel_boundary?.value ?? null;
   const deps = { fetch: ctx.fetch, now: ctx.now };
   const keys = ['building_footprint_sqft', 'yard_area_sqft', ...EXTRA_KEYS];
-  // the map is also needed here for the building outlines, so it is asked once, whatever the official sources answer
-  const mapP = point ? overpassCapped(point, { buildingRadiusM: boundary ? lotRadius(point, boundary) : 60 }, deps, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) : null;
-  const later = point ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx, askMap: () => mapP }).then(async (attrs) => {
+  // the map is also needed here for the building outlines, so they and the pool are one request, whatever the official sources answer
+  const mapP = point ? overpassCapped(point, { buildingRadiusM: boundary ? lotRadius(point, boundary) : 60, want: ['buildings', 'pools'], serverSeconds: Math.ceil((ctx.extrasCapMs ?? EXTRAS_CAP_MS) / 1000) }, deps, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) : null;
+  const later = point ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx, askPool: () => mapP }).shown.then(async (attrs) => {
     const osm = await mapP;
     if (!osm.ok) return { attrs };
     const b = await buildingsNear(point, deps, { osm });

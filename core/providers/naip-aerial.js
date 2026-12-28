@@ -36,6 +36,7 @@ export const MARGIN_M = 6;
 export const MAX_PX = 400;
 const DEFAULT_RADIUS_M = 45;
 const DEFAULT_TIMEOUT_MS = 8000;
+const RETRY_MS = 700;
 
 /** [w, s, e, n] of a (Multi)Polygon. @param {any} g */
 function bboxOf(g) {
@@ -63,6 +64,15 @@ async function bytesOf(res, ms) {
   /** @type {any} */ let timer;
   const t = new Promise((_, rej) => { timer = setTimeout(() => rej(Object.assign(new Error(`timeout after ${ms} ms`), { code: 'timeout' })), ms); });
   try { return new Uint8Array(/** @type {ArrayBuffer} */ (await Promise.race([res.arrayBuffer(), t]))); } finally { clearTimeout(timer); }
+}
+/** `timed`, and one more try after a short pause when the service answered 500, 502 or 504. @param {any} deps @param {string} url @param {number} ms @param {{requests:number}} counts */
+async function timedTwice(deps, url, ms, counts) {
+  counts.requests++;
+  const r = await timed(deps, url, ms);
+  if (![500, 502, 504].includes(r?.status)) return r;
+  await new Promise((ok) => { setTimeout(ok, deps.retryMs ?? RETRY_MS); });
+  counts.requests++;
+  return timed(deps, url, ms);
 }
 const httpCode = (/** @type {number} */ s) => (s === 404 ? 'not_found' : s === 429 ? 'rate_limited' : s >= 500 ? 'server_error' : 'http_error');
 
@@ -148,8 +158,7 @@ async function lookup(q, deps) {
 
   // 1. Planetary Computer: newest flight, its items over the box, composited
   try {
-    counts.requests++;
-    const res = await timed(deps, `${STAC_SEARCH}?collections=naip&bbox=${box.map((v) => v.toFixed(6)).join(',')}&limit=50`, ms);
+    const res = await timedTwice(deps, `${STAC_SEARCH}?collections=naip&bbox=${box.map((v) => v.toFixed(6)).join(',')}&limit=50`, ms, counts);
     if (!res?.ok) throw Object.assign(new Error(`photo catalogue: HTTP ${res?.status ?? 'error'}`), { code: httpCode(res?.status ?? 0) });
     const raw = await bytesOf(res, ms); counts.bytes += raw.length;
     let json; try { json = JSON.parse(new TextDecoder().decode(raw)); } catch { throw Object.assign(new Error('photo catalogue answer is not JSON'), { code: 'malformed_json' }); }
@@ -158,8 +167,7 @@ async function lookup(q, deps) {
     const F = flights[0];
     /** @type {any} */ let img = null;
     for (const it of F.items.slice(0, 4)) {
-      counts.requests++;
-      const r = await timed(deps, itemImageUrl(it.id, box, W, H), ms);
+      const r = await timedTwice(deps, itemImageUrl(it.id, box, W, H), ms, counts);
       if (!r?.ok) throw Object.assign(new Error(`photo: HTTP ${r?.status ?? 'error'}`), { code: httpCode(r?.status ?? 0) });
       const b = await bytesOf(r, ms); counts.bytes += b.length;
       let part;

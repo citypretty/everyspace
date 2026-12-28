@@ -36,6 +36,8 @@ const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
 // Private.coffee (formerly overpass.kumi.systems) allows any project, commercial ones included. overpass-api.de is not used: its operator asks
 // apps and commercial projects to stay away (https://wiki.openstreetmap.org/wiki/Overpass_API, read 2026-12-27).
 export const OVERPASS = Object.freeze(['https://overpass.private.coffee/api/interpreter']);
+/** Memory a small request reserves on the map server (64 MiB; the server's default is 512 MiB). */
+const OVERPASS_SMALL_BYTES = 67108864;
 const OSM_LICENSE = 'ODbL 1.0';
 const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 const TRANSIT_RADIUS_M = 1500;
@@ -673,8 +675,10 @@ const osmSource = (/** @type {string} */ url) => ({ name: 'OpenStreetMap via Ove
 /**
  * One Overpass query covering buildings + swimming pools within buildingRadiusM and transit within transitRadiusM.
  * Tries each endpoint in turn.
+ * `want` asks for only some of the three, and `serverSeconds` is the time asked of the server: it takes on a request by the time and memory
+ * the request reserves, so a small question should reserve little (without it: 25 s and the server's own memory default).
  * @param {{lat:number,lng:number}} point
- * @param {{buildingRadiusM?:number, transitRadiusM?:number}} opts @param {Deps} deps
+ * @param {{buildingRadiusM?:number, transitRadiusM?:number, want?:Array<'buildings'|'pools'|'stops'>, serverSeconds?:number}} opts @param {Deps} deps
  */
 export async function overpassNear(point, opts, deps) {
   const at = isoNow(deps?.now);
@@ -683,8 +687,11 @@ export async function overpassNear(point, opts, deps) {
   const rb = radius(opts?.buildingRadiusM, 60), rt = radius(opts?.transitRadiusM, TRANSIT_RADIUS_M);
   if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lng)) return { ok: false, reason: 'Overpass query skipped: no valid map location' };
   const b = `(around:${rb},${point.lat},${point.lng})`, t = `(around:${rt},${point.lat},${point.lng})`;
-  const query = `[out:json][timeout:25];(way["building"]${b};node["leisure"="swimming_pool"]${b};way["leisure"="swimming_pool"]${b};` +
-    `node["railway"="station"]${t};node["public_transport"="platform"]${t};node["highway"="bus_stop"]${t};);out geom tags;`;
+  const want = opts?.want ?? ['buildings', 'pools', 'stops'], secs = Math.ceil(radius(opts?.serverSeconds, 0));
+  const query = `[out:json][timeout:${secs || 25}]${secs ? `[maxsize:${OVERPASS_SMALL_BYTES}]` : ''};(` +
+    (want.includes('buildings') ? `way["building"]${b};` : '') +
+    (want.includes('pools') ? `node["leisure"="swimming_pool"]${b};way["leisure"="swimming_pool"]${b};` : '') +
+    (want.includes('stops') ? `node["railway"="station"]${t};node["public_transport"="platform"]${t};node["highway"="bus_stop"]${t};` : '') + ');out geom tags;';
   /** @type {string[]} */
   const reasons = [];
   for (const ep of deps.overpassEndpoints ?? OVERPASS) {

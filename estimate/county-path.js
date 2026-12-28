@@ -6,8 +6,8 @@
 // layer, LARIAC building outlines), assembled by core/property-profile.js. Only when that path cannot answer does the
 // older path in core/parcel.js run (OpenStreetMap Nominatim, then the county parcel service).
 // The optional extras (pool, transit stop) prefer official sources: the stop from Caltrans' California Transit Stops
-// layer, the pool from the LA County Assessor use code where it shows one, else (City of Los Angeles) from a finished pool permit. A pool
-// shown by any one of them is a pool; one that shows none never overrules another that does. OpenStreetMap's Overpass service (often slow or
+// layer, the pool from the LA County Assessor use code where it shows one, else (City of Los Angeles) from a finished pool permit or the map, whichever
+// shows one first. A pool shown by any one of them is a pool; one that shows none never overrules another that does. OpenStreetMap's Overpass service (often slow or
 // answering 504) is asked only for what those cannot answer: the pool in a small request of its own, stops in another, each tried
 // again once, and on the older path also building outlines. After EXTRAS_CAP_MS the page says "Could not check" and stops
 // waiting; a pool answer that comes later (up to MAP_MAX_MS) still fills in. Nothing is stored outside memory.
@@ -309,17 +309,16 @@ function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
   const poolP = record && poolFromRecord(record, ctx.now) ? Promise.resolve(null) : askPool();
   const stopP = state === 'CA' ? nearestStateStop(point, { ...deps, timeoutMs: Math.min(ctx.stopsTimeoutMs ?? STOPS_TIMEOUT_MS, cap) }) : Promise.resolve({ ok: false });
   const mapStopP = stopP.then((stop) => (stop.ok || left() < 500 ? null : overpassCapped(point, { want: ['stops'], serverSeconds: Math.ceil(left() / 1000) }, deps, { capMs: left() })));
-  // {pool} once it is known: a value, or null when the map answered and shows none; {} when it could not be checked
-  const poolAnswer = (async () => {
-    const { profile, boundary } = await recordsP;
-    const onRecord = poolFromRecord(profile, ctx.now);
-    if (onRecord) return { pool: onRecord };
-    // a permit that shows a pool settles it without waiting for the map; no permit, or no answer, leaves the question to the map
-    const permit = await askPermits(profile, ctx);
-    if (permit.ok && permit.pool) return { pool: permit.pool };
-    const osm = await poolP;
-    return osm?.ok ? { pool: await poolFromMap(osm, point, boundary, deps) } : {};
-  })();
+  // The permits and the map are asked side by side, and the first to show a pool is the answer: neither holds the other back.
+  /** @type {{permit?:any, map?:any}} */ const found = {};
+  const permitP = recordsP.then(({ profile }) => (poolFromRecord(profile, ctx.now) ? { ok: false } : within(askPermits(profile, ctx), ctx.mapMs ?? MAP_MAX_MS, { ok: false }))).then((r) => { if (r.ok && r.pool) found.permit = r.pool; }).catch(() => {});
+  const mapPoolP = Promise.all([recordsP, poolP]).then(async ([{ boundary }, osm]) => { if (!osm?.ok) return false; const pool = await poolFromMap(osm, point, boundary, deps); if (pool) found.map = pool; return true; }).catch(() => false);
+  const best = () => found.permit ?? found.map ?? null;
+  // {pool} once it is known: a value, or null when the map answered and neither shows one; {} when it could not be checked
+  const poolAnswer = new Promise((resolve) => {
+    for (const p of [permitP, mapPoolP]) p.then(() => { if (best()) resolve({ pool: best() }); });
+    Promise.all([permitP, mapPoolP]).then(([, mapOk]) => resolve(best() || mapOk ? { pool: best() } : {}));
+  });
   const settledRecord = recordsP.then(({ profile }) => poolFromRecord(profile, ctx.now));
   const shown = (async () => {
     const [onRecord, stop] = await Promise.all([settledRecord, stopP]);
@@ -568,12 +567,13 @@ export async function runOlderPath(address, ctx) {
   const point = profile.attributes.location?.value ?? null;
   const boundary = profile.attributes.parcel_boundary?.value ?? null;
   const deps = { fetch: ctx.fetch, now: ctx.now };
-  const keys = ['building_footprint_sqft', 'yard_area_sqft', ...EXTRA_KEYS];
   // the map is also needed here for the building outlines, so they and the pool are one request, whatever the official sources answer
   const mapP = point ? overpassCapped(point, { buildingRadiusM: boundary ? lotRadius(point, boundary) : 60, want: ['buildings', 'pools'], serverSeconds: Math.ceil((ctx.extrasCapMs ?? EXTRAS_CAP_MS) / 1000) }, deps, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) : null;
-  const later = point ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx, askPool: () => mapP }).shown.then(async (attrs) => {
-    const osm = await mapP;
-    if (!osm.ok) return { attrs };
+  // pool and stop: the same two parts, and the same answer, as on the county path; the outlines are a part of their own, so no part holds another back
+  const extras = extrasParts(point ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx, askPool: () => mapP }) : null);
+  const outlines = mapP ? mapP.then(async (osm) => {
+    if (!osm.ok) return null;
+    /** @type {Record<string, any>} */ const attrs = {};
     const b = await buildingsNear(point, deps, { osm });
     const onParcel = b?.ok && boundary ? b.buildings.filter((x) => pointInPolygon(x.centroid, boundary)) : [];
     if (onParcel.length) {
@@ -586,7 +586,7 @@ export async function runOlderPath(address, ctx) {
         attrs.yard_area_sqft = sourced(Math.round(y.yardSqft), osmMeta(osm, CONFIDENCE.yard, { unit: 'sqft', method: 'lot area minus OSM building footprints on the parcel, floored at 0', note: 'Includes driveways, pools and any structure OSM lacks.' }));
       }
     }
-    return { attrs };
+    return onParcel.length ? { attrs } : null;
   }).catch(() => null) : Promise.resolve(null);
-  return { kind: 'ok', profile, pending: [{ keys, part: 'extras', promise: later }] };
+  return { kind: 'ok', profile, pending: [...extras, { keys: ['building_footprint_sqft', 'yard_area_sqft'], part: 'buildings', promise: outlines }] };
 }

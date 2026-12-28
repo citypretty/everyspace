@@ -68,15 +68,22 @@ export function roomRent(rents, beds) {
   return { monthly: Math.round(Math.min(whole.monthly / Math.round(beds), one.monthly)), sources: [...whole.sources, RENT_RULES.room] };
 }
 /**
- * The published monthly rates of the three nearest public garages.
- * @param {{lat:number,lng:number}|null} pt @param {boolean} [publicOnly] only rates in effect for the general public: none that is proposed or for businesses
+ * The one parking price, for parking there today and for parking to add: published monthly rates of the three nearest public garages that are
+ * in effect for the general public (none that is proposed or for businesses only). A rate whose effective date is not confirmed is used only
+ * when no other such rate is in reach; otherwise the nearest one is listed and left out of the figure. `used`: how many sources, from the
+ * first, make the figure. Null when no usable rate is in reach.
+ * @param {{lat:number,lng:number}|null} pt
  */
-export function parkingRate(pt, publicOnly = false) {
+export function parkingRate(pt) {
   if (!pt) return null;
-  const near = PARKING_MONTHLY.filter((r) => !publicOnly || !(/** @type {any} */ (PARKING_SOURCES)[r[0]].limited)).map((r) => ({ r, km: distanceM(pt, { lat: r[3], lng: r[4] }) / 1000 })).filter((x) => x.km <= PARKING_MAX_KM).sort((a, b) => a.km - b.km).slice(0, 3);
+  const source = (/** @type {string} */ id) => /** @type {any} */ (PARKING_SOURCES)[id];
+  const inReach = PARKING_MONTHLY.filter((r) => !source(r[0]).limited).map((r) => ({ r, s: source(r[0]), km: distanceM(pt, { lat: r[3], lng: r[4] }) / 1000 })).filter((x) => x.km <= PARKING_MAX_KM).sort((a, b) => a.km - b.km);
+  const confirmed = inReach.filter((x) => !x.s.unconfirmed), near = (confirmed.length ? confirmed : inReach).slice(0, 3);
   if (!near.length) return null;
-  const p = near.map((x) => x.r[5]).sort((a, b) => a - b);
-  return { monthly: p[p.length >> 1], low: p[0], high: p[p.length - 1], nearestKm: near[0].km, nearestRate: /** @type {any} */ (PARKING_SOURCES)[near[0].r[0]].rate ?? null, sources: near.map(({ r, km }) => ({ text: `${r[1]}, ${r[2]}: $${r[5]} a month, ${km.toFixed(1)} km away (${PARKING_SOURCES[/** @type {'la'} */ (r[0])].publisher}, ${PARKING_SOURCES[/** @type {'la'} */ (r[0])].effective})`, url: PARKING_SOURCES[/** @type {'la'} */ (r[0])].url })) };
+  const unused = confirmed.length ? inReach.filter((x) => x.s.unconfirmed).slice(0, 1) : [];
+  const p = near.map((x) => x.r[5]).sort((a, b) => a - b), NOT_CONFIRMED = 'effective date not confirmed';
+  const line = (/** @type {any} */ x, /** @type {string} */ after = '') => ({ text: `${x.r[1]}, ${x.r[2]}: $${x.r[5]} a month, ${x.km.toFixed(1)} km away (${x.s.publisher}, ${x.s.effective}${x.s.unconfirmed ? `, ${NOT_CONFIRMED}` : ''})${after}`, url: x.s.url });
+  return { monthly: p[p.length >> 1], low: p[0], high: p[p.length - 1], nearestKm: near[0].km, nearestRate: `${near[0].s.rate}${near[0].s.unconfirmed ? `, ${NOT_CONFIRMED}` : ''}`, used: near.length, sources: [...near.map((x) => line(x)), ...unused.map((x) => line(x, '; not used in the figure'))] };
 }
 /** @param {number} sqft @param {boolean} inLa */
 export function storageRate(sqft, inLa) {
@@ -240,7 +247,7 @@ export function buildSpaces(input) {
   // a garage under the main roof with no way in from the street is reached from the alley too, somewhere along the back of the house
   const rearGarage = !alleyLot || !garage ? null : garage.detached ? garage.polygon : spots === 0 && main ? geo.buildings[lay?.mainIndex ?? 0].polygon : null;
   const padLay = lay && lotLayout(geo, { ground: drive ? [drive] : [], reachedFromRear: rearGarage ? [rearGarage] : [] });
-  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park: parkingRate(loc && Number.isFinite(loc.lat) ? loc : null, true), newParking: newParking(padLay, { spots, garage, multi, alley: alleyLot }) });
+  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(padLay, { spots, garage, multi, alley: alleyLot }) });
   return {
     notice, undecided: false, perHome: null,
     facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: !condo && !pool && ans.pool === null && at.pool_present?.note === NOT_CHECKED, condo, land, multi },
@@ -333,7 +340,7 @@ function addOptions(c) {
   if (c.newParking) {
     // shown as low to high (monthly, the middle rate, only sorts the cards); no paving cost is on file, so there is no payback and it stays out of the total; one group with the other uses of the open ground
     const { from, cars, polygon } = c.newParking, p = times(c.park, cars), $ = (/** @type {number} */ n) => `$${n.toLocaleString('en-US')}`;
-    const near = c.park ? `. The nearest public garage${c.park.sources.length > 1 ? 's charge' : ' charges'} ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car (nearest ${c.park.nearestKm.toFixed(1)} km away, ${c.park.nearestRate}). What a home space earns is not known` : '';
+    const near = c.park ? `. The nearest public garage${c.park.used > 1 ? 's charge' : ' charges'} ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car (nearest ${c.park.nearestKm.toFixed(1)} km away, ${c.park.nearestRate}). What a home space earns is not known` : '';
     add({ id: 'parking', tag: 'inferred', group: 'backyard', label: cars > 1 ? `${cars} parking spaces` : 'Parking space', detail: `${from === 'alley' ? `Room for ${cars} car${cars > 1 ? 's' : ''} off the alley, if none park there today` : 'Room for 1 car beside the house, if none parks there today. May need a curb cut'}${pool}${near}`, allowed: 'check', where: polygon, sqft: null, monthly: p?.monthly ?? null, low: p?.low ?? null, high: p?.high ?? null, cost: null, sources: p?.sources ?? [] });
   }
   if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'Cost is for the fence only', allowed: 'check', where: null, sqft: null, monthly: null, cost: cost('rv_pad', 0), sources: [] });

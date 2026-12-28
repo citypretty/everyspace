@@ -184,7 +184,8 @@ const S = {
   open: new Set(), focusId: null, error: '', limiter: { lastAt: null }, keepStatus: false,
   page: 'property', // which of the two views is showing: 'property' | 'earn' (the same document; the History API links them)
   unit: null, wholeBuilding: false, ownerType: null, roofType: null, unitAsk: null, parcelApn: null, afterBack: null, // condo and building owners: the unit, "I own the whole building", what the owner says they own, the roof type, the open unit question
-  poolNote: null, // what a pool found late changed on the earnings view (old and new totals), until dismissed
+  autoNotes: [], // what automatic results changed on the earnings view (cause, old and new totals, options), until dismissed
+  hostEdit: false, askedRun: -1, // the last profile change was the host's own; the lookup the asking prices were last loaded for
   dirty: false, discardOk: false, // dirty = the owner has typed a correction this session; discardOk = they were warned that searching again drops it
   feasAssume: {}, demand: null, demandFor: null, // feasibility switch: the owner's own planning assumptions; demand evidence (listed-prices switch) and the place it was read for
 };
@@ -507,16 +508,18 @@ function follow(run, pending) {
   for (const p of parts) {
     p.promise.then((v) => v, () => null).then((v) => {
       if (run !== S.run) return;
+      const before = S.page === 'earn' ? earnShown() : null, was = S.profile?.attributes;
+      if (v) S.hostEdit = false;
       if (v?.profile) S.base = v.profile;
       if (v?.attrs) Object.assign(S.extra, v.attrs);
       if (v?.geometry) S.geometry = v.geometry;
       const waited = (p.keys ?? []).filter((k) => S.loading.delete(k)).length;
       left.delete(p);
       if (v || waited) { // nothing arrived and no line was waiting for it: the page stays as it is
-        const before = p.late && v?.attrs?.pool_present?.value === true && S.page === 'earn' ? earnShown() : null;
         recompute(); S.keepStatus = S.page === 'property';
         renderAll();
-        if (before) notePool(before);
+        // a tick later: new outlines can make the satellite view send its own figures (lot-map.js adoptBundle), part of this same result
+        if (before && v) { const cause = causeOf(p.part, was, S.profile?.attributes); setTimeout(() => { if (run === S.run) noteAuto(cause, before); }, 0); }
       }
       nextStage();
     });
@@ -525,24 +528,45 @@ function follow(run, pending) {
 
 /** The totals on the earnings view as the host reads them, and the options behind them; null while it shows none (the "which part is yours?" question). */
 function earnShown() {
+  if (S.page !== 'earn') return null;
   const totals = [['earn-feasible-net', 'Realistic net'], ['earn-feasible-net-other', 'Realistic net if you do not live here'], ['earn-headline', feasibleOn() ? 'Upper estimate' : 'Total'], ['earn-headline-other', `${feasibleOn() ? 'Upper estimate' : 'Total'} if you do not live here`]]
     .map(([id, label]) => ({ id, label, text: document.getElementById(id)?.textContent.trim() })).filter((t) => t.text);
-  return totals.length ? { totals, options: S.view.opps.map((o) => o.id).join(' ') } : null;
+  return totals.length ? { totals, options: new Map(S.view.opps.map((o) => [o.id, o.label ?? o.name ?? o.id])) } : null;
 }
-/** A pool found on the map after the host moved on to the earnings view: say what it changed, in that view, until dismissed. */
-function notePool(before) {
+/** What an automatic result brought, in plain words, with its source. `was` and `now` are the profile's attributes around it. */
+function causeOf(part, was = {}, now = {}) {
+  const changed = Object.keys(now).filter((k) => hasValue(now[k]) && JSON.stringify(now[k].value) !== JSON.stringify(was[k]?.value));
+  const from = (keys, fallback) => String(keys.map((k) => (changed.includes(k) ? now[k].source : null)).find(Boolean) ?? changed.map((k) => now[k].source).find(Boolean) ?? fallback);
+  if (part === 'photo') return `Lot photo read (${from(['driveway_area_sqft', 'paved_area_sqft', 'green_area_sqft', 'tree_cover_sqft', 'pool_area_sqft'], 'USDA NAIP')})`;
+  if (part === 'buildings') return `Building outline loaded (${from(['building_footprint_sqft', 'buildings', 'roof_area_sqft'], 'public building outlines')})`;
+  if (part === 'lot') return `Lot records loaded (${from(['lot_area_sqft', 'yard_area_sqft', 'front_yard_sqft', 'back_yard_sqft'], 'public parcel records')})`;
+  if (changed.includes('pool_present') && now.pool_present.value === true) {
+    const source = String(now.pool_present.source ?? '');
+    return /OpenStreetMap/i.test(source) ? 'Pool found on the map (OpenStreetMap)' : `Pool found (${source || 'public records'})`;
+  }
+  if (changed.includes('building_footprint_sqft')) return `Building outline loaded (${from(['building_footprint_sqft'], 'OpenStreetMap')})`;
+  return `Map details loaded (${from(['transit_distance_m'], 'OpenStreetMap')})`;
+}
+/** An automatic result arrived while the host is on the earnings view: say what it changed there, in that view, until dismissed. */
+function noteAuto(cause, before) {
   const after = earnShown();
-  if (!after || (after.options === before.options && JSON.stringify(after.totals) === JSON.stringify(before.totals))) return;
+  if (!after) return;
   const ids = [...new Set([...before.totals, ...after.totals].map((t) => t.id))];
-  S.poolNote = ids.map((id) => { const b = before.totals.find((t) => t.id === id), a = after.totals.find((t) => t.id === id); return { label: (a ?? b).label, was: b?.text ?? 'not shown', now: a?.text ?? 'not shown' }; }).filter((t) => t.was !== t.now);
-  $('#late-pool', els.earn).innerHTML = poolNoteHtml();
+  const rows = ids.map((id) => { const b = before.totals.find((t) => t.id === id), a = after.totals.find((t) => t.id === id); return { label: (a ?? b).label, was: b?.text ?? 'not shown', now: a?.text ?? 'not shown' }; }).filter((t) => t.was !== t.now);
+  const added = [...after.options].filter(([id]) => !before.options.has(id)).map(([, l]) => l);
+  const removed = [...before.options].filter(([id]) => !after.options.has(id)).map(([, l]) => l);
+  if (!rows.length && !added.length && !removed.length) return;
+  S.autoNotes.push({ cause, rows, added, removed });
+  const slot = $('#late-pool', els.earn);
+  if (slot) slot.innerHTML = autoNoteHtml();
 }
-const poolNoteHtml = () => (S.poolNote ? `<div class="callout ok"><p><strong>Pool found on the map (OpenStreetMap) — estimate updated.</strong></p>
-    ${S.poolNote.length ? `<ul class="plain small">${S.poolNote.map((t) => `<li>${esc(t.label)}: was ${esc(t.was)}; changed to <strong>${esc(t.now)}</strong></li>`).join('')}</ul>` : '<p class="small">The totals did not change.</p>'}
-    <button class="btn sm" id="late-pool-dismiss" type="button" data-act="dismiss-pool">Dismiss</button></div>` : '');
+const autoNoteHtml = () => (S.autoNotes.length ? `<div class="callout ok">${S.autoNotes.map((n) => `<p><strong>${esc(n.cause)} — estimate updated.</strong></p>
+    ${n.rows.length ? `<ul class="plain small">${n.rows.map((t) => `<li>${esc(t.label)}: was ${esc(t.was)}; changed to <strong>${esc(t.now)}</strong></li>`).join('')}</ul>` : '<p class="small">The totals did not change.</p>'}
+    ${n.added.length ? `<p class="small">Added to the list: ${esc(n.added.join(', '))}</p>` : ''}${n.removed.length ? `<p class="small">Removed from the list: ${esc(n.removed.join(', '))}</p>` : ''}`).join('')}
+    <button class="btn sm" id="late-pool-dismiss" type="button" data-act="dismiss-auto">Dismiss</button></div>` : '');
 
 function resetSession() {
-  S.poolNote = null;
+  S.autoNotes = []; S.hostEdit = false;
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
@@ -1611,10 +1635,14 @@ async function loadDemand() {
     if (!lib) return; // the aggregate file is not in this build: no listed prices, the page keeps its own labelled planning defaults
     const { asking, demand } = ai.askingInputs(S.profile, { view }, lib);
     if (S.demandFor !== key) return;
+    // listed prices change the totals by themselves: on their first arrival, and when a later automatic result changes what is asked for
+    const before = S.askedRun !== run || !S.hostEdit ? earnShown() : null;
+    S.askedRun = run;
     S.demand = demand;
     S.asking = asking;
     S.keepStatus = true;
     renderAll();
+    if (before) noteAuto('Listed asking prices loaded (Inside Airbnb)', before);
   } catch { /* no demand evidence: the table says so */ }
 }
 const viewIsMulti = () => { const u = S.profile?.attributes?.units; return hasValue(u) && Number(u.value) >= 2; };
@@ -1676,7 +1704,7 @@ function earnHtml(view) {
   const address = S.profile.attributes.address;
   const street = hasValue(address) ? String(address.value).split(',')[0] : S.address;
   return `<div class="earn-page">
-    <div id="late-pool" role="status">${poolNoteHtml()}</div>
+    <div id="late-pool" role="status">${autoNoteHtml()}</div>
     <p>${BACK_LINK}</p>
     <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>
       ${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
@@ -2040,7 +2068,7 @@ function parseFact(key, kind, raw) {
 }
 
 function setOwner(key, value) {
-  S.dirty = true;
+  S.dirty = true; S.hostEdit = true;
   S.owner = { ...S.owner, [key]: { value, at: nowIso(), unit: unitOf(key).store } };
   delete S.hints[key];
   recompute();
@@ -2120,7 +2148,7 @@ document.addEventListener('click', (ev) => {
     S.nextParcel = S.handParcel ?? null; S.nextAddress = a; S.nextScope = S.handScope ?? null; S.nextUnit = S.handUnit ?? null;
     els.input.value = a; els.form.requestSubmit(); return;
   }
-  if (act === 'dismiss-pool') { S.poolNote = null; $('#late-pool', els.earn).innerHTML = ''; $('#h-earn', els.earn)?.focus({ preventScroll: true }); return; }
+  if (act === 'dismiss-auto') { S.autoNotes = []; $('#late-pool', els.earn).innerHTML = ''; $('#h-earn', els.earn)?.focus({ preventScroll: true }); return; }
   if (act === 'back-property') {
     ev.preventDefault();
     if (history.state && history.state.v === 'earn') history.back(); else showProperty(true);
@@ -2403,6 +2431,6 @@ export function applyOwnerCorrections(batch) {
 export function clearOwnerCorrections(keys) {
   let changed = false;
   for (const k of keys ?? []) if (k in S.owner) { const { [k]: _g, ...rest } = S.owner; S.owner = rest; delete S.hints[k]; changed = true; }
-  if (changed) { recompute(); renderAll(); }
+  if (changed) { S.hostEdit = true; recompute(); renderAll(); }
   return changed;
 }

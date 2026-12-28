@@ -600,8 +600,8 @@ const BEFORE = {
 test('backyard and pool: public prices in one sentence with their units, and totals are what they were before', () => {
   const lines = (r) => Object.fromEntries(r.spaces.filter((s) => s.id === 'yard' || s.id === 'pool').map((s) => [s.id, s.uses.find((u) => u.id === 'events' || u.id === 'hourly').bench?.what ?? null]));
   assert.deepEqual(lines(run('house', { pool: true })), {
-    yard: 'For comparison: to reserve an outdoor area, public parks in Los Angeles County charge $80 to $147 per reservation or day (2 public agencies, 2025-26) — a public-facility price, not what a backyard earns',
-    pool: 'For comparison: public pools in Los Angeles County rent for $100 to $210 an hour (2 public agencies, 2025-26), staff costs not all included — a public-facility price, not what a pool earns',
+    yard: 'For comparison: to reserve an outdoor area, public parks in Los Angeles County charge $80 to $142 per reservation or day (2 public agencies, 2025-26) — a public-facility price, not what a backyard earns',
+    pool: 'For comparison: public pools in Los Angeles County rent for $100 to $210 an hour (2 public agencies, 2025-26), staff or lifeguard costs extra — a public-facility price, not what a pool earns',
   });
   // total, low, high, with additions, left out: recorded from d5892db
   for (const [k, answers, ...was] of [
@@ -623,7 +623,9 @@ test('Orange County never shows Los Angeles figures, and the reverse', () => {
 
 test('a public fee with no page, no quoted line or no year cannot be shown; units are not mixed', () => {
   const row = FACILITY_FEES[0];
-  for (const bad of [{ url: '' }, { quote: ' ' }, { dated: 'undated page' }]) assert.equal(facilityComparison('yard', 'LA', [{ ...row, ...bad }]), null, JSON.stringify(bad));
+  for (const bad of [{ url: '' }, { url: 'http://parks.lacounty.gov/fees/' }, { quote: ' ' }, { dated: 'undated page' }, { low: 0 }, { high: 79 }]) assert.equal(facilityComparison('yard', 'LA', [{ ...row, ...bad }]), null, JSON.stringify(bad));
   const mixed = facilityComparison('yard', 'LA', [row, { ...row, low: 500, high: 500, per: 'an hour' }, { ...row, low: 1, dated: 'undated page' }]);
-  assert.match(mixed.what, /\$80 to \$128 per reservation or day \(1 public agency, 2025\) and \$500 an hour \(1 public agency, 2025\)/);
+  assert.match(mixed.what, /\$80 per reservation or day \(1 public agency, 2025\) and \$500 an hour \(1 public agency, 2025\)/);
+  // an ISO date is one year, not a 2025-to-2008 span
+  for (const dated of ['2025-08-01', 'effective 2025-08-01', '2025-08']) assert.match(facilityComparison('yard', 'LA', [{ ...row, dated }]).what, /\(1 public agency, 2025\)/, dated);
 });

@@ -99,8 +99,7 @@ const LAC_SCHEDULE = 'https://parks.lacounty.gov/wp-content/uploads/2020/02/DPRF
 const TEMPLE_SCHEDULE = 'https://www.templecityca.gov/DocumentCenter/View/24697/Adopted-Master-Fee-and-Fines-Schedule_Exhibit-A-List-of-Fees-FY2526';
 /** @type {ReadonlyArray<FacilityFee>} */
 export const FACILITY_FEES = Object.freeze([
-  { space: 'yard', region: 'LA', agency: LAC, low: 80, high: 128, per: 'per reservation or day', what: 'small picnic area up to 50 people, $80 individuals to $128 commercial, per reservation', dated: 'effective 1 August 2025', read: READ, url: LAC_SCHEDULE, quote: 'Small Picnic Area (up to 50 people) $0 $60 $80 $128' },
-  { space: 'yard', region: 'LA', agency: LAC, low: 100, high: 147, per: 'per reservation or day', what: 'special event on a non-playing field, $100 individuals to $147 commercial per 1/4 acre per day', dated: 'effective 1 August 2025', read: READ, url: LAC_SCHEDULE, quote: 'Special Event, Non-playing Field Areas per 1/4 acre, per day | $0 | $75 per 1/4 acre, per day | $100 per 1/4 acre, per day | $147 per 1/4 acre, per day' },
+  { space: 'yard', region: 'LA', agency: LAC, low: 80, high: 80, per: 'per reservation or day', what: 'small picnic area up to 50 people, $80 for individuals; $128 commercial, per reservation', dated: 'effective 1 August 2025', read: READ, url: LAC_SCHEDULE, quote: 'Small Picnic Area (up to 50 people) $0 $60 $80 $128' },
   { space: 'yard', region: 'LA', agency: TEMPLE, low: 85, high: 85, per: 'per reservation or day', what: 'small picnic shelter, $85 per day, deposit extra', dated: 'FY 2025-26', read: READ, url: TEMPLE_SCHEDULE, quote: 'PRF-18 Picnic shelter, small or 1/2 of large shelter $85 per day $83 per day $2 $100' },
   { space: 'yard', region: 'LA', agency: TEMPLE, low: 142, high: 142, per: 'per reservation or day', what: 'large picnic shelter, $142 per day, deposit extra', dated: 'FY 2025-26', read: READ, url: TEMPLE_SCHEDULE, quote: 'PRF-19 Picnic shelter, large $142 per day $138 per day $4 $100' },
   { space: 'yard', region: 'Orange', agency: 'City of Irvine', low: 44, high: 71, per: 'an hour', what: 'park picnic shelter up to 75 people, $44 to $71 an hour (a $13 resident rate is left out), deposit extra', dated: '2026', read: READ, url: 'https://www.cityofirvine.gov/sites/default/files/legacy-documents/2026-cs-facility-rental-fees-11x8.5in-flier-all-1.pdf', quote: 'Picnic Shelter 1-4 75 $200 $13 $60 $44 $66 $58 $71' },
@@ -119,14 +118,14 @@ export function facilityComparison(space, region, rows = FACILITY_FEES) {
     const of = use.filter((r) => r.per === per), low = Math.min(...of.map((r) => r.low)), high = Math.max(...of.map((r) => r.high));
     const agencies = new Set(of.map((r) => r.agency)).size;
     // calendar years named by the rows: "FY 2025-26" runs into 2026
-    const years = of.flatMap((r) => [...r.dated.matchAll(/\b(20\d\d)(?:-(\d\d))?\b/g)].flatMap((m) => [Number(m[1]), ...(m[2] ? [Number(`20${m[2]}`)] : [])]));
+    const years = of.flatMap((r) => [...r.dated.matchAll(/\b(20\d\d)(?:-(\d\d)(?![-\d]))?/g)].flatMap((m) => [Number(m[1]), ...(Number(m[2]) === (Number(m[1]) + 1) % 100 ? [Number(m[1]) + 1] : [])]));
     const a = Math.min(...years), b = Math.max(...years);
     return { low, high, per, text: `${low === high ? `$${low}` : `$${low} to $${high}`} ${per} (${agencies} public ${agencies === 1 ? 'agency' : 'agencies'}, ${a === b ? a : `${a}-${String(b).slice(2)}`})` };
   });
   const where = region === 'LA' ? 'Los Angeles County' : 'Orange County', fees = parts.map((p) => p.text).join(' and ');
   const what = space === 'yard'
     ? `For comparison: to reserve an outdoor area, public parks in ${where} charge ${fees} — a public-facility price, not what a backyard earns`
-    : `For comparison: public pools in ${where} rent for ${fees}, staff costs not all included — a public-facility price, not what a pool earns`;
+    : `For comparison: public pools in ${where} rent for ${fees}, staff or lifeguard costs extra — a public-facility price, not what a pool earns`;
   const sources = [...new Set(use.map((r) => r.url))].map((url) => {
     const of = use.filter((r) => r.url === url);
     return { text: `${of[0].agency}, ${of[0].dated}, read ${of[0].read}: ${of.map((r) => r.what).join('; ')}`, url };

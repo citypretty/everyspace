@@ -31,6 +31,7 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="./estimate/app.css">
 <link rel="stylesheet" href="./home.css">
+<link rel="stylesheet" href="./home/house-parts.css">
 </head>
 <body class="home">
 <svg class="home-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -160,6 +161,7 @@
     <p id="attribution">Property data: Los Angeles County public GIS services. Bus and train stops: Caltrans, California Transit Stops. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon).</p>
   </div>
 </footer>
+<script type="module" src="./home/house-parts.js"></script>
 <script type="module">
 import { attachAddressSuggest, getPickedLocation } from './estimate/address-suggest.js';
 import { placeInCoverage } from './core/property-identity.js';

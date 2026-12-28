@@ -187,6 +187,7 @@ const S = {
   autoNotes: [], // what automatic results changed on the earnings view (cause, old and new totals, options), until dismissed
   hostEdit: false, askedRun: -1, hostRun: -1, // the last profile change was the host's own; the lookup the asking prices were last loaded for; a lookup the host caused after that
   seen: null, away: [], awayEdit: false, // the totals as last seen on the earnings view; the automatic results (and whether the host edited) since
+  autoRender: false, // the page is being redrawn for an automatic result, not for something the host did
   arriving: null, // automatic results that landed together on the earnings view, not yet in the notice
   dirty: false, discardOk: false, // dirty = the owner has typed a correction this session; discardOk = they were warned that searching again drops it
   feasAssume: {}, demand: null, demandFor: null, // feasibility switch: the owner's own planning assumptions; demand evidence (listed-prices switch) and the place it was read for
@@ -521,7 +522,7 @@ function follow(run, pending) {
       left.delete(p);
       if (v || waited) { // nothing arrived and no line was waiting for it: the page stays as it is
         recompute(); S.keepStatus = S.page === 'property';
-        renderAll();
+        renderAuto();
         // a tick later: new outlines can make the satellite view send its own figures (lot-map.js adoptBundle), part of this same result
         // (parts landing together share one note, with one old and one new total)
         if (before && v) {
@@ -543,6 +544,19 @@ function earnShown() {
     .map(([id, label]) => ({ id, label, text: document.getElementById(id)?.textContent.trim() })).filter((t) => t.text);
   return totals.length ? { totals, options: new Map(S.view.opps.map((o) => [o.id, o.label ?? o.name ?? o.id])) } : null;
 }
+function renderAuto() {
+  S.autoRender = true;
+  try { renderAll(); } finally { S.autoRender = false; }
+}
+/** After a host edit: a total still shown that changed closes the open notices (the edit is the visible cause); a total no longer shown
+    (the other "do you live here?" case, once answered) leaves them. Either way no notice states a total the page does not show. */
+function settleNotes(before, after) {
+  const now = new Map((after?.totals ?? []).map((t) => [t.id, t.text]));
+  if (!now.size || before.totals.some((t) => now.has(t.id) && now.get(t.id) !== t.text)) S.autoNotes = [];
+  else S.autoNotes = S.autoNotes.map((n) => ({ ...n, rows: n.rows.filter((r) => now.has(r.id)) })).filter((n, i) => n.rows.length || !S.autoNotes[i].rows.length);
+  const slot = $('#late-pool', els.earn);
+  if (slot) slot.innerHTML = autoNoteHtml();
+}
 const joinCauses = (causes) => [...new Set(causes)].join('; ');
 function dropNotes() {
   clearTimeout(S.arriving?.timer);
@@ -550,7 +564,10 @@ function dropNotes() {
 }
 /** Back on the earnings view: what arrived while the host was away, against the totals they last saw there. */
 function noteAway() {
-  if (!S.away.length || !S.seen || !earnShown()) return;
+  const shown = earnShown();
+  if (!S.seen || !shown) return;
+  if (S.awayEdit) settleNotes(S.seen, shown); // edited on the property view
+  if (!S.away.length) return;
   noteAuto(`${joinCauses(S.away)}${S.awayEdit ? ', with your own changes' : ''}`, S.seen);
   S.away = [];
 }
@@ -573,7 +590,7 @@ function noteAuto(cause, before) {
   const after = earnShown();
   if (!after) return;
   const ids = [...new Set([...before.totals, ...after.totals].map((t) => t.id))];
-  const rows = ids.map((id) => { const b = before.totals.find((t) => t.id === id), a = after.totals.find((t) => t.id === id); return { label: (a ?? b).label, was: b?.text ?? 'not shown', now: a?.text ?? 'not shown' }; }).filter((t) => t.was !== t.now);
+  const rows = ids.map((id) => { const b = before.totals.find((t) => t.id === id), a = after.totals.find((t) => t.id === id); return { id, label: (a ?? b).label, was: b?.text ?? 'not shown', now: a?.text ?? 'not shown' }; }).filter((t) => t.was !== t.now);
   const added = [...after.options].filter(([id]) => !before.options.has(id)).map(([, l]) => l);
   const removed = [...before.options].filter(([id]) => !after.options.has(id)).map(([, l]) => l);
   if (!rows.length && !added.length && !removed.length) return;
@@ -753,7 +770,8 @@ function renderAll() {
     ? { value: a.value, s: a.selectionStart, e: a.selectionEnd, invalid: a.getAttribute('aria-invalid') } : null;
   const target = explicit ?? (inPage ? a.id : null);
   curView = S.profile ? viewNow().view : null;
-  if (S.page === 'earn') renderEarn();
+  const held = S.autoNotes.length && !S.autoRender ? earnShown() : null;
+  if (S.page === 'earn') { renderEarn(); if (held) settleNotes(held, earnShown()); }
   else { renderLookup(); renderResults(); }
   try { yourSpaces?.update(); } catch (e) { console.error('your spaces', e); }
   // one picture spot, two pictures: the adjustable lot for a house, building or land; the read-only building view for one unit in a building
@@ -1664,7 +1682,7 @@ async function loadDemand() {
     S.demand = demand;
     S.asking = asking;
     S.keepStatus = true;
-    renderAll();
+    if (own) renderAll(); else renderAuto();
     const cause = 'Listed asking prices loaded (Inside Airbnb)';
     if (before) noteAuto(cause, before);
     else if (!own && S.page !== 'earn' && S.seen) S.away.push(cause);

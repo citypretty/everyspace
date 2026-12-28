@@ -192,6 +192,43 @@ await scenario("the host's own ownership change never produces a listed-prices n
   assert.equal(await note(page).count(), 0, await noteText(page));
 }, { parts: false, asking: true });
 
+await scenario("the host's own edit that changes a total closes the open notice; a later automatic result is still said", async (page) => {
+  await release(page, 'buildings', { garage_present: attr(true, 'LARIAC (synthetic)') });
+  assert.equal(await note(page).count(), 1);
+  const was = await total(page);
+  await page.locator('#residence-no').check();
+  await page.waitForTimeout(150);
+  assert.notEqual(await total(page), was, 'this edit changes the total');
+  assert.equal(await note(page).count(), 0, await noteText(page));
+  const edited = await total(page);
+  await release(page, 'late-pool', POOL);
+  const text = await noteText(page);
+  assert.ok(text.includes(`was ${edited}; changed to ${await total(page)}`), text || 'no notice');
+  assert.ok(!text.includes('Building outline loaded'), text);
+});
+
+await scenario('an edit on the property view that changes a total closes the open notice on return', async (page) => {
+  await release(page, 'late-pool', POOL);
+  const was = await total(page);
+  await page.locator('#back-property').click(); await page.waitForSelector('#facts');
+  await page.locator('[data-act="fact-bool"][data-key="pool_present"][data-v="no"]').evaluate((b) => b.click());
+  await page.waitForTimeout(200);
+  await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+  assert.notEqual(await total(page), was, 'this edit changes the total');
+  assert.equal(await note(page).count(), 0, await noteText(page));
+});
+
+await scenario('an edit that only hides a total drops its line and keeps the rest of the notice', async (page) => {
+  await release(page, 'late-pool', POOL);
+  const now = await total(page);
+  await page.locator('#residence-yes').check();
+  await page.waitForTimeout(150);
+  assert.equal(await total(page), now);
+  const text = await noteText(page);
+  assert.ok(text.includes(`changed to ${now}`), text || 'no notice');
+  assert.ok(!text.includes('if you do not live here'), text);
+});
+
 await scenario('a result for the previous property never shows a notice', async (page) => {
   await page.locator('#back-property').click(); await page.waitForSelector('#facts');
   await page.evaluate(() => { window.__old = window.__release; });

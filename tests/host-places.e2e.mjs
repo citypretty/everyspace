@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { browserName, launchBrowser } from './support/browser.mjs';
 
 // ======================================================================= shared mock harness (copied into each test file)
@@ -1127,6 +1128,16 @@ try {
     const OLD = { type: 'condo', bedrooms: 12, lat: 34.06, lng: -118.26 }, OLD_IDEAS = [{ key: 'backyard', label: 'Backyard', lowCents: 249700, highCents: 700100, rulesApplied: false, fromScan: true }];
     recordUnit = null; parcel = 'apartments'; identity = true;
     const UNSAID = { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: 8 };
+    // the ideas the synthetic records give, as they are kept; a saved place holding exactly these differs in nothing
+    const idea = (key, label, lowCents, highCents, rulesApplied) => ({ key, label, lowCents, highCents, rulesApplied, fromScan: true, rulesCoverage: rulesApplied ? 'full' : 'no_rule_on_file' });
+    const YARD = idea('backyard', 'Backyard', 249696, 700128, false), ROOM = idea('private_room', 'Private room', 284364, 561864, true), BED = idea('garden_plot', 'Garden bed space', 11472, 32172, false);
+    const POOL = { key: 'pool', label: 'Pool' }, HOUSE_IDEAS = [YARD, POOL, ROOM, BED], CONDO_IDEAS = [{ key: 'backyard', label: 'Backyard' }, POOL, ROOM];
+    const YARD_LINE = 'Backyard: $2,497 to $7,001 a year (local rules not applied), becomes $2,497 to $7,001 a year (local rules none on file)';
+    const NEW_LINES = ['Private room: $2,844 to $5,619 a year (local rules applied), added as an idea', 'Garden bed space: $115 to $322 a year (local rules none on file), added as an idea'];
+    const YARD_ADDED = 'Backyard: $2,497 to $7,001 a year (local rules none on file), added as an idea';
+    const listed = async (page, lines, what) => { await page.waitForSelector('dialog[open] [data-ap=recheck-changes]'); const got = await page.locator('dialog[open] [data-ap=recheck-changes] li').allInnerTexts();
+      check(JSON.stringify(got) === JSON.stringify(lines), `${what}: every difference is listed, old and new (${JSON.stringify(got)})`); };
+    const confirmList = async (page) => { await page.click('dialog[open] [data-ap=recheck-confirm]'); const told = await toastText(page); await closed(page); return told; };
     const ask = async (page) => { await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=part-ask]'); };
     const noWrites = (b) => !b.log.some((r) => r.method !== 'GET' && /\/rest\/v1\/(properties|spaces)/.test(r.path));
     {
@@ -1136,9 +1147,14 @@ try {
       check((await scans(page)).length === 0, 'and is not looked up before the tap');
       await ask(page);
       check((await scans(page)).length === 1, 'one tap looks the address up and asks');
-      await page.click('dialog[open] [data-ap=part-whole]'); await toastText(page); await closed(page);
+      const lines = ['Bedrooms: 12, added', 'Map position: 34.06, -118.26, added', YARD_ADDED, ...NEW_LINES], before = JSON.stringify({ about: UNSAID, ideas: [] });
+      await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, '"The whole lot"');
+      check(JSON.stringify(await store(page)) === before && noWrites(b), 'nothing is saved before Confirm');
+      await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
+      check(JSON.stringify(await store(page)) === before && noWrites(b), 'Cancel: the saved place is unchanged');
+      await ask(page); await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, '"The whole lot" again'); await confirmList(page);
       const s = await store(page);
-      check(JSON.stringify(s) === JSON.stringify({ about: { ...UNSAID, scope: 'whole' }, ideas: [] }), `"The whole lot": only the marker is added, no figure is made up without the earlier answers (${JSON.stringify(s)})`);
+      check(isDeepStrictEqual(s, { about: { type: null, bedrooms: 12, lat: 34.06, lng: -118.26, scope: 'whole', homes: 8 }, ideas: [YARD, ROOM, BED] }), `confirmed: exactly what was listed is saved (${JSON.stringify(s)})`);
       check(await page.locator('[data-part-notice]').count() === 0 && noWrites(b), 'and the question is gone');
       await context.close();
     }
@@ -1151,10 +1167,15 @@ try {
       check(JSON.stringify(x) === JSON.stringify({ facts: {}, ideas: [['backyard', null]] }), `while unsaid, the bedrooms are compared with nothing and the figures withheld (${JSON.stringify(x)})`);
       await ask(page); await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
       check(JSON.stringify(await store(page)) === JSON.stringify({ about, ideas: OLD_IDEAS }), 'nothing changes by opening the question and leaving it');
-      await ask(page); await page.click('dialog[open] [data-ap=part-whole]'); await toastText(page); await closed(page);
+      const lines = [YARD_LINE, ...NEW_LINES], before = JSON.stringify({ about, ideas: OLD_IDEAS });
+      await ask(page); await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, '"The whole lot", the private room left out earlier among them');
+      check(JSON.stringify(await store(page)) === before && noWrites(b), 'nothing is saved before Confirm');
+      await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
+      check(JSON.stringify(await store(page)) === before && JSON.stringify(await subject(page)) === JSON.stringify(x) && noWrites(b), 'Cancel: the saved ideas and figures are as they were, no private room comes back');
+      await ask(page); await page.click('dialog[open] [data-ap=part-whole]'); await listed(page, lines, '"The whole lot" again'); await confirmList(page);
       const s = await store(page);
-      check(JSON.stringify(s) === JSON.stringify({ about: { ...about, scope: 'whole' }, ideas: OLD_IDEAS }), `"The whole lot" keeps the saved ideas and figures as they are, no private room comes back (${JSON.stringify(s)})`);
-      check((await subject(page)).ideas[0][1] === 249700 && noWrites(b), 'they are shown again, and nothing in the account is rewritten');
+      check(isDeepStrictEqual(s, { about: { ...about, scope: 'whole' }, ideas: [YARD, ROOM, BED] }), `confirmed: exactly what was listed is saved (${JSON.stringify(s)})`);
+      check((await subject(page)).ideas[0][1] === YARD.lowCents && noWrites(b), 'the figures are shown again, and nothing in the account is rewritten');
       await context.close();
     }
     {
@@ -1223,10 +1244,10 @@ try {
     const same = async (page, about, ideas) => JSON.stringify(await store(page)) === JSON.stringify({ about, ideas });
     parcel = 'house'; identity = true;
     {
-      const { context, page, b } = await savedPlace(HOUSE3, PICKED);
+      const { context, page, b } = await savedPlace(HOUSE3, HOUSE_IDEAS);
       check(await page.locator(checkBtn).innerText() === 'Check this address again' && (await scans(page)).length === 0, 'a saved place offers "Check this address again", and nothing is looked up before the tap');
       await page.click(checkBtn); const said = await toastText(page); await closed(page);
-      check(said === 'Checked — nothing changed' && await same(page, { ...HOUSE3, scope: 'whole', homes: 1 }, PICKED) && noWrites(b), `one home on the record: only the marker is added (${said}; ${JSON.stringify(await store(page))})`);
+      check(said === 'Checked — nothing changed' && await same(page, { ...HOUSE3, scope: 'whole', homes: 1 }, HOUSE_IDEAS) && noWrites(b), `one home on the record: only the marker is added (${said}; ${JSON.stringify(await store(page))})`);
       check((await scans(page)).length === 1, 'one tap is one scan');
       await context.close();
     }
@@ -1244,25 +1265,27 @@ try {
     identity = true;
     for (const kind of ['down', 'timeout']) {
       parcel = kind;
-      const { context, page, b } = await savedPlace(HOUSE3, PICKED);
+      const { context, page, b } = await savedPlace(HOUSE3, HOUSE_IDEAS);
       await again(page, '[data-ap=recheck-none]');
       const text = await page.locator('dialog[open] [data-ap=recheck-none]').innerText();
-      check(text === FAILED && await same(page, HOUSE3, PICKED) && noWrites(b), `${kind}: said plainly, nothing changed (${text})`);
+      check(text === FAILED && await same(page, HOUSE3, HOUSE_IDEAS) && noWrites(b), `${kind}: said plainly, nothing changed (${text})`);
       parcel = 'house';
       check(await page.locator('dialog[open] [data-ap=recheck-again]').innerText() === 'Retry', `${kind}: Retry is offered`);
       await page.click('dialog[open] [data-ap=recheck-again]');
-      check(await toastText(page) === 'Checked — nothing changed' && (await store(page)).about.scope === 'whole', `${kind}: Retry looks again and finishes`);
+      check(await toastText(page) === 'Checked — nothing changed' && await same(page, { ...HOUSE3, scope: 'whole', homes: 1 }, HOUSE_IDEAS) && noWrites(b), `${kind}: Retry looks again and finishes`);
       await context.close();
     }
     parcel = 'apartments';
     {
-      const { context, page, b } = await savedPlace(LOT12, PICKED);
+      const asRecord = { ...LOT12, type: null };
+      const { context, page, b } = await savedPlace(asRecord, HOUSE_IDEAS);
       await again(page, '[data-ap=part-ask]'); await shot(page, 'recheck-ask');
       check(JSON.stringify(await page.locator('dialog[open] [data-ap=part-ask] button').allInnerTexts()) === JSON.stringify(['The whole lot', 'One home on it']), 'several homes: the question is asked there');
       await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
-      check(await same(page, LOT12, PICKED), 'Cancel at the question: untouched');
-      await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-whole]'); await toastText(page); await closed(page);
-      check(await same(page, { ...LOT12, scope: 'whole', homes: 8 }, PICKED) && noWrites(b), `"The whole lot" adds only the marker (${JSON.stringify(await store(page))})`);
+      check(await same(page, asRecord, HOUSE_IDEAS), 'Cancel at the question: untouched');
+      await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-whole]'); const said = await toastText(page); await closed(page);
+      check(said === 'Checked — nothing changed', `nothing differs (${said})`);
+      check(await same(page, { ...asRecord, scope: 'whole', homes: 8 }, HOUSE_IDEAS) && noWrites(b), `"The whole lot" with nothing differing adds only the marker (${JSON.stringify(await store(page))})`);
       await context.close();
     }
     {
@@ -1288,14 +1311,15 @@ try {
     }
     {
       // something typed on the page and not saved yet
-      const { context, page, b } = await savedPlace({ ...UNSAID, homes: 8 }, PICKED);
+      const { context, page, b } = await savedPlace({ ...HOUSE3, scope: 'whole_unsaid', homes: 8 }, HOUSE_IDEAS);
       b.db.channel_listings.push({ id: 'l1', space_id: 's1', channel: 'airbnb', status: 'live', booking_mode: 'request', url: null, created_at: iso(now) });
       await page.reload(); await page.waitForSelector('.tabs'); await goPlaces(page);
       const box = page.locator('form[data-form=import] input[name=url]').first();
       if (!await box.isVisible()) await page.locator('#space-s1 details summary').first().click();
       await box.fill('https://www.airbnb.com/calendar/ical/1.ics');
       await page.evaluate(() => { document.querySelector('form[data-form=import] input[name=url]').dataset.same = '1'; });
-      await page.click(checkBtn); await toastText(page); await closed(page);
+      await page.click(checkBtn); const said = await toastText(page); await closed(page);
+      check(said === 'Checked — nothing changed', `nothing differs (${said})`);
       check(await box.inputValue() === 'https://www.airbnb.com/calendar/ical/1.ics' && await box.getAttribute('data-same') === '1', 'the check does not redraw over something typed on the page');
       check((await store(page)).about.scope === 'whole' && await page.locator('#place-p1 [data-part-notice]').count() === 0, 'and this place\u2019s own lines are up to date');
       await context.close();
@@ -1354,10 +1378,11 @@ try {
       // a condominium record that is Unit 1's own: the check never writes that unit into the host's address
       parcel = 'condo';
       const CONDO = { type: 'condo', bedrooms: 2, lat: 34.05, lng: -118.25 };
-      const { context, page, b } = await savedPlace(CONDO, PICKED);
+      const { context, page, b } = await savedPlace(CONDO, CONDO_IDEAS);
       await page.click(checkBtn); const said = await toastText(page); await closed(page);
       check(said === 'Checked \u2014 nothing changed' && b.db.properties[0].address === STREET && noWrites(b) && await page.locator('#place-p1 [data-place-address]').innerText() === typedAt(), `the record's unit is not added to the address (${b.db.properties[0].address})`);
-      check((await store(page)).about.scope === 'unit', 'the marker alone is added');
+      const s = await store(page);
+      check(s.about.scope === 'unit' && await same(page, { ...CONDO, scope: s.about.scope, homes: s.about.homes }, CONDO_IDEAS), `the marker alone is added (${JSON.stringify(s)})`);
       await context.close();
       // the same after a change of address, through the list; and each other way out of the check
       const far = await savedPlace({ ...CONDO, bedrooms: 5, lat: 34.176, lng: -118.562, addressChanged: true, was: { address: '400 N Example Ave, Los Angeles, CA 90097', about: { ...CONDO, scope: 'unit', homes: null } } }, PICKED);
@@ -1369,8 +1394,14 @@ try {
       parcel = 'apartments'; const typed = `  8800  Fixture Way`; // the host's own spacing too
       const { context, page, b } = await savedPlace(LOT12, [], typed);
       await again(page, '[data-ap=part-ask]'); await page.click(`dialog[open] [data-ap=part-${said}]`);
-      if (said === 'unit') await page.click('dialog[open] [data-ap=recheck-confirm]');
-      await toastText(page); await closed(page);
+      if (said === 'whole') {
+        await listed(page, ['Kind of home: House, removed', YARD_ADDED, ...NEW_LINES], '"The whole lot" on a record with no kind of home');
+        check(await same(page, LOT12, []) && noWrites(b), 'nothing is saved before Confirm');
+        await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
+        check(await same(page, LOT12, []) && b.db.properties[0].address === typed && noWrites(b), 'Cancel: the saved place is unchanged');
+        await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-whole]');
+      }
+      await confirmList(page);
       check((await store(page)).about.scope === said && b.db.properties[0].address === typed && noWrites(b), `"${said}": the address is byte for byte the same`);
       await context.close();
     }
@@ -1387,12 +1418,18 @@ try {
     for (const what of ['address', 'position']) {
       // changed in another tab while the lookup runs
       parcel = 'house';
-      const { context, page, b } = await savedPlace(HOUSE3, PICKED), moved = { ...HOUSE3, lat: 34.0601 };
+      const { context, page, b } = await savedPlace(HOUSE3, HOUSE_IDEAS), moved = { ...HOUSE3, lat: 34.0601 };
       await page.evaluate(() => window.__scan.hold()); await again(page, '[data-ap=stages]');
       if (what === 'address') b.db.properties[0].address = '400 N Example Ave';
       else await page.evaluate((a) => localStorage.setItem('everyspace.about', JSON.stringify({ p1: a })), moved);
-      await page.evaluate(() => window.__scan.release()); const said = await toastText(page); await closed(page);
-      check(said === 'This place changed \u2014 check again' && await same(page, what === 'address' ? HOUSE3 : moved, PICKED) && noWrites(b), `${what} changed since the tap: nothing is applied (${said})`);
+      await page.evaluate(() => window.__scan.release());
+      if (what === 'position') { // the moved position differs from the record, so there is a list; Confirm is then refused
+        await listed(page, ['Map position: 34.0601, -118.26, becomes 34.06, -118.26'], 'moved during the lookup');
+        check(await same(page, moved, HOUSE_IDEAS) && noWrites(b), 'nothing is saved before Confirm');
+        await page.click('dialog[open] [data-ap=recheck-confirm]');
+      }
+      const said = await toastText(page); await closed(page);
+      check(said === 'This place changed \u2014 check again' && await same(page, what === 'address' ? HOUSE3 : moved, HOUSE_IDEAS) && noWrites(b), `${what} changed since the tap: nothing is applied (${said})`);
       if (what === 'address') check(/^400 N Example Ave/.test(await page.locator('#place-p1 [data-place-address]').innerText()), 'and the page shows the place as it is now');
       await context.close();
     }

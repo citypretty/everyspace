@@ -5,9 +5,10 @@
 // First choice: Los Angeles County's public services, called straight from the browser (county locator, assessor parcel
 // layer, LARIAC building outlines), assembled by core/property-profile.js. Only when that path cannot answer does the
 // older path in core/parcel.js run (OpenStreetMap Nominatim, then the county parcel service).
-// The optional map extras (pool, transit stop; on the older path also building outlines) come from OpenStreetMap's
-// Overpass service, which is often slow: one attempt per mirror, a hard cap of EXTRAS_CAP_MS, and nothing is shown when
-// they do not arrive. Nothing here stores anything outside memory.
+// The optional extras (pool, transit stop) prefer official sources: the stop from Caltrans' California Transit Stops
+// layer, the pool from the LA County Assessor use code where it shows one. OpenStreetMap's Overpass service (often slow:
+// one attempt per mirror, a hard cap of EXTRAS_CAP_MS) is asked at the same time and used for what those cannot answer,
+// and on the older path also for building outlines. "Could not check" is shown when both fail. Nothing is stored outside memory.
 //
 // Everywhere else (an address the county locator does not know, a typed state other than CA, or a suggestion chosen with coordinates) the
 // "nationwide path" runs through the same assembler: county from the map location (FCC, TIGERweb), building outline from Overture Maps,
@@ -24,10 +25,11 @@
 import { buildPropertyProfile, toSourcedProfile } from '../core/property-profile.js';
 import { createBrowserRegistry, browserSplitYard, setSuggestionBias } from '../core/providers/browser.js';
 import { splitYard } from '../core/yard.js';
-import { addressMismatch, overpassNear, poolNear, transitNear, buildingsNear, resolveAddress, geocode, BROWSER_GEOCODERS, CONFIDENCE } from '../core/parcel.js';
+import { OVERPASS, addressMismatch, overpassNear, poolNear, transitNear, buildingsNear, resolveAddress, geocode, BROWSER_GEOCODERS, CONFIDENCE } from '../core/parcel.js';
 import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profile.js';
-import { sourced } from '../core/provenance.js';
+import { sourced, unavailable, NOT_CHECKED } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
+import { nearestStateStop, SOURCE_NAME as STOPS_NAME, URL_ as STOPS_URL, TIMEOUT_MS as STOPS_TIMEOUT_MS } from '../core/providers/caltrans-transit-stops.js';
 import { unitRequest } from './unit-adapter.js';
 import { withIdentity, withRulesJurisdiction } from '../core/identity-profile.js';
 
@@ -40,7 +42,11 @@ export const BUILDINGS_MAX_MS = 6000;
 /** Overpass: hard cap for the optional extras, and the delay before the second mirror is also asked. */
 export const EXTRAS_CAP_MS = 6000;
 export const MIRROR_STAGGER_MS = 1500;
-export const OVERPASS_ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+export const OVERPASS_ENDPOINTS = OVERPASS;
+/** A map server that says "too many requests" or refuses the connection is left alone this long, unless it names a time itself. */
+export const MAP_REST_MS = 3600000;
+/** Per page fetch: which map servers are resting (until when). In memory only. @type {WeakMap<object, Map<string,number>>} */
+const mapRest = new WeakMap();
 /** Attributes that come from building outlines (filled in after the first screen). */
 export const BUILDING_KEYS = ['floors', 'roof_area_sqft', 'building_footprint_sqft', 'front_yard_sqft', 'back_yard_sqft', 'side_yard_sqft', 'yard_area_sqft'];
 /** Attributes that come from the optional map extras. */
@@ -135,7 +141,11 @@ function stoppable(fetchFn, stop) {
 /** The looked-up profile, the late extras, then the owner's own values on top (owner values always win). */
 export function mergeProfile(base, extra = {}, owner = {}, now = new Date().toISOString()) {
   let p = base ?? createProfile();
-  for (const [k, v] of Object.entries(extra)) if (v) p = setAttribute(p, k, v);
+  for (const [k, v] of Object.entries(extra)) {
+    if (!v) continue;
+    if (v.tag !== 'unavailable') p = setAttribute(p, k, v);
+    else if ((p.attributes[k]?.value ?? null) === null) p = { ...p, attributes: { ...p.attributes, [k]: v } }; // why there is no value; never over a value
+  }
   for (const [k, o] of Object.entries(owner)) p = applyOwnerCorrection(p, k, o.value, o.at ?? now, o.unit);
   return p;
 }
@@ -178,10 +188,27 @@ function lotRadius(point, boundary) {
 /**
  * Overpass with one attempt per mirror: the first mirror at once, the next after MIRROR_STAGGER_MS or as soon as the
  * previous one fails; the first good answer wins and the rest are cancelled. Gives up after `capMs` in total. Never rejects.
+ * A server that answered 429 or 503, or could not be reached, is not asked again until its Retry-After (or MAP_REST_MS) has passed.
  */
-export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, staggerMs = MIRROR_STAGGER_MS, endpoints = OVERPASS_ENDPOINTS } = {}) {
+export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, staggerMs = MIRROR_STAGGER_MS, endpoints: all = OVERPASS_ENDPOINTS, nowMs = Date.now } = {}) {
+  const rest = mapRest.get(deps.fetch) ?? new Map();
+  mapRest.set(deps.fetch, rest);
+  const endpoints = all.filter((ep) => !(rest.get(ep) > nowMs()));
+  if (!endpoints.length) return Promise.resolve({ ok: false, reason: 'map server resting' });
   const stop = new AbortController();
-  const f = stoppable(deps.fetch, stop.signal);
+  const live = stoppable(deps.fetch, stop.signal);
+  const f = async (url, init) => {
+    const ep = endpoints.find((e) => String(url).startsWith(e)) ?? '';
+    try {
+      const res = await live(url, init);
+      const after = Number(res?.headers?.get?.('retry-after'));
+      if (res?.status === 429 || res?.status === 503) rest.set(ep, nowMs() + (after > 0 ? Math.min(after * 1000, 86400000) : MAP_REST_MS));
+      return res;
+    } catch (e) {
+      if (e?.name !== 'AbortError') rest.set(ep, nowMs() + MAP_REST_MS);
+      throw e;
+    }
+  };
   return new Promise((resolve) => {
     let settled = false, failed = 0, next = 0, timer = null;
     const finish = (v) => { if (settled) return; settled = true; clearTimeout(timer); clearTimeout(cap); stop.abort(); resolve(v); };
@@ -204,6 +231,9 @@ export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, stagg
 const osmMeta = (osm, confidence, extra = {}) => ({ tag: 'estimated', source: OSM_NAME, sourceUrl: osm?.source?.url, license: 'ODbL 1.0', retrievedAt: osm?.retrievedAt, confidence, ...extra,
   note: `© OpenStreetMap contributors (ODbL 1.0). ${extra.note ?? ''}`.trim() });
 
+/** The map did not answer: pool and transit are said to be unchecked, never left out without a word. */
+const extrasUnchecked = () => Object.fromEntries(EXTRA_KEYS.map((k) => [k, unavailable(NOT_CHECKED, OSM_NAME)]));
+
 /** Pool and transit stop from one Overpass answer, as the older path records them. Only values that were found. */
 async function poolAndTransit(osm, point, boundary, deps) {
   const attrs = {};
@@ -211,6 +241,45 @@ async function poolAndTransit(osm, point, boundary, deps) {
   if (pl?.ok && boundary && pl.pools.length) attrs.pool_present = sourced(true, osmMeta(osm, CONFIDENCE.osmPool, { method: 'OSM swimming_pool feature on the parcel', note: 'A mapped pool; the owner should confirm.' }));
   const tr = await transitNear(point, deps, { osm });
   if (tr?.ok && tr.nearest) attrs.transit_distance_m = sourced(Math.round(tr.nearest.distanceM), osmMeta(osm, CONFIDENCE.transit, { unit: 'm', method: `straight-line distance to the nearest mapped ${tr.nearest.kind.replace('_', ' ')}${tr.nearest.name ? ' (' + tr.nearest.name + ')' : ''}`, note: 'Not walking distance; OSM may be incomplete.' }));
+  return attrs;
+}
+
+/**
+ * Pool from the LA County Assessor use code of a single-family home (01xx): a last digit of 1 or 3 is a home with a pool (the
+ * rule core/spaces.js uses). Every other digit, 0 included, means the code does not say: never "no pool" from the code.
+ */
+export function poolFromRecord(profile, now) {
+  const at = profile?.attributes ?? {};
+  const code = String(at.use_code?.value ?? '');
+  if (at.jurisdiction?.value?.countyFips !== '06037' || at.property_type?.value !== 'single_family' || !/^01.[13]$/.test(code)) return null;
+  return sourced(true, { tag: 'estimated', source: 'LA County Assessor use code', confidence: 0.8, retrievedAt: at.use_code.retrievedAt ?? now,
+    method: `assessor use code ${code}: a home with a pool`, note: 'From the county record, which can be out of date; change it if it is wrong.' });
+}
+
+/**
+ * Pool and transit stop: the official sources, with Overpass (`askMap`) as the fallback for what they cannot answer. All
+ * requests start at once and share one deadline; the map answer is waited for only when it is needed.
+ * `recordsP` resolves to {profile, boundary} once the county record is in; no request waits for it.
+ */
+async function mapExtras({ point, state, recordsP, askMap, ctx }) {
+  const timeoutMs = Math.min(ctx.stopsTimeoutMs ?? STOPS_TIMEOUT_MS, ctx.extrasCapMs ?? EXTRAS_CAP_MS);
+  const stopP = state === 'CA' ? nearestStateStop(point, { fetch: ctx.fetch, now: ctx.now, timeoutMs }) : Promise.resolve({ ok: false });
+  const mapP = askMap();
+  const [{ profile, boundary }, stop] = await Promise.all([recordsP, stopP]);
+  const pool = poolFromRecord(profile, ctx.now);
+  let attrs = {};
+  if (!pool || !stop.ok) {
+    const osm = await mapP;
+    attrs = osm.ok ? await poolAndTransit(osm, point, boundary, { fetch: ctx.fetch, now: ctx.now }) : extrasUnchecked();
+  }
+  if (pool) attrs.pool_present = pool;
+  if (stop.ok) {
+    const n = stop.nearest;
+    attrs.transit_distance_m = n
+      ? sourced(Math.round(n.distanceM), { tag: 'estimated', source: STOPS_NAME, sourceUrl: STOPS_URL, retrievedAt: stop.retrievedAt, confidence: 0.8, unit: 'm',
+        method: `straight-line distance to the nearest published stop${n.name ? ` (${n.name}${n.agency ? ', ' + n.agency : ''})` : ''}`, note: 'Not walking distance. Service frequency is not considered.' })
+      : unavailable(`no transit stop published within ${stop.radiusM} m`, STOPS_NAME);
+  }
   return attrs;
 }
 
@@ -325,8 +394,9 @@ export async function runCountyPath(typed, ctx) {
   const buildingsDone = within(pFull.then((full) => ({ profile: asProfile(full), geometry: full?.geometry ?? null })), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null)
     .then((v) => { if (!v) stopAll.abort(); return v; });
   const extrasDone = point
-    ? overpassCapped(point, { buildingRadiusM: lotRadius(point, boundary) }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS })
-      .then((osm) => (osm.ok ? poolAndTransit(osm, point, boundary, { fetch: ctx.fetch, now: ctx.now }).then((attrs) => ({ attrs })) : null)).catch(() => null)
+    ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx,
+      askMap: () => overpassCapped(point, { buildingRadiusM: lotRadius(point, boundary) }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) })
+      .then((attrs) => ({ attrs })).catch(() => ({ attrs: extrasUnchecked() }))
     : Promise.resolve(null);
   return {
     kind: 'ok', profile, summary: `used ${COUNTY_SOURCE}`,
@@ -364,8 +434,6 @@ async function runNationwide(typed, ctx, env) {
   const point = { lat: query.lat, lng: query.lng };
   setSuggestionBias(point);
   stage('address');
-  // the optional map extras start now, in parallel with everything else (capped; nothing is shown when they do not arrive)
-  const osmP = overpassCapped(point, { buildingRadiusM: 60 }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }).catch(() => ({ ok: false }));
   const gate = () => { let ok; const p = new Promise((r) => { ok = r; }); return [p, ok]; };
   const [firstP, onFirst] = gate(), [buildingsP, onBuildings] = gate(), [finalP, onFinal] = gate();
   const registry = createBrowserRegistry({ tryUnverifiedParcelServices: true });
@@ -388,8 +456,10 @@ async function runNationwide(typed, ctx, env) {
   const asProfile = (pj) => (pj ? { profile: withRulesJurisdiction(countyProfile(pj, ctx.now), { record: pj.details?.parcel?.raw ?? null, now: ctx.now }), geometry: pj.geometry ?? null } : null); // geometry: the measured outlines, for the satellite view
   const buildingsDone = within(buildingsP.then(asProfile), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
-  const extrasDone = Promise.all([osmP, within(finalP, ctx.lotMs ?? LOT_MAX_MS, null)])
-    .then(async ([osm, pj]) => (osm.ok ? { attrs: await poolAndTransit(osm, point, pj?.details?.parcel_boundary ?? null, { fetch: ctx.fetch, now: ctx.now }) } : null)).catch(() => null);
+  const recordsP = within(finalP, ctx.lotMs ?? LOT_MAX_MS, null).then((pj) => ({ profile: pj ? countyProfile(pj, ctx.now) : profile, boundary: pj?.details?.parcel_boundary ?? null }));
+  const extrasDone = mapExtras({ point, state: first.details?.county?.state ?? profile.attributes.jurisdiction?.value?.state, recordsP, ctx,
+    askMap: () => overpassCapped(point, { buildingRadiusM: 60 }, { fetch: ctx.fetch, now: ctx.now }, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) })
+    .then((attrs) => ({ attrs })).catch(() => ({ attrs: extrasUnchecked() }));
   return {
     kind: 'ok', profile, summary: `used ${NATIONAL_SOURCE}`,
     parcelSitus: first.details?.parcel?.situs ?? null,
@@ -420,9 +490,11 @@ export async function runOlderPath(address, ctx) {
   const boundary = profile.attributes.parcel_boundary?.value ?? null;
   const deps = { fetch: ctx.fetch, now: ctx.now };
   const keys = ['building_footprint_sqft', 'yard_area_sqft', ...EXTRA_KEYS];
-  const later = point ? overpassCapped(point, { buildingRadiusM: boundary ? lotRadius(point, boundary) : 60 }, deps, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }).then(async (osm) => {
-    if (!osm.ok) return null;
-    const attrs = await poolAndTransit(osm, point, boundary, deps);
+  // the map is also needed here for the building outlines, so it is asked once, whatever the official sources answer
+  const mapP = point ? overpassCapped(point, { buildingRadiusM: boundary ? lotRadius(point, boundary) : 60 }, deps, { capMs: ctx.extrasCapMs ?? EXTRAS_CAP_MS }) : null;
+  const later = point ? mapExtras({ point, state: profile.attributes.jurisdiction?.value?.state, recordsP: Promise.resolve({ profile, boundary }), ctx, askMap: () => mapP }).then(async (attrs) => {
+    const osm = await mapP;
+    if (!osm.ok) return { attrs };
     const b = await buildingsNear(point, deps, { osm });
     const onParcel = b?.ok && boundary ? b.buildings.filter((x) => pointInPolygon(x.centroid, boundary)) : [];
     if (onParcel.length) {

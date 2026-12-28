@@ -55,6 +55,9 @@ export function unavailable(reason, source = 'unknown') {
   return sourced(null, { tag: 'unavailable', source, confidence: 0, retrievedAt: null, note: reason });
 }
 
+/** The note of a fact whose source did not answer, so the page can say so instead of leaving it out. */
+export const NOT_CHECKED = 'Could not check';
+
 /**
  * A value typed or confirmed by the owner. Always confidence 1.
  * @param {any} value

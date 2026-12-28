@@ -1,0 +1,49 @@
+/* "Your spaces" (?spaces=0 hides it): the answer card above the property details. */
+.ys-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 12px 24px; }
+.ys-total { font-size: clamp(2rem, 6vw, 2.75rem); font-weight: 750; letter-spacing: -.045em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.ys-total small { font-size: 1rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+.ys-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.ys-seg button { border: 0; background: transparent; min-height: 44px; padding: 0 14px; cursor: pointer; }
+.ys-seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.ys-cols { display: grid; gap: 16px; margin-top: 16px; }
+@media (min-width: 820px) { .ys-cols { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; } }
+.ys-map { position: relative; border-radius: var(--card-radius); overflow: hidden; background: var(--surface-2); }
+.ys-photo, .ys-map svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; overflow: hidden; }
+.ys-photo img, .ys-photo canvas { position: absolute; max-width: none; }
+.ys-photo img[hidden] { display: none; }
+.ys-map .ys-lot { fill: rgba(0, 0, 0, .12); stroke: #fff; stroke-width: 2.5; }
+.ys-map .ys-area { fill: rgba(45, 212, 191, .38); stroke: #5eead4; stroke-width: 2; }
+.ys-map .ys-area.is-off { fill: rgba(255, 255, 255, .12); stroke: rgba(255, 255, 255, .75); }
+.ys-map .ys-area.is-new { fill: rgba(251, 191, 36, .34); stroke: #fcd34d; stroke-dasharray: 6 4; }
+.ys-map .ys-area.is-hot { stroke-width: 4; }
+.ys-map text { font: 700 19px var(--font); fill: #fff; paint-order: stroke; stroke: rgba(0, 0, 0, .75); stroke-width: 4.5px; text-anchor: middle; dominant-baseline: middle; }
+.ys-list { list-style: none; margin: 0; padding: 0; }
+.ys-item { padding: 12px 0; border-top: 1px solid var(--line); }
+.ys-item:first-child { border-top: 0; padding-top: 0; }
+.ys-row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.ys-row h3, .ys-row h4 { font-size: 1rem; letter-spacing: -.01em; }
+.ys-money { font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ys-money.is-none { font-weight: 500; color: var(--muted); white-space: normal; text-align: right; font-size: 13px; }
+.ys-item.is-off .ys-money { color: var(--muted); }
+.ys-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ys-chip { min-height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); cursor: pointer; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ys-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 650; }
+.ys-step { display: inline-flex; align-items: center; gap: 4px; margin-right: 12px; }
+.ys-step button { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 18px; cursor: pointer; }
+.ys-step output { min-width: 1.6em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* Uses with a published figure that is not in the total */
+.ys-other { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ys-src { margin-top: 4px; font-size: 13px; color: var(--muted); }
+.ys-src summary { cursor: pointer; min-height: 28px; display: inline-flex; align-items: center; text-decoration: underline; text-underline-offset: 3px; }
+.ys-src ul { margin: 4px 0 0; padding-left: 18px; }
+.ys-add { margin-top: 24px; }
+.ys-grid { display: grid; gap: 12px; margin-top: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.ys-card { border: 1px solid var(--line); border-radius: var(--card-radius); padding: 14px; }
+.ys-card .ys-money { color: var(--ok); }
+.ys-card .ys-money.is-none { color: var(--muted); }
+.ys button:focus-visible, .ys summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.ys button:disabled { opacity: .4; cursor: default; }
+.ys-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px dashed currentColor; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0; vertical-align: middle; }
+.ys-row { flex-wrap: wrap; }
+.ys-money { margin-left: auto; }
+.ys-money:has(.ys-tag) { white-space: normal; text-align: right; } /* notes beside an amount wrap on a phone */

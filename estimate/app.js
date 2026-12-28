@@ -8,12 +8,13 @@ import { runCountyPath, runOlderPath, sessionFetch, mergeProfile } from './count
 import { attachAddressSuggest, getPickedLocation, setPickedLocation, getPickedDifference } from './address-suggest.js';
 import { createProfile } from '../core/profile.js';
 import { unavailable as unavailableValue } from '../core/provenance.js';
-import { confidenceLabel } from '../core/provenance.js';
+import { confidenceLabel, NOT_CHECKED } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
 import { legalIncomeView, RULE_PLACES, figureRulesApplied, uncheckedReason } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
+import { NO_LOCAL_DATA } from '../core/asset-types.js';
 import { DEFAULT_SOURCE } from '../core/data/assumptions.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
 import { initLotMap } from './lot-map.js';
@@ -195,6 +196,30 @@ const lotMap = initLotMap({ getProfile: () => S.profile, applyOwnerCorrections: 
 /** The read-only picture a condo owner sees in the same spot (estimate/context-map.js). */
 const ctxMap = initContextMap({ getProfile: () => S.profile, mount: document.getElementById('lot-map') });
 /** The "which unit is yours?" step: what the owner typed to filter, and the highlighted unit. */
+// "Your spaces": on unless ?spaces=0, and loaded only when on
+let yourSpaces = null;
+const spacesOn = switchOn(location.search, 'spaces');
+if (spacesOn) {
+  import('./your-spaces.js').then((m) => {
+    yourSpaces = m.initYourSpaces({
+      mount: document.getElementById('your-spaces'), fetch: lookupFetch,
+      getAddress: () => S.address,
+      isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
+      getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
+      getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
+    });
+    yourSpaces.update();
+  }, () => { /* the rest of the page still works */ });
+}
+/** A California address outside Los Angeles County: its point from the address search, only when it names the same house number and city. */
+async function placeOutsideLA(text) {
+  try {
+    const { photonAddress } = await import('../core/providers/photon-address.js');
+    const r = await photonAddress.suggest(text, { fetch: lookupFetch });
+    return (r.ok ? r.suggestions : []).find((s) => !CORE_PARCEL.addressMismatch(text, s.text) && !cityConflict(text, s.text)) ?? null;
+  } catch { return null; }
+}
+
 const unitUi = { q: '', active: -1 };
 // ---- owner questions (the guided card, estimate/questions.js) -- mount ----
 const Q = initQuestions({
@@ -289,6 +314,7 @@ async function lookup(extra = {}) {
     const input = pick ? { parcel: pick } : { address: typed.base, ...(S.handParcel ? { parcel: S.handParcel } : {}), ...(unit ? { unit } : {}), ...at };
     let id = await resolveProperty(input, { fetch: lookupFetch, now, timeoutMs: 8000 });
     if (run !== S.run) return;
+    if (spacesOn && !pick && !S.picked && id.status === 'outside_coverage' && !otherState(typed.base)) { S.picked = await placeOutsideLA(typed.base); if (run !== S.run) return; }
     // a match must be the parcel asked for: a handed-over or picked parcel number is never swapped for another one
     const wanted = pick ?? S.handParcel ?? null;
     if (id.status === 'matched' && wanted && id.property?.parcelId !== wanted) id = { ...id, status: 'needs_confirmation', code: 'inputs_disagree', reason: `The parcel opened (${id.property?.parcelId}) is not the parcel number given (${wanted}). Which property did you mean?`, candidates: [], candidateCount: 0, property: null };
@@ -304,7 +330,7 @@ async function lookup(extra = {}) {
     // another STATE: the nationwide lookup answers (its own geocoder, never the LA County locator; it names its county and says local
     // rules are not on file). A California address outside Los Angeles County stops here with the reason: the LA County locator would
     // otherwise find a same-named street inside the county (the baseline's Santa Ana defect)
-    else if (id.status === 'outside_coverage' && !pick && otherState(typed.base)) { S.identity = { ...id, fellBack: 'outside' }; }
+    else if (id.status === 'outside_coverage' && !pick && (otherState(typed.base) || (spacesOn && S.picked))) { S.identity = { ...id, fellBack: 'outside' }; }
     else {
       S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy'); progress.done();
       S.base = null; S.extra = {}; recompute();
@@ -618,7 +644,7 @@ function compute() {
   S.placeResolved = L.placeResolved;
   S.rulePlaces = L.places;
   const byId = Object.fromEntries(main.opps.map((o) => [o.id, o]));
-  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved, coverage: main.coverage,
+  return { now, opps: main.opps, estimates: main.estimates, opt: main.opt, ranking: main.ranking, byId, view, hoa: L.hoa, hoaBlocked: L.hoaBlocked, hold: L.hold, other: L.other, residenceMatters: L.residenceMatters, places: L.places, placeKnown: L.placeKnown, placeResolved: L.placeResolved, coverage: main.coverage, groups: main.groups, assetTypes: main.assetTypes,
     feas: main.feasibility ?? null, removed: L.removed ?? [] };
 }
 
@@ -637,6 +663,7 @@ function renderAll() {
   curView = S.profile ? viewNow().view : null;
   if (S.page === 'earn') renderEarn();
   else { renderLookup(); renderResults(); }
+  try { yourSpaces?.update(); } catch (e) { console.error('your spaces', e); }
   // one picture spot, two pictures: the adjustable lot for a house, building or land; the read-only building view for one unit in a building
   try { if (curView === 'condo') { lotMap.hide(); ctxMap.update(); } else { ctxMap.hide(); lotMap.update(); } } catch { /* the picture is optional */ }
   if (!target) return;
@@ -807,6 +834,8 @@ function renderResults() {
 
 // ---- profile -------------------------------------------------------------------------------------------------
 
+/** A fact whose source did not answer. */
+const unchecked = (a) => a?.tag === 'unavailable' && a.note === NOT_CHECKED;
 const hasValue = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
 /** The keys listed, in order: the fixed list, then the extras that have something, then any other owner fact. */
 function factKeys() {
@@ -821,7 +850,7 @@ function factKeys() {
   put('yard_area_sqft', ...(view === 'land' ? ['green_area_sqft', 'tree_cover_sqft'] : AFTER_YARD)); put('yard_area_sqft', 'usable_yard_sqft'); put('back_yard_sqft', 'usable_back_yard_sqft'); put('front_yard_sqft', 'usable_front_yard_sqft');
   if (view !== 'land') {
     const extra = (k) => !keys.includes(k) && !HIDDEN.has(k) && !HIDDEN_RE.test(k) && !attrs[k]?.hidden && (hasValue(attrs[k]) || k in S.owner) && kindOf(k, attrs[k]?.value) !== null && kindOf(k, attrs[k]?.value) !== 'equipment';
-    for (const k of MORE_ORDER) if (extra(k)) keys.push(k);
+    for (const k of MORE_ORDER) if (extra(k) || (unchecked(attrs[k]) && !keys.includes(k))) keys.push(k);
     for (const k of Object.keys(attrs)) if (extra(k)) keys.push(k);
   }
   keys = keys.filter((k) => !attrs[k]?.hidden);
@@ -870,7 +899,7 @@ function factRow(key) {
     labelHtml = `<label class="flabel" for="${id}"${qTitle}>${esc(label)}</label>`;
     ctl = `${approx}<input id="${id}" type="text" ${kind === 'number' ? 'inputmode="decimal" ' : ''}autocomplete="off" spellcheck="false" data-fact="${esc(key)}" data-kind="${kind}" value="${esc(shownText(key, a))}" placeholder="Add"${loading ? ' class="loading" aria-busy="true"' : ''}${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}${describe}>${kind === 'number' ? `<span class="unit"${u.label ? '' : ' aria-hidden="true"'}>${esc(u.label)}</span>` : ''}`;
   }
-  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : '';
+  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : !has && !loading && unchecked(a) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
   return `<div class="fact${kind === 'number' ? ' num' : ''}" data-key="${esc(key)}" data-state="${mine ? 'edited' : loading ? 'loading' : has ? (est ? 'estimated' : 'value') : 'empty'}">
     ${labelHtml}<div class="fact-ctl">${ctl}</div><div class="fact-meta">${meta}</div>${hint}</div>`;
 }
@@ -1117,6 +1146,8 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
     ? `<p class="small card-no-rule" data-no-rule="${esc(o.id)}"><strong>No local rule is on file for this use: check before renting.</strong></p>`
     : `<p class="small card-unchecked" data-unchecked="${esc(o.id)}"><strong>Local rules were NOT applied to this figure.</strong></p>`;
   const range = e.available ? `<p class="range" data-range="${esc(o.id)}"${unchecked ? ' data-rules-applied="false"' : ''}>About <strong>${money(e.scenarios.conservative.noiCentsPerYear)} to ${money(e.scenarios.optimistic.noiCentsPerYear)}</strong> a year${suffix}</p>${cardNote}` : '';
+  const row = e.available ? S.view?.ranking.find((r) => r.id === o.id) : null;
+  const basisNote = row?.occupancy ? `<p class="small muted" data-basis="${esc(o.id)}">${esc(row.occupancy)} ${esc(row.expenses)}</p>` : '';
   const inner = `<div class="earn-details-body">
     <div class="chips"><span class="chip">${basis}</span> ${ruleHtml(o)}</div>
     ${limitsHtml(o, e)}
@@ -1128,7 +1159,7 @@ function earnCard(o, e, { suffix = '', reason = '' } = {}) {
     <div class="earn-idea-copy">
       <h3 id="oh-${safeId(o.id)}">${esc(o.label)}</h3>
       ${q > 1 ? `<p class="qty" data-qty="${esc(o.id)}">${esc(quantityWords(o))}</p>` : ''}
-      ${range}${perUnit}${hoaCheck}
+      ${range}${perUnit}${basisNote}${hoaCheck}
       ${suffix ? `<p class="small muted">${basis}</p>` : ''}
       ${e.prohibited ? `<p class="small reason not-permitted" data-not-permitted="${esc(o.id)}">${/^Not permitted/.test(e.prohibited.reason) ? `<strong>${esc(e.prohibited.reason.split(':')[0])}:</strong>${esc(e.prohibited.reason.slice(e.prohibited.reason.indexOf(':') + 1))}` : `<strong>Not permitted.</strong> ${esc(e.prohibited.reason)}`} ${sourceLink(e.prohibited)}</p>`
         : reason ? `<p class="small muted reason" data-rejected="${esc(o.id)}">${esc(reason)}</p>` : ''}
@@ -1232,6 +1263,20 @@ function rankingHtml(view) {
   </section>`;
 }
 
+/** All ten ways to earn, whether or not this property has a figure for them. */
+function assetTypesHtml(view) {
+  const words = { estimated: ['ok', 'Estimate'], needs_input: ['warn', 'Needs your price'], not_permitted: ['bad', 'Not permitted'], not_identified: ['warn', 'Not assessed here'] };
+  const body = (t) => t.status === 'estimated'
+    ? `<p class="small">${esc(t.optionLabel)}: gross ${money(t.grossCentsPerYear)}, net ${money(t.netCentsPerYear)} a year (range ${money(t.netLowCentsPerYear)} to ${money(t.netHighCentsPerYear)}). ${esc(CONF_WORDS[t.confidenceLabel])} confidence. Price source: ${esc(t.priceSource)}.</p>
+      <p class="tiny muted">${esc(t.eligibility.replace(/\.$/, ''))}. ${esc(t.occupancy)} ${esc(t.expenses)}</p>`
+    : `<p class="small">${NO_LOCAL_DATA}.</p><p class="tiny muted">${t.status === 'not_identified' ? '' : `${esc(t.eligibility.replace(/\.$/, ''))}. `}Depends on ${esc(t.dependsOn)}.</p>`;
+  return `<section class="card earn-group" id="asset-types" aria-labelledby="h-types">
+    <h2 id="h-types">Ten ways a property can earn</h2>
+    <p class="small muted">Each is shown on its own. Do not add them up: many use the same space. Figures are the baseline for one year.${view.residenceMatters && S.residence !== 'no' ? ' They assume you live here.' : ''}</p>
+    <ul class="plain">${view.assetTypes.map((t) => `<li data-asset-type="${t.id}" data-status="${t.status}"><h3 class="small">${esc(t.label)} ${chipOf(words[t.status])}</h3>${body(t)}</li>`).join('')}</ul>
+  </section>`;
+}
+
 // ---- page 2: what it could earn -------------------------------------------------------------------------------------
 
 function nameize(text, byId) {
@@ -1254,7 +1299,7 @@ function combinationDetails(opt, estimates) {
       <thead><tr><th scope="col">Combined</th>${th}</tr></thead><tbody>
       ${row('Net income per month', 'noiCentsPerMonth', '', 'month')}${row('Net income per year', 'noiCentsPerYear', 'big', 'year')}
       ${row('Gross income per year', 'grossCentsPerYear')}${row('Start-up cost', 'upfrontCents')}</tbody></table></div>
-    ${sameSet ? '' : `<p class="why" id="combo-naive" style="margin-top:10px">Adding everything up would give <strong data-naive-cents="${opt.naiveSumNoiCentsPerYear}">${money(opt.naiveSumNoiCentsPerYear)}</strong>, but some of these cannot run together (they share the same space or resources, or would go over your start-up budget), so the realistic total is <strong data-real-cents="${opt.totals.noiCentsPerYear}">${money(opt.totals.noiCentsPerYear)}</strong>.
+    ${sameSet ? '' : `<p class="why" id="combo-naive" style="margin-top:10px">Not every option is added: some cannot run together (they share the same space or resources, or would go over your start-up budget), so the realistic total is <strong data-real-cents="${opt.totals.noiCentsPerYear}">${money(opt.totals.noiCentsPerYear)}</strong>.
       <span class="muted small">Baseline net income per year.</span></p>`}
     <p class="small muted">Confidence: ${esc(CONF_WORDS[totals[1].t.confidenceLabel])}. ${totals[1].t.upfrontUnknownIds.length ? 'Start-up cost is unknown for some of these.' : ''}</p>`, false, 'panel');
 }
@@ -1325,6 +1370,10 @@ function rankUncheckedHtml(view) {
   }
   return `<p class="small" id="rank-rules-not-applied"><strong>${all ? 'Local rules were NOT applied to any figure in this list.' : 'Local rules were NOT applied to the figures marked “Local rules NOT applied”.'}</strong> ${placeUnchosen(view) ? 'Choose the place under “Which local rules apply?” first: the order and the figures can change a lot, and some options may not be permitted.' : 'Check the rules for those before you rely on them.'}</p>`;
 }
+function groupsHtml(groups, byId, id) {
+  if (!groups?.length) return '';
+  return `<div class="small muted" id="${id}">Only one of each of these can run at a time, so at most one is counted:<ul class="plain">${groups.map((g) => `<li data-group="${esc(g.id)}" data-used="${esc(g.used ?? '')}">${esc(g.label)}. Counted: <strong>${esc(g.used ? byId[g.used].label : 'none of them')}</strong></li>`).join('')}</ul></div>`;
+}
 function earnHeadline(view, hasNextSteps) {
   const { opps, hoaBlocked } = view;
   const caseLine = view.residenceMatters ? `<p class="small headline-case" id="earn-case">${esc(CASE_WORDS[S.residence ?? 'both'])}</p>` : '';
@@ -1345,6 +1394,7 @@ function earnHeadline(view, hasNextSteps) {
     return `<p class="earn-goal">Best combination · ${esc(GOAL_LABELS[S.goal] ?? S.goal)}</p>${caseLine}${unchecked ? notAppliedWarning(view) : ''}
         <p class="headline${unchecked ? ' unchecked' : ''}" id="earn-headline" data-low-cents="${r.lo}" data-high-cents="${r.hi}" data-coverage="${st}"${st !== 'full' ? ' data-rules-applied="false"' : ''}><strong>${money(r.lo)} to ${money(r.hi)}</strong> a year</p>
         ${st === 'partial' ? partlyCheckedNote(view, view.coverage, 'earn-rules-partial') : ''}
+        ${groupsHtml(view.groups, view.byId, 'earn-groups')}
         ${other}
         <p class="small muted">${unchecked && placeUnchosen(view) ? 'After listing-site fees only. No local night cap, tax, fee or residence rule is included.' : 'After the costs and local rules we could count.'}</p>`;
   }
@@ -1408,6 +1458,7 @@ function feasHeadlineHtml(view) {
   return `<div class="feas-head" id="feas-headline-block">
     <p class="earn-goal">Realistic net · feasible options only</p>
     ${feasNetBlock(f, 'earn-feasible-net', caseTitle)}
+    ${f ? groupsHtml(f.groups, view.byId, 'earn-feasible-groups') : ''}
     ${other}
     ${f ? areaWideNote(f.estimates, f.selected, f.assessments, 'earn-area-wide-net') : ''}
     ${gross}
@@ -1585,6 +1636,7 @@ function earnHtml(view) {
     ${view.feas ? feasibilityHtml(view) : ''}
     ${err}
     ${rankingHtml(view)}
+    ${assetTypesHtml(view)}
     <div class="earn-columns">
       ${nextSteps ? `<section class="card earn-next" id="earn-next" aria-labelledby="h-next"><h2 id="h-next" tabindex="-1">What to do next</h2>${nextSteps}</section>` : ''}
       ${other || permits || banned ? `<div class="earn-ideas">${other}${permits}${banned}</div>` : ''}

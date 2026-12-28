@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser } from './support/browser.mjs';
+import { launchBrowser, textBesidesSpaces } from './support/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = '/tmp/claude-0/-home-user/bbdf9db1-6a70-50d8-8c4a-2fe889e65e9c/scratchpad/ux';
@@ -36,7 +36,7 @@ function answer(urlStr, range = null) {
   const u = new URL(urlStr);
   const dec = decodeURIComponent(urlStr);
   if (dec.includes('CAMS_Locator') && dec.includes('findAddressCandidates') && dec.includes('maxLocations=20')) return { status: 200, body: {} }; // the suggestion list's address check gets no usable answer here, so suggestions show as the mocked service sent them (the check itself is tested in address-suggest.e2e.mjs)
-  if (u.hostname.includes('overpass')) return 'never';
+  if (u.hostname.includes('overpass') || u.hostname === 'caltrans-gis.dot.ca.gov') return 'never';
   if (world === 'chicago') {
     if (u.hostname === 'nominatim.openstreetmap.org') return { status: 200, body: nominatimChicago };
     if (u.hostname === 'geo.fcc.gov') return { status: 200, body: pfx('fcc-county-chicago-city-hall.json') };
@@ -78,7 +78,7 @@ let passed = 0;
 const allExternal = [];
 const timings = [];
 async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, reducedMotion = 'no-preference', holdOutlines = false } = {}) {
-  const ctx = await browser.newContext({ viewport, reducedMotion });
+  const ctx = await browser.newContext({ viewport, reducedMotion, stops: true }); // this suite makes the stop request hang itself
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   let releaseOutlines;
@@ -173,9 +173,10 @@ await scenario('county path: screen < 2.5 s, building lines < 4 s, settled < 8 s
   const settled = await waitSettled(page);
   assert.ok(settled < 8000, `settled after ${Math.round(settled)} ms`);
   assert.equal(await page.locator('.fact[data-key="pool_present"] [aria-pressed="true"]').count(), 0, 'no pool value without an answer');
-  assert.equal(await page.locator('.fact[data-key="transit_distance_m"]').count(), 0, 'no transit line without an answer');
-  const t = await page.locator('main').innerText();
-  assert.doesNotMatch(t, /overpass|openstreetmap|fail|error|unavailable|not available|not found|warning/i, 'nothing said about the missing extras');
+  assert.equal(await page.inputValue('#f-transit_distance_m'), '', 'no transit value without an answer');
+  for (const k of ['pool_present', 'transit_distance_m']) assert.match(await page.locator(`.fact[data-key="${k}"]`).innerText(), /Could not check/, `${k}: said, not hidden`);
+  const t = await textBesidesSpaces(page);
+  assert.doesNotMatch(t, /overpass|openstreetmap|fail|error|unavailable|not available|not found|warning/i, 'no service names or failure words');
   const pv = await page.evaluate(() => window.__pv);
   checkProgress(pv, 'county');
   assert.ok(pv.some((x) => /^Measuring buildings and yard/.test(x.label)) && pv.some((x) => /^Finishing up/.test(x.label)), 'stages advance to the end');
@@ -201,7 +202,7 @@ await scenario('non-LA path (Chicago City Hall, county lookup + Overture, parcel
   assert.ok(settled < 8000, `settled after ${Math.round(settled)} ms`);
   assert.equal(await page.inputValue('#f-lot_area_sqft'), '', 'lot size still an empty input');
   assert.equal(await page.locator('.fact[data-key="lot_area_sqft"]').getAttribute('data-state'), 'empty');
-  const t = await page.locator('main').innerText();
+  const t = await textBesidesSpaces(page);
   assert.doesNotMatch(t, /fail|error|unavailable|not found/i, 'no failure words');
   assert.doesNotMatch(t, /overpass|photon|overture|nominatim|fcc|cook county/i, 'no service names above the footer');
   assert.match(await page.locator('#attribution').innerText(), /Overture Maps Foundation/);

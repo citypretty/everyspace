@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser, tabKey } from './support/browser.mjs';
+import { launchBrowser, tabKey, textBesidesSpaces } from './support/browser.mjs';
 import { resolveAddress, BROWSER_GEOCODERS } from '../core/parcel.js';
 import { applyOwnerCorrection } from '../core/profile.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../core/opportunities.js';
@@ -204,7 +204,7 @@ const FORBIDDEN = /failed|error|unavailable|not available|not found|warning|over
 /** Visible text of the page body minus the collapsed sources disclosure and the footer. */
 const ownerText = (page) => page.evaluate(() => {
   const main = document.querySelector('main').cloneNode(true);
-  main.querySelectorAll('details.sources').forEach((d) => d.remove());
+  main.querySelectorAll('details.sources, #your-spaces').forEach((d) => d.remove());
   main.style.position = 'absolute'; main.style.left = '-99999px'; document.body.append(main);
   const t = main.innerText; main.remove(); return t;
 });
@@ -275,7 +275,7 @@ await scenario('happy path: the property list, three scenarios, numbers equal co
   assert.match(await text(page, '#status'), /Here is your property\./);
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   // page 1 carries no earnings content at all
-  assert.equal((await page.locator('#view-property').innerText()).includes('$'), false, 'no dollar figure on page 1');
+  assert.equal((await textBesidesSpaces(page, '#view-property')).includes('$'), false, 'no dollar figure on page 1 outside Your spaces');
   assert.equal(await page.locator('#view-property [data-opp-card], #view-property .scen, #view-property #plan-note, #view-property #combo-selected').count(), 0);
   await toEarn(page);
   await openAll(page);
@@ -327,8 +327,13 @@ await scenario('combination: caution by default, naive-vs-real sentence, goal ch
   const labelsOf = (opt, byId) => opt.selected.map((id) => byId[id].label).sort();
   const byId = Object.fromEntries(core.opps.map((o) => [o.id, o]));
   assert.deepEqual(await sel(), labelsOf(core.opt, byId), 'default goal matches core');
-  assert.match(await text(page, '#combo-naive'), /^Adding everything up would give \$[\d,]+, but some of these cannot run together .*, so the realistic total is \$[\d,]+\./);
-  assert.equal(Number(await page.locator('#combo-naive [data-naive-cents]').getAttribute('data-naive-cents')), core.opt.naiveSumNoiCentsPerYear);
+  assert.match(await text(page, '#combo-naive'), /^Not every option is added: some cannot run together .*, so the realistic total is \$[\d,]+\./);
+  assert.equal(await page.locator('#combo-naive [data-naive-cents]').count(), 0, 'no double-counted sum is shown');
+  assert.equal(await page.locator('#asset-types [data-asset-type]').count(), 10);
+  assert.ok(await page.locator('[data-group]').count() > 0, 'the total says which option each group counted');
+  assert.ok(await page.locator('[data-basis]').count() > 0, 'cards state the occupancy assumption');
+  console.log('ASSETS>', (await page.locator('#asset-types').textContent()).replace(/\s+/g, ' ').slice(0, 900));
+  console.log('GROUPS>', (await page.locator('[id$="groups"]').first().textContent()).replace(/\s+/g, ' '));
   assert.equal(Number(await page.locator('#combo-naive [data-real-cents]').getAttribute('data-real-cents')), core.opt.totals.noiCentsPerYear);
   assert.equal(await cents(page, '#combo-totals [data-scenario="baseline"][data-period="year"]'), core.opt.totals.noiCentsPerYear);
   assert.match(await text(page, '#combo-rejected'), /Conflicts with/);
@@ -1016,6 +1021,8 @@ await scenario('listed asking prices: a price taken from listed asking prices re
   serveFictionalAsking = true;
   await page.goto(`${ORIGIN}/estimate/?listed=insideairbnb`); await search(page, SFR); await page.waitForSelector('#facts'); await settled(page);
   await toEarn(page); await settled(page);
+  // the listed prices load after the page: wait for them, so a busy machine does not decide the result
+  await page.waitForFunction(() => [...document.querySelectorAll('table[data-assumptions] tr[data-input="priceCents"]')].some((r) => /Inside Airbnb/.test(r.textContent)));
   await page.evaluate(() => document.querySelectorAll('#view-earn details').forEach((d) => { d.open = true; }));
   const rows = await page.locator('table[data-assumptions] tr[data-input="priceCents"]').evaluateAll((rs) => rs.map((r) => r.textContent.replace(/\s+/g, ' ')));
   const sourced = rows.filter((r) => /Inside Airbnb/.test(r));
@@ -1190,7 +1197,7 @@ await scenario('non-LA address: county lookup + Overture fill footprint, roof an
   assert.equal(await page.inputValue('#f-lot_area_sqft'), '', 'lot size: simply an empty input');
   assert.equal(await page.locator(row('lot_area_sqft')).getAttribute('data-state'), 'empty');
   for (const k of ['front_yard_sqft', 'back_yard_sqft']) assert.equal(await page.inputValue(`#f-${k}`), '', `${k}: no street reference, so no front is guessed`);
-  assert.doesNotMatch(await text(page, 'main'), FAILURE_WORDS);
+  assert.doesNotMatch(await textBesidesSpaces(page), FAILURE_WORDS);
   assert.doesNotMatch(await ownerText(page), FORBIDDEN);
   assert.equal(await page.getAttribute('#f-lot_area_sqft', 'placeholder'), 'Add', 'the owner can type the lot size');
   assert.match(await text(page, '#attribution'), /Overture Maps Foundation/);
@@ -1287,8 +1294,8 @@ await scenario('two pages: Next is disabled before a property, page 1 has no mon
   await settled(page);
   assert.equal(await page.locator('#next-earn').isEnabled(), true, 'enabled once the list is on screen');
   assert.equal(await text(page, '#next-earn'), 'Next: see what it could earn');
-  const p1 = await page.locator('main').innerText();
-  assert.equal(p1.includes('$'), false, 'no dollar figure anywhere on page 1');
+  const p1 = await textBesidesSpaces(page);
+  assert.equal(p1.includes('$'), false, 'no dollar figure on page 1 outside Your spaces');
   assert.doesNotMatch(p1, /planning estimates|best combination|conservative|baseline|optimistic|ways your property could earn/i);
   assert.equal(await page.locator('main h1').count(), 1);
   const r = await coreProfile(VENICE);

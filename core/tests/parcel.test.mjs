@@ -203,8 +203,8 @@ test('Overpass: HTTP error on every endpoint, remark-only timeout, malformed JSO
 });
 
 test('Overpass: second endpoint is tried when the first fails', async () => {
-  const f = router([['overpass-api.de', json({}, 429)], ['kumi', json(fx('overpass-la.json'))]]);
-  assert.equal((await transitNear(PT, { fetch: f, now: NOW })).ok, true);
+  const f = router([['one.example', json({}, 429)], ['two.example', json(fx('overpass-la.json'))]]);
+  assert.equal((await transitNear(PT, { fetch: f, now: NOW, overpassEndpoints: ['https://one.example/api', 'https://two.example/api'] })).ok, true);
   assert.equal(f.calls.length, 2);
 });
 

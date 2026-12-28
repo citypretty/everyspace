@@ -27,7 +27,10 @@ test('switches: only known switches with their exact value survive; the address 
   assert.equal(switchOn('?listed=0', 'listed'), false);
   assert.equal(switchOn('?feasible=0&feasible=0', 'feasible'), true, 'a repeated switch is not trusted: the default applies');
   assert.equal(keptSearch('?feasible=0&listed=0&address=x'), '?listed=0&feasible=0', 'the escapes stay in the address bar');
-  assert.deepEqual(Object.keys(SWITCHES).sort(), ['feasible', 'listed']);
+  assert.deepEqual(Object.keys(SWITCHES).sort(), ['feasible', 'listed', 'spaces']);
+  assert.equal(switchOn('', 'spaces'), true, 'Your spaces is on by default');
+  assert.equal(switchOn('?spaces=0', 'spaces'), false);
+  assert.equal(switchOn('?spaces=1', 'spaces'), true);
 });
 
 test('typed city: read from the comma parts, past a state and ZIP', () => {

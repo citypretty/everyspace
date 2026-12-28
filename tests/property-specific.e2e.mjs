@@ -92,7 +92,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, ask
     const h = new URL(url).hostname;
     // pictures and map extras are optional: an empty answer keeps the page quiet
     if (h === 'imagery.nationalmap.gov') return route.fulfill({ status: 404, body: '' });
-    if (/(^|\.)(overpass-api\.de|overpass\.kumi\.systems)$/.test(h)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"elements":[]}' });
+    if (/^overpass\.private\.coffee$/.test(h)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"elements":[]}' });
     rec.external.push(url);
     return route.abort('failed');
   });

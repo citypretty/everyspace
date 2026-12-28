@@ -85,7 +85,14 @@ const css = (page, sel, prop) => page.locator(sel).first().evaluate((el, p) => g
 const BANNED = [/!/, /automatically/i, /will earn/i, /(?<!Los Angeles )\b(county|openstreetmap|overpass|nominatim|google|census|zillow|mapbox|supabase|assessor|api|geocod\w*|server|503)\b/i,
   /\b(sorry|errors?|failed|failure|could not|couldn't|can't|cannot|unable|went wrong|not found|no results|nothing found|problem|oops|unavailable|invalid)\b/i];
 async function checkWords(page, where) {
-  const t = (await page.locator('#mount').innerText()).replace(/\s+/g, ' ');
+  // The one line that says where the address is sent ([data-ap="sent"]) must name those services, so it is read
+  // separately: it is checked for the names it has to carry, and left out of the plain-words check.
+  const sent = await page.locator('#mount [data-ap="sent"]').allInnerTexts();
+  for (const s of sent) assert.match(s, /OpenStreetMap/, `${where}: the "sent" line names where the address goes`);
+  const t = (await page.locator('#mount').evaluate((m) => {
+    const c = m.cloneNode(true); c.querySelectorAll('[data-ap="sent"]').forEach((e) => e.remove());
+    document.body.appendChild(c); const x = c.innerText; c.remove(); return x;
+  })).replace(/\s+/g, ' ');
   for (const re of BANNED) assert.doesNotMatch(t, re, `${where}: wording (near "${t.slice(Math.max(0, (t.match(re)?.index ?? 0) - 70), (t.match(re)?.index ?? 0) + 40)}")`);
 }
 // Every field has a name a screen reader can say.

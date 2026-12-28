@@ -326,6 +326,8 @@ function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
     for (const p of [permitP, mapPoolP]) p.then((r) => { if (r.pool) resolve({ pool: r.pool }); });
     poolSettled.then(resolve);
   });
+  let permitsIn = false;
+  permitP.then(() => { permitsIn = true; });
   const settledRecord = recordsP.then(({ profile }) => poolFromRecord(profile, ctx.now));
   const shown = (async () => {
     const [onRecord, stop] = await Promise.all([settledRecord, stopP]);
@@ -340,6 +342,8 @@ function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
           method: `straight-line distance to the nearest published stop${n.name ? ` (${n.name}${n.agency ? ', ' + n.agency : ''})` : ''}`, note: 'Not walking distance. Service frequency is not considered.' })
         : unavailable(`no transit stop published within ${stop.radiusM} m`, STOPS_NAME);
     }
+    // only the map is still out, past the page's cap: "could not check" is said now, not held until the map gives up
+    if (permitsIn && attrs.pool_present?.note === NOT_CHECKED) attrs.pool_present = { ...attrs.pool_present, mapOnly: true };
     return attrs;
   })();
   // null clears "could not check" when the map did answer in the end and shows no pool: the line is then an ordinary blank

@@ -211,7 +211,7 @@ if (spacesOn) {
       mount: document.getElementById('your-spaces'), fetch: lookupFetch,
       getAddress: () => S.address,
       isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
-      isPoolPending: () => S.latePool > 0,
+      isPoolPending: () => poolPending(),
       getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
       getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
     });
@@ -953,6 +953,8 @@ function renderResults() {
 
 // ---- profile -------------------------------------------------------------------------------------------------
 
+/** A pool source other than a map already past the page's cap has yet to answer. */
+const poolPending = () => S.latePool > 0 && !S.profile?.attributes?.pool_present?.mapOnly;
 /** A fact whose source did not answer. */
 const unchecked = (a) => a?.tag === 'unavailable' && a.note === NOT_CHECKED;
 /** A pool line without a value whose source gave a reason: it could not be checked, or the permits ask. */
@@ -1023,7 +1025,7 @@ function factRow(key) {
     labelHtml = `<label class="flabel" for="${id}"${qTitle}>${esc(label)}</label>`;
     ctl = `${approx}<input id="${id}" type="text" ${kind === 'number' ? 'inputmode="decimal" ' : ''}autocomplete="off" spellcheck="false" data-fact="${esc(key)}" data-kind="${kind}" value="${esc(shownText(key, a))}" placeholder="Add"${loading ? ' class="loading" aria-busy="true"' : ''}${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}${describe}>${kind === 'number' ? `<span class="unit"${u.label ? '' : ' aria-hidden="true"'}>${esc(u.label)}</span>` : ''}`;
   }
-  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : has && fromAssessor(a) ? `<span class="small muted">${esc(assessorNote(a))}</span>` : !has && !loading && key === 'pool_present' && (Object.values(POOL_ASKS).includes(a?.note) || (a?.note === NO_POOL_PERMIT && !S.latePool)) ? `<span class="small muted">${esc(a.note)}</span>` : !has && !loading && unchecked(a) && !(key === 'pool_present' && S.latePool) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
+  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : has && fromAssessor(a) ? `<span class="small muted">${esc(assessorNote(a))}</span>` : !has && !loading && key === 'pool_present' && (Object.values(POOL_ASKS).includes(a?.note) || (a?.note === NO_POOL_PERMIT && !S.latePool)) ? `<span class="small muted">${esc(a.note)}</span>` : !has && !loading && unchecked(a) && !(key === 'pool_present' && poolPending()) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
   return `<div class="fact${kind === 'number' ? ' num' : ''}" data-key="${esc(key)}" data-state="${mine ? 'edited' : loading ? 'loading' : has ? (est ? 'estimated' : 'value') : 'empty'}">
     ${labelHtml}<div class="fact-ctl">${ctl}</div><div class="fact-meta">${meta}</div>${hint}</div>`;
 }

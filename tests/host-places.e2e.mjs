@@ -659,7 +659,7 @@ try {
     const b = new Backend(data); const { context, page } = await open(b);
     await context.addInitScript(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), assistantChat: true }; }); // the paid-model parts are opt-in (D12)
     // ideas from this place's estimate, as the hand-over leaves them in this browser
-    await context.addInitScript(() => { try { localStorage.setItem('everyspace.about', JSON.stringify({ p1: { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole', homes: 1 } })); localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true },
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true },
       // a range that came from a link (no fromScan): never shown; one worked out here with no local rule applied: shown with the warning
       { key: 'rv_parking', label: 'RV parking', lowCents: 1234500, highCents: 6789000 }, { key: 'workspace', label: 'Workspace', lowCents: 50000, highCents: 90000, fromScan: true, rulesApplied: false }] })); } catch {} });
     await page.goto(PAGE); await page.waitForSelector('#assistant .item');
@@ -673,7 +673,7 @@ try {
     check(await page.locator('#ask').count() === 1 && await page.locator('#suggest [data-act=suggest]').count() === 1, 'the question box and “Suggest next steps” are there');
     await shot(page, 'assistant');
     // partly checked (the garage idea is kept for the steps below): a use the place's verified rules do not cover says "no local rule on file", not the red "NOT applied"
-    await context.addInitScript(() => { try { localStorage.setItem('everyspace.about', JSON.stringify({ p1: { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole', homes: 1 } })); localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true }, { key: 'pool', label: 'Pool', lowCents: 70000, highCents: 80000, fromScan: true, rulesApplied: false, rulesCoverage: 'no_rule_on_file' }] })); } catch {} });
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true }, { key: 'pool', label: 'Pool', lowCents: 70000, highCents: 80000, fromScan: true, rulesApplied: false, rulesCoverage: 'no_rule_on_file' }] })); } catch {} });
     await page.goto(PAGE); await page.waitForSelector('#assistant .item');
     const advice2 = await page.locator('#assistant .item').evaluateAll((els) => els.map((e) => [e.dataset.advice, e.querySelector('b').textContent, e.querySelector('.grow').textContent]));
     check(advice2.some(([k, t, d]) => k === 'idea-not-added' && /Pool/.test(t) && /\$700 to \$800 a year; no local rule is on file for this use: check before renting/.test(d) && !/NOT applied/.test(d)), `a use the place's rules do not cover says "no local rule on file", not "NOT applied" (${JSON.stringify(advice2)})`);
@@ -1117,8 +1117,10 @@ try {
         spaces: [{ id: 's1', property_id: 'p1', parent_space_id: null, category: 'entire_home', title: 'Whole home', quantity: 1, created_at: iso(now - 8e9) }] };
       const b = new Backend(db); const o = await open(b);
       await o.context.addInitScript(([a, i]) => { try { if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); localStorage.setItem('everyspace.about', JSON.stringify({ p1: a })); localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: i })); } } catch {} }, [about, ideas]);
-      await o.page.goto(PAGE + (extra.query ?? '')); await o.page.waitForSelector('.tabs'); await goPlaces(o.page); return { ...o, b };
+      if (extra.hold) await o.context.addInitScript(() => window.__scan.hold());
+      await o.page.goto(PAGE); await o.page.waitForSelector('.tabs'); await goPlaces(o.page); return { ...o, b };
     };
+    const scanned = (page, n) => page.waitForFunction((k) => window.__scan.calls.length >= k, n);
     const store = (page) => page.evaluate(() => ({ about: JSON.parse(localStorage.getItem('everyspace.about')).p1 ?? null, ideas: JSON.parse(localStorage.getItem('everyspace.ideas')).p1 ?? [] }));
     const subject = (page) => page.evaluate(async () => { await loadMods(); MODS.fv ??= await import('../core/data/feature-values-la.js').catch(() => null) ?? { FEATURE_VALUES_LA: {} }; const real = MODS.vc.covers; MODS.vc = { ...MODS.vc, covers: () => true }; const out = suggestFacts(); MODS.vc = { ...MODS.vc, covers: real }; return { facts: out, ideas: ideasNow().map((x) => [x.key, x.lowCents]) }; });
     const OLD = { type: 'condo', bedrooms: 12, lat: 34.176, lng: -118.562 }, OLD_IDEAS = [{ key: 'backyard', label: 'Backyard', lowCents: 249700, highCents: 700100, rulesApplied: false, fromScan: true }];
@@ -1138,16 +1140,25 @@ try {
     {
       const known = await savedPlace({ ...OLD, bedrooms: 2, scope: 'unit', homes: 1 }, OLD_IDEAS), k = await subject(known.page);
       check(k.facts.p1?.bedrooms === 2 && k.ideas[0][1] === 249700 && await known.page.locator('[data-part-notice]').count() === 0, `a place whose part is known is compared and keeps its figures, with nothing asked (${JSON.stringify(k)})`);
+      await known.page.waitForTimeout(400);
+      check((await scans(known.page)).length === 0, 'and it is not looked up again');
       await known.context.close();
-      const { context, page, b } = await savedPlace(OLD, OLD_IDEAS);
+      // no marker, 8 homes: looked up in the background; shown as before until the record answers
+      const { context, page, b } = await savedPlace(OLD, OLD_IDEAS, STREET, { hold: true });
+      await scanned(page, 1);
+      const x0 = await subject(page);
+      check(x0.facts.p1?.bedrooms === 12 && x0.ideas[0][1] === 249700 && await page.locator('[data-part-notice]').count() === 0, `while it is looked up, all is as it was (${JSON.stringify(x0)})`);
+      await page.evaluate(() => window.__scan.release());
+      await page.waitForSelector('#place-p1 [data-act=whichpart]');
       if (process.env.SHOT_DIR) await page.locator('#place-p1').screenshot({ path: `${process.env.SHOT_DIR}/notice.png` });
-      check(await page.locator('#place-p1 [data-act=whichpart]').innerText() === 'Check this place again', 'a place saved before with no marker offers one tap to check it');
+      check(await page.locator('#place-p1 [data-act=whichpart]').innerText() === 'Tell us which part is yours' && /8 homes/.test(await page.locator('[data-part-notice=unsaid]').innerText()), '8 homes on its record: it asks which part is theirs');
       const x = await subject(page);
-      check(JSON.stringify(x) === JSON.stringify({ facts: {}, ideas: [['backyard', null]] }), `its 12 bedrooms are compared with nothing and its figures withheld (${JSON.stringify(x)})`);
-      check(JSON.stringify(await store(page)) === JSON.stringify({ about: OLD, ideas: OLD_IDEAS }), 'what was saved is not changed');
+      check(JSON.stringify(x) === JSON.stringify({ facts: {}, ideas: [['backyard', null]] }), `its 12 bedrooms are then compared with nothing and its figures withheld (${JSON.stringify(x)})`);
+      const MARKED = { about: { ...OLD, scope: 'whole_unsaid', homes: 8 }, ideas: OLD_IDEAS };
+      check(JSON.stringify(await store(page)) === JSON.stringify(MARKED), 'only the marker is added to what was saved');
       await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=part-ask]');
       await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
-      check(JSON.stringify(await store(page)) === JSON.stringify({ about: OLD, ideas: OLD_IDEAS }), 'nor by opening the question and leaving it');
+      check(JSON.stringify(await store(page)) === JSON.stringify(MARKED), 'nothing changes by opening the question and leaving it');
       await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=part-ask]');
       await page.click('dialog[open] [data-ap=part-unit]'); await toastText(page); await closed(page);
       const s = await store(page);
@@ -1156,8 +1167,36 @@ try {
       await context.close();
     }
     {
+      // the ordinary case: one house, no marker. The host sees nothing of it
+      parcel = 'house';
+      const HOME = { ...OLD, type: 'house', bedrooms: 3 }, { context, page, b } = await savedPlace(HOME, OLD_IDEAS, STREET, { hold: true });
+      await scanned(page, 1); const before = await subject(page), html = await page.locator('#place-p1').innerText();
+      await page.evaluate(() => window.__scan.release());
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem('everyspace.about')).p1.scope);
+      const after = await subject(page);
+      check(before.facts.p1?.bedrooms === 3 && before.ideas[0][1] === 249700 && JSON.stringify(after) === JSON.stringify(before) && await page.locator('#place-p1').innerText() === html && await page.locator('[data-part-notice]').count() === 0, `a single house: figures as before, nothing asked (${JSON.stringify(after)})`);
+      check(JSON.stringify(await store(page)) === JSON.stringify({ about: { ...HOME, scope: 'whole', homes: 1 }, ideas: OLD_IDEAS }) && (await scans(page)).length === 1, 'one lookup, and only the marker is added');
+      await page.reload(); await page.waitForSelector('.tabs'); await page.waitForTimeout(400);
+      check((await scans(page)).length === 0, 'the next load looks nothing up');
+      check(!b.log.some((r) => r.method !== 'GET' && /\/rest\/v1\/(properties|spaces)/.test(r.path)), 'and nothing in the account is written');
+      await context.close();
+    }
+    {
+      // the lookup fails: exactly as before, and tried again on the next load
+      parcel = 'down';
+      const { context, page } = await savedPlace(OLD, OLD_IDEAS);
+      const same = async (name) => { await scanned(page, 1); await page.waitForTimeout(800); const x = await subject(page);
+        check(x.facts.p1?.bedrooms === 12 && x.ideas[0][1] === 249700 && await page.locator('[data-part-notice]').count() === 0 && JSON.stringify(await store(page)) === JSON.stringify({ about: OLD, ideas: OLD_IDEAS }) && (await scans(page)).length === 1, `${name}: figures shown, nothing marked or asked, one try (${JSON.stringify(x)})`); };
+      await same('a failed lookup'); await page.reload(); await page.waitForSelector('.tabs'); await goPlaces(page); await same('the next load tries again');
+      parcel = 'house'; await page.reload(); await page.waitForFunction(() => JSON.parse(localStorage.getItem('everyspace.about')).p1.scope === 'whole');
+      check(true, 'and when it answers, the place is marked');
+      await context.close();
+    }
+    {
       parcel = 'condo';
       const { context, page, b } = await savedPlace({ ...OLD, bedrooms: 2 }, [], `${STREET} Unit 99`);
+      await page.waitForSelector('#place-p1 [data-act=whichpart]');
+      check(/The unit in this address was not found/.test(await page.locator('[data-part-notice]').innerText()), 'a unit that is not the one on record is said as that, not as several homes');
       await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=unit-missed]');
       check(/Unit 99 was not found/.test(await page.locator('dialog[open] [data-ap=unit-missed]').innerText()), 'a place saved as Unit 99 with Unit 1\u2019s beds: checking it says Unit 99 was not found');
       await page.click('dialog[open] [data-unit="1"]'); await toastText(page); await closed(page);

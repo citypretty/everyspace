@@ -670,7 +670,7 @@ const coverageWord = (x) => (x?.rulesApplied === true ? 'full' : x?.rulesCoverag
 function ideasNow() {
   const o = readIdeas();
   return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => {
-    const money = partState(p.id) === 'said' && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
+    const money = partState(p.id) !== 'unsaid' && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
     return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x) };
   }));
 }
@@ -687,29 +687,56 @@ function saveAbout(placeId, about) {
   const open = about?.scope === 'whole_unsaid' ? { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: n(about.homes) } : null;
   try { const o = readAbout(); if (open) o[placeId] = open; else if (a && (a.scope || (a.type && a.bedrooms != null))) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
 }
-// Whether it is known which part of the parcel a saved place is: 'said'; 'unsaid' (several homes, never answered); 'unchecked' (saved before
-// this was asked, so nothing says how many homes its record holds); null when no scan's figures were kept. Until it is 'said', what was saved
-// from the scan stays saved, and is neither shown nor compared as the host's own.
+// Whether it is known which part of the parcel a saved place is: 'said'; 'unsaid' (the record leaves it open and the host has not answered);
+// 'unchecked' (saved before this was asked: shown as before while checkSavedParts below finds out); null when no scan's figures were kept.
+// While 'unsaid', what was saved from the scan stays saved, and is neither shown nor compared as the host's own.
 function partState(placeId) {
   const a = readAbout()[placeId], ideas = readIdeas()[placeId];
   if (a?.scope === 'whole_unsaid') return 'unsaid';
   if (['unit', 'whole'].includes(a?.scope)) return 'said';
   return a?.type || Number.isFinite(a?.bedrooms) || Number.isFinite(a?.lat) || (Array.isArray(ideas) && ideas.some((x) => x?.fromScan === true && Number.isFinite(x.lowCents))) ? 'unchecked' : null;
 }
-const aboutSaid = (placeId) => (partState(placeId) === 'said' ? readAbout()[placeId] : null);
+const aboutKnown = (placeId) => (partState(placeId) === 'unsaid' ? null : readAbout()[placeId] ?? null);
 function partNotice(p) {
-  const st = partState(p.id); if (st !== 'unsaid' && st !== 'unchecked') return '';
+  if (partState(p.id) !== 'unsaid') return '';
   const homes = readAbout()[p.id]?.homes;
-  return `<div class="card flat" data-part-notice="${st}" style="margin-top:12px"><p class="small" style="margin:0 0 8px">${st === 'unsaid' ? `The county record shows ${homes >= 2 ? esc(homes) : 'several'} homes on this lot, so its bedrooms and figures are not used as yours yet.`
-    : 'This place was saved before Everyspace asked which part of a lot is yours. The bedrooms and figures saved with it are kept, but not used until you check.'}</p>
-    <button class="btn sm primary" data-act="whichpart" data-id="${p.id}">${st === 'unsaid' ? 'Tell us which part is yours' : 'Check this place again'}</button></div>`;
+  return `<div class="card flat" data-part-notice="unsaid" style="margin-top:12px"><p class="small" style="margin:0 0 8px">${homes === 1 ? 'The unit in this address was not found on the county record, so the bedrooms and figures saved with it are not used as yours.'
+    : `The county record shows ${homes >= 2 ? esc(homes) : 'several'} homes on this lot, so its bedrooms and figures are not used as yours yet.`}</p>
+    <button class="btn sm primary" data-act="whichpart" data-id="${p.id}">Tell us which part is yours</button></div>`;
+}
+/** What a lookup of a saved place settles: its marker, or null when it did not say (it failed, or gave no home count): then nothing changes. */
+function partFound(r) {
+  if (r?.ok !== true) return null;
+  if (r.needsUnit) return r.needsUnit.unitCount >= 1 ? { scope: 'whole_unsaid', homes: r.needsUnit.unitCount } : null; // several units, or not the unit on record
+  const u = r.profile?.attributes?.units, homes = r.lot?.homes ?? (u && u.tag !== 'unavailable' && u.value != null ? Number(u.value) : null);
+  if (homes >= 2) return { scope: 'whole_unsaid', homes };
+  if (r.part?.scope === 'unit' && r.part.source === 'record') return { scope: 'unit', homes }; // a condominium unit's own record
+  return homes === 1 || r.part?.source === 'one_home' ? { scope: r.part?.scope === 'unit' ? 'unit' : 'whole', homes: 1 } : null;
+}
+// Places saved before that question existed are looked up once per page load, in the background, by the same call "Scan my property" makes.
+// Only the marker is added to what is saved. A lookup that fails changes nothing and is tried again on the next load.
+const partsTried = new Set();
+async function checkSavedParts() {
+  const user = S.user?.id, todo = S.properties.filter((p) => p.address && partState(p.id) === 'unchecked' && !partsTried.has(p.id));
+  if (!todo.length) return;
+  todo.forEach((p) => partsTried.add(p.id));
+  const scan = scanSeam() ?? (await import('../estimate/quick-scan.js').catch(() => null))?.scanProperty;
+  if (!scan) return;
+  for (const p of todo) {
+    let r = null; try { r = await scan(fullAddress(p), { listedPrices: LISTED_PRICES }); } catch { /* tried again on the next load */ }
+    if (!user || S.user?.id !== user) return; // signed out, or another account
+    const mark = partFound(r), now = S.properties.find((x) => x.id === p.id);
+    if (!mark || !now || fullAddress(now) !== fullAddress(p) || partState(p.id) !== 'unchecked') continue;
+    try { const o = readAbout(); o[p.id] = { ...(o[p.id] ?? { type: null, bedrooms: null, lat: null, lng: null }), ...mark }; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { continue; }
+    if (mark.scope === 'whole_unsaid' && !dlg().open) render();
+  }
 }
 // What comparable listings ask for amenities this place does not have yet (core/value-cards.js). Only for a place whose kind,
 // bedrooms and position the scan found, and only inside the area the figures cover. What the photos show, and a pool or backyard
 // already added as a space, are left out. Returns null when nothing can honestly be said.
 function compareFor(placeId, spaceId = null) {
   return (photos) => {
-    const a = aboutSaid(placeId), V = MODS.vc, D = MODS.fv?.FEATURE_VALUES_LA, T = MODS.tags;
+    const a = aboutKnown(placeId), V = MODS.vc, D = MODS.fv?.FEATURE_VALUES_LA, T = MODS.tags;
     if (!a || !V || !D || !T || !V.covers(a.lat, a.lng, D)) return null;
     const spaces = placeSpaces(placeId), subject = V.subjectFor(spaces, a, spaceId); // the whole home, or a guest house as a small home; nothing for a pool or a driveway
     if (!subject) return null;
@@ -846,7 +873,7 @@ async function loadAll() {
   await extra;
 }
 async function refresh(quiet = true) {
-  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); }
+  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); checkSavedParts(); }
   catch (e) {
     console.warn('load failed', e);
     if (isAuthError(e)) return endSession();
@@ -1155,7 +1182,7 @@ function suggestFacts() {
   const out = {};
   if (!MODS.vc || !MODS.fv) return out;
   for (const p of S.properties) {
-    const a = aboutSaid(p.id); if (!a || !MODS.vc.covers(a.lat, a.lng, MODS.fv.FEATURE_VALUES_LA)) continue;
+    const a = aboutKnown(p.id); if (!a || !MODS.vc.covers(a.lat, a.lng, MODS.fv.FEATURE_VALUES_LA)) continue;
     const spaces = placeSpaces(p.id), subject = MODS.vc.subjectFor(spaces, a); if (!subject) continue;
     const kinds = new Set(spaces.map((x) => x.category));
     const seen = MODS.tags ? MODS.tags.featuresSeen(PHOTO_STORES.get(p.id)?.items ?? []) : [];
@@ -1914,7 +1941,6 @@ function referenceFor(s, unit) {
   const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
   const about = readAbout()[s.property_id];
   if (about?.scope === 'whole_unsaid') return none('this lot has several homes, and which part is yours was not said when the place was added. Use “Tell us which part is yours” on Listings.');
-  if (partState(s.property_id) === 'unchecked') return none('this place was saved before Everyspace asked which part of a lot is yours. Use “Check this place again” on Listings.');
   if (!about || typeof about.lat !== 'number') return none('Everyspace does not have this place\'s position and size. They come from the address scan when a place is added with “Add listing”.');
   const monthly = unit === 'month';
   const a = A.askingFor({ categoryKey: key, bedrooms: about.type ? about.bedrooms : null, // a whole building's bedrooms are not one home's

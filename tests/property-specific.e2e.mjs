@@ -25,6 +25,9 @@ const PLACES = [
     f: { property_type: e('single_family'), units: m(1), beds: m(3), baths: m(2), house_sqft: m(1577), lot_sqft: m(7332), front_yard_sqft: e(1600), back_yard_sqft: e(2111), side_yard_sqft: e(692), driveway_area_sqft: e(187), building_footprint_sqft: m(1899), year_built: m(1950) } },
   { match: '400 n example', address: '400 N Example Ave, Los Angeles, CA 90027', lat: 34.09, lng: -118.30, apn: '9990002002', j: LA,
     f: { property_type: e('multi_family'), units: m(3), beds: m(4), baths: m(3), house_sqft: m(2090), lot_sqft: m(6791), front_yard_sqft: e(1500), back_yard_sqft: e(1978), side_yard_sqft: e(599), building_footprint_sqft: m(1429), year_built: m(1922) } },
+  // a building record that itself names a unit
+  { match: '410 n example', address: '410 N Example Ave, Los Angeles, CA 90027', lat: 34.09, lng: -118.30, apn: '9990002012', j: LA,
+    f: { property_type: e('multi_family'), units: m(3), unit_label: m('2'), beds: m(4), baths: m(3), house_sqft: m(2090), lot_sqft: m(6791), year_built: m(1922) } },
   { match: '500 w sample', address: '500 W Sample Blvd, Los Angeles, CA 90018', lat: 34.03, lng: -118.32, apn: '9990003003', j: LA,
     f: { property_type: e('multi_family'), units: m(4), beds: m(12), baths: m(4), house_sqft: m(5460), lot_sqft: m(6036), front_yard_sqft: e(900), back_yard_sqft: e(1632), side_yard_sqft: e(337), building_footprint_sqft: m(1621), year_built: m(1910) } },
   { match: '600 s example', address: '600 S Example Ave, Pasadena, CA 91106', lat: 34.14, lng: -118.13, apn: '9990004004', j: { ...LA, city: 'Pasadena' },
@@ -41,7 +44,9 @@ export async function buildPropertyProfile(query, ctx) {
   const p = ain ? PLACES.find((x) => x.apn === ain) : PLACES.find((x) => String(q.address ?? '').toLowerCase().startsWith(x.match));
   if (!p) return { fields: { address: { value: null, tag: 'unavailable', ...src } }, details: {} };
   const owner = q.ownerPropertyType ?? null;
-  const fields = { address: m(p.address), lat: m(p.lat), lng: m(p.lng), apn: m(p.apn), ...p.f, ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}) };
+  const fields = { address: m(p.address), lat: m(p.lat), lng: m(p.lng), apn: m(p.apn), ...p.f,
+    // a typed unit the record does not name is kept as the owner's own words, as core/property-profile.js does
+    ...(q.unit && !p.f.unit_label ? { unit_label: { ...m(String(q.unit)), tag: 'owner-confirmed', source: 'Owner (typed with the address)' } } : {}), ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}) };
   const out = { fields, details: { parcel_boundary: rect(p.lng - 0.0003, p.lat - 0.0002), jurisdiction: p.j, buildings: [], parcel: { apn: p.apn, situs: p.address.toUpperCase().replace(/,/g, ''), raw: { AIN: p.apn, TaxRateCity: p.j.city.toUpperCase() } } } }; // raw: the record's tax-rate city, as core/providers/la-assessor.js keeps it
   try { ctx.onPartial?.(out, { stage: 'address' }); ctx.onPartial?.(out, { stage: 'final' }); } catch {}
   return out;
@@ -112,6 +117,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, ask
 const PL = {
   house: { address: '200 Sample Ave, Los Angeles, CA 90066', lat: 34.01, lng: -118.43 },
   triplex: { address: '400 N Example Ave, Los Angeles, CA 90027', lat: 34.09, lng: -118.30 },
+  listed: { address: '410 N Example Ave, Los Angeles, CA 90027', lat: 34.09, lng: -118.30 },
   fourplex: { address: '500 W Sample Blvd, Los Angeles, CA 90018', lat: 34.03, lng: -118.32 },
   bldg34: { address: '600 S Example Ave, Pasadena, CA 91106', lat: 34.14, lng: -118.13 },
 };
@@ -130,6 +136,7 @@ async function toEarnWhole(page) {
 }
 const rows = (page) => page.locator('[data-feas-row]').evaluateAll((els) => els.map((e) => ({ id: e.dataset.feasRow, feasible: e.dataset.feasible, legal: e.dataset.legal, physical: e.dataset.physical })));
 const summary = async (page) => JSON.parse(await page.locator('#feas-summary-json').textContent());
+const NO_EXPORT = '#copy-summary, #download-summary, #open-city-pretty, #reopen-link, #feas-summary-json, #add-to-host';
 const headline = (page) => page.locator('#earn-headline').innerText().then((t) => t.replace(/\s+/g, ' ').trim());
 
 console.log('property-specific e2e');
@@ -139,15 +146,41 @@ await scenario('several homes, not yet said which part: whole-lot totals, labell
   await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
   assert.equal(await page.locator('#h-earn').innerText(), 'What the whole lot could earn');
   assert.match(await page.locator('.earn-total #scope-ask').innerText(), /For the whole lot/);
-  assert.equal((await summary(page)).ownership, null);
+  assert.equal(await page.locator(NO_EXPORT).count(), 0, 'nothing carries whole-lot figures off the page');
+  assert.match(await page.locator('#scope-left-out').innerText(), /rent from whole homes/);
+  assert.equal(await page.title(), 'What the whole lot could earn - Everyspace');
+  assert.equal(await page.locator('#status').innerText(), 'Showing what the whole lot could earn.');
   await page.click('#scope-whole'); await settled(page);
   await page.waitForSelector('#earn-handoff');
   assert.equal(await page.locator('#scope-ask').count(), 0);
   assert.equal(await page.locator('#h-earn').innerText(), 'What your property could earn');
+  assert.equal(await page.title(), 'What your property could earn - Everyspace');
+  assert.equal((await summary(page)).ownership, 'building');
 });
 
-await scenario('a unit typed in the address is pre-selected, said, and can be changed', async (page) => {
-  await page.goto(entry({ ...PL.triplex, address: '400 N Example Ave Unit 2, Los Angeles, CA 90027' }));
+const typedUnit = (unit, p = PL.triplex) => entry({ ...p, address: p.address.replace(',', ` ${unit},`) });
+for (const unit of ['Unit 2', 'Unit 99']) {
+  await scenario(`"${unit}" typed on a triplex whose record lists no units: said as typed, whole-lot figures until the host picks`, async (page) => {
+    await page.goto(typedUnit(unit));
+    await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+    assert.match(await page.locator('#scope-ask').innerText(), /For the whole lot/);
+    assert.ok((await page.locator('#scope-typed-ask').innerText()).startsWith(`You typed ${unit}.`));
+    assert.equal(await page.locator(NO_EXPORT).count(), 0);
+    await page.click('#scope-unit'); await settled(page);
+    await page.waitForSelector('#scope-typed');
+    assert.ok((await page.locator('#scope-typed').innerText()).includes(`${unit}, from the address you typed`));
+    assert.equal(await page.locator('#scope-ask').count(), 0);
+    const s = await summary(page);
+    assert.deepEqual([s.ownership, s.unit], ['condo', unit.slice(5)]);
+    await page.click('#scope-change'); await settled(page);
+    await page.waitForSelector('#earn-handoff');
+    assert.equal(await page.locator('#scope-typed, #scope-ask').count(), 0);
+    assert.equal((await summary(page)).ownership, 'building');
+  });
+}
+
+await scenario('a typed unit that the record lists is pre-selected, said, and can be changed', async (page) => {
+  await page.goto(typedUnit('Unit 2', PL.listed));
   await settled(page); await page.click('#next-earn'); await page.waitForSelector('#scope-typed');
   assert.match(await page.locator('#scope-typed').innerText(), /Unit 2, from the address you typed/);
   assert.equal(await page.locator('#scope-ask').count(), 0);

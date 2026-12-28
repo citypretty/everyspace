@@ -30,7 +30,7 @@ import { keptSearch, linkIdentity, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
-import { buildSummary, cityPrettyLink, encodeSummary, lotScope, ownChoiceForScope, scopeOf, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
+import { buildSummary, cityPrettyLink, encodeSummary, homesTotalLabel, lotScope, ownChoiceForScope, scopeOf, unitClaims, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
 import { resolveTyped, findLoose, withSuggestions } from '../core/loose-address.js';
 import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
@@ -212,7 +212,7 @@ if (spacesOn) {
       getAddress: () => S.address,
       isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
       isPoolPending: () => poolPending(),
-      wholeLotNote: () => (scopeNow().unsaid ? WHOLE_LOT_LABEL : null),
+      wholeLotNote: (homes, keepsOne) => homesTotalLabel({ homes, keepsOne, wholeSaid: S.wholeBuilding || Boolean(S.ownerType && S.ownerType !== 'condo') }),
       getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
       getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
     });
@@ -687,7 +687,7 @@ const VIEW_OF_OWN = Object.fromEntries(OWN_CHOICES.map(([t, v]) => [t, v]));
 function viewNow() {
   const a = S.profile?.attributes?.property_type;
   const pt = hasValue(a) && !S.ownerType && typeof a.value === 'string' ? a.value : null;
-  const v = viewFor({ ownerType: S.ownerType, wholeBuilding: S.wholeBuilding, unit: S.unit ?? (S.profile && hasValue(S.profile.attributes.unit_label) ? String(S.profile.attributes.unit_label.value) : null), propertyType: pt });
+  const v = viewFor({ ownerType: S.ownerType, wholeBuilding: S.wholeBuilding, unit: S.unit ?? unitClaims(S.profile, S.address ?? '').viewUnit, propertyType: pt });
   // what the lookup says counts as "known" (shown with ≈) whenever the owner has not chosen and it agrees with the view
   return !S.ownerType && v.view && pt && viewFor({ propertyType: pt }).view === v.view ? { ...v, guessed: true } : v;
 }
@@ -1652,11 +1652,13 @@ function feasibilityHtml(view) {
 }
 /** The copyable hand-off summary for City Pretty and other apps (docs/HANDOFF.md). No personal data. */
 function summaryHtml(view) {
+  if (scopeNow().unsaid) { S.summaryText = ''; return ''; } // whole-lot figures are never handed over as the owner's
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
-  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: scopeNow().unsaid ? null : view.view ?? null, unit: view.view === 'condo' ? S.unit ?? (S.identity?.status === 'matched' ? S.identity.property?.unit ?? null : null) : null, linkScope: S.linkScope ?? null,
+  const summary = buildSummary({ profile: S.profile, address, residence: S.residence === 'no' ? 'no' : 'yes', feasibility: view.feas, ranking: view.ranking, opps: view.opps, now: view.now, ownership: view.view ?? null, unit: view.view === 'condo' ? S.unit ?? (S.identity?.status === 'matched' ? S.identity.property?.unit ?? null : null) : null, linkScope: S.linkScope ?? null,
     netLo: r?.netLo ?? null, netHi: r?.netHi ?? null, grossLo: g?.grossLo ?? null, grossHi: g?.grossHi ?? null });
+  if (!summary) { S.summaryText = ''; return ''; }
   const text = JSON.stringify(summary, null, 1);
   S.summaryText = text;
   const cpLink = cityPrettyLink(summary);
@@ -1764,11 +1766,11 @@ function earnHtml(view) {
   return `<div class="earn-page">
     <div id="late-pool" role="status">${autoNoteHtml()}</div>
     <p>${BACK_LINK}</p>
-    <div class="earn-title"><h1 id="h-earn" tabindex="-1">What ${unsaid ? 'the whole lot' : 'your property'} could earn</h1>
+    <div class="earn-title"><h1 id="h-earn" tabindex="-1">${esc(earnTitle())}</h1>
       ${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
     ${residenceHtml(view)}
     <section class="card earn-overview" aria-label="Summary">
-      <div class="earn-total">${unsaid ? scopeHtml() : typedUnitHtml()}${view.feas ? feasHeadlineHtml(view) : ''}${earnHeadline(view, Boolean(nextSteps))}</div>
+      <div class="earn-total">${unsaid ? scopeHtml(view) : typedUnitHtml()}${view.feas ? feasHeadlineHtml(view) : ''}${earnHeadline(view, Boolean(nextSteps))}</div>
       ${included}
     </section>
     ${notice}
@@ -1845,25 +1847,31 @@ function holdHtml(hold) {
 /** Page 2. Computed here, on demand: the page-1 list never pays for it. */
 /**
  * Whole property or one unit (core/handoff-summary.js lotScope). Until it is said, the figures are shown for the whole lot and labelled as
- * that, and nothing that would carry them as the owner's own (the Host Console link, the ownership in the summary) is made.
+ * that, and nothing that would carry them as the owner's own (the Host Console link, the summary for other apps) is made.
  */
 function scopeNow() {
   if (!S.profile) return { unsaid: false, unit: null };
-  const u = S.profile.attributes.units;
-  return lotScope({ units: hasValue(u) ? u.value : null, view: viewNow().view, ownership: S.ownerType, wholeBuilding: S.wholeBuilding, unit: S.unit, typedUnit: parseUnit(S.address ?? '').unit });
+  const u = S.profile.attributes.units, claims = unitClaims(S.profile, S.address ?? '');
+  return lotScope({ units: hasValue(u) ? u.value : null, view: viewNow().view, ownership: S.ownerType, wholeBuilding: S.wholeBuilding, unit: S.unit, typedUnit: claims.typed, listedUnits: claims.listed });
 }
+const earnTitle = () => `What ${scopeNow().unsaid ? 'the whole lot' : 'your property'} could earn`;
 const scopeNeeded = () => { const s = scopeNow(); return s.unsaid || Boolean(s.unit); };
-function scopeHtml() {
+function scopeHtml(view) {
   const n = Number(S.profile.attributes.units.value);
   const at = S.profile.attributes;
   // a house with a possible second home on the record (core/identity-profile.js): the whole property is the house view with an ADU
   const aduLot = n === 2 && hasValue(at.adu_area_sqft) && hasValue(at.property_type) && at.property_type.value === 'single_family';
+  const { typed, listed } = unitClaims(S.profile, S.address ?? '');
+  const typedLine = typed ? `<p class="small" id="scope-typed-ask">You typed Unit ${esc(typed)}. ${listed.length ? `The county record lists Unit ${esc(listed.join(', '))} here` : 'The county record does not list the units here'}, so these figures are still for the whole lot.</p>` : '';
+  // what the label would otherwise overstate: homes are priced only once the owner says how many could be rented
+  const left = view.hold?.length ? '<p class="small" id="scope-left-out">Not in these figures: rent from whole homes on the lot. How many you could rent is not known yet.</p>' : '';
   return `<div id="scope-ask" role="group" aria-labelledby="h-scope">
       <p class="callout warn" id="h-scope"><strong>${esc(WHOLE_LOT_LABEL)}.</strong></p>
+      ${left}${typedLine}
       <p class="small stack" style="margin-top:8px">The county record shows <strong>${esc(nf.format(n))} homes</strong> on this parcel (${esc(PARCEL_CREDIT)}). Do you own or control the whole property, or one unit?</p>
       ${aduLot ? `<p class="small" id="scope-adu">The record reads as a house with a possible second home (${esc(nf.format(Number(at.adu_area_sqft.value)))} sq ft): not an apartment building. Confirm it on the property page.</p>` : ''}
       <div class="row" style="margin-top:12px"><button class="btn primary" id="scope-whole" type="button" data-act="scope" value="${esc(ownChoiceForScope('whole', S.profile))}">${aduLot ? 'The whole property (the house and the second home)' : `The whole property (all ${esc(nf.format(n))} homes)`}</button>
-      <button class="btn" id="scope-unit" type="button" data-act="scope" value="condo">One unit</button></div>
+      <button class="btn" id="scope-unit" type="button" data-act="scope" value="condo">${typed && !listed.length ? `One unit (Unit ${esc(typed)}, as you typed)` : 'One unit'}</button></div>
       <p class="small muted" style="margin-top:8px">One unit: the building's totals (bedrooms, yard, parking) are not counted as yours; you add your own unit's facts.</p></div>`;
 }
 /** The unit was taken from the typed address: said beside the figures, with the way to change it. */
@@ -1882,16 +1890,17 @@ function renderEarn() {
     chooseOwn(ownChoiceForScope(S.linkScope.scope, S.profile) ?? 'multi_family', S.focusId);
     return;
   }
-  // a unit typed in the address answers it; said on the page, and changeable there
+  // a typed unit the lookup lists answers it; said on the page, and changeable there
   const typedUnit = scopeNow().unit;
   if (typedUnit) {
     S.unit = S.typedUnit = typedUnit;
     chooseOwn('condo', S.focusId);
     return;
   }
+  document.title = `${earnTitle()} - Everyspace`;
   let view;
   try { view = compute(); } catch (e) {
-    els.earn.innerHTML = `<div class="stack"><p>${BACK_LINK}</p><h1 id="h-earn" tabindex="-1">What your property could earn</h1><div class="callout bad" role="alert">Something went wrong while working out the estimates. Go back, change a value and try again.</div></div>`;
+    els.earn.innerHTML = `<div class="stack"><p>${BACK_LINK}</p><h1 id="h-earn" tabindex="-1">${esc(earnTitle())}</h1><div class="callout bad" role="alert">Something went wrong while working out the estimates. Go back, change a value and try again.</div></div>`;
     return;
   }
   const activeIdea = document.activeElement?.closest('.earn-need')?.closest('.earn-idea');
@@ -2071,8 +2080,8 @@ function showEarn(push) {
   S.page = 'earn';
   if (push) { try { history.pushState({ v: 'earn' }, '', '#earn'); } catch { /* ignore */ } }
   els.viewProperty.hidden = true; els.earn.hidden = false;
-  document.title = 'What your property could earn - Everyspace';
-  announce('Showing what your property could earn.');
+  document.title = `${earnTitle()} - Everyspace`;
+  announce(`Showing ${earnTitle().replace(/^W/, 'w')}.`);
   S.keepStatus = true; S.focusId = 'h-earn';
   renderAll();
   noteAway();
@@ -2247,7 +2256,12 @@ document.addEventListener('click', (ev) => {
   if (act === 'pick') { S.parcelApn = b.dataset.apn || null; lookup({ confirmMatchedAddress: S.confirmed, parcelApn: b.dataset.apn }); return; }
   if (act === 'unit-whole') { chooseWhole(); return; }
   if (act === 'own') { chooseOwn(b.value, b.id); return; }
-  if (act === 'scope') { chooseOwn(b.value, 'h-earn'); return; }
+  if (act === 'scope') {
+    // "One unit" after typing one: that is the unit, unless the record lists other units here
+    const c = unitClaims(S.profile, S.address ?? '');
+    if (b.value === 'condo' && !S.unit && c.typed && !c.listed.length) S.unit = S.typedUnit = c.typed;
+    chooseOwn(b.value, 'h-earn'); return;
+  }
   if (act === 'back-units') { ev.preventDefault(); S.afterBack = 'f-units_available_to_rent'; if (history.state && history.state.v === 'earn') history.back(); else showProperty(true); return; }
   if (act === 'fact-choice') { chooseFact(b.dataset.key, b.dataset.v, b.id); return; }
   if (act === 'cand-none') {

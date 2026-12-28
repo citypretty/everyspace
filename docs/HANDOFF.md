@@ -80,6 +80,7 @@ Field rules:
 - `priceRange` is present only when the price came from listed asking prices (Inside Airbnb, CC BY 4.0). Those are what hosts ask, not
   earnings; occupancy is always an assumption (`assumptions[].assumed`).
 - `ownership`: what the owner said they own (`house`, `condo` = one unit in a building, `building` = the whole building, `land`), or null.
+  On a parcel with 2+ homes no summary or link is made until this is said: the figures would be the whole lot's.
 - Each `property` fact keeps its `tag` (`measured`, `estimated`, `owner-confirmed`) and `source`.
 
 Added 2026-12-19 (same schema id; readers ignore fields they do not know):

@@ -316,6 +316,19 @@ test('building profile: everything a house gets, plus units and building totals;
   assert.match(estimateRoof({ footprintSqft: 4000, propertyType: 'condo', roofType: 'flat' }).roof.note, /shared with the building/);
 });
 
+test('a unit typed for a building on one parcel: the real profile holds it as typed only, so which part is the owner\'s stays unsaid', async () => {
+  const { lotScope, unitClaims } = await import('../handoff-summary.js');
+  const address = BLDG_ADDR.replace(',', ' Unit 2,');
+  const sp = toSourcedProfile((await build({ address }, { kind: 'building' })).profile), at = sp.attributes;
+  assert.equal(at.unit_label.value, '2'); assert.equal(at.unit_label.tag, 'owner-confirmed'); assert.ok(at.units.value >= 2);
+  const c = unitClaims(sp, address);
+  assert.deepEqual(c, { typed: '2', listed: [], viewUnit: null }, 'it does not make the building one unit');
+  assert.deepEqual(lotScope({ units: at.units.value, view: 'building', typedUnit: c.typed, listedUnits: c.listed }), { unsaid: true, unit: null });
+  // a condominium unit's own record names the unit: that is the lookup's listing
+  const own = toSourcedProfile((await build({ address: CONDO_ADDR, unit: '18' })).profile);
+  assert.deepEqual(unitClaims(own, CONDO_ADDR), { typed: null, listed: ['18'], viewUnit: '18' });
+});
+
 // ============================================================================================================================================
 // 7. ownerPropertyType outside LA / by the owner
 // ============================================================================================================================================

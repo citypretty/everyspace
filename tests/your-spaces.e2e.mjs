@@ -240,8 +240,18 @@ await scenario('nor does the "whole property" button on the earnings page', asyn
 await scenario('several homes, which part not yet said: the monthly total says it is for the whole lot', async (page) => {
   await open(page, FX.house.address);
   await page.waitForSelector('#ys-total');
-  assert.match(await text(page, '#ys-whole-lot'), /For the whole lot — tell us which part is yours/);
+  assert.equal(await text(page, '#ys-whole-lot'), 'For the whole lot except one home, left out as the one you live in — tell us which part is yours to narrow it.');
+  assert.match(await text(page, '[data-space="units"]'), /2 homes to rent/);
+  await page.click('#ys-live-no');
+  assert.equal(await text(page, '#ys-whole-lot'), 'For the whole lot — tell us which part is yours to narrow it.');
+  assert.match(await text(page, '[data-space="units"]'), /3 homes to rent/);
 }, undefined, { change: { units: { value: 3, tag: 'measured', source: 'LA County Assessor' }, property_type: { value: 'multi_family', tag: 'measured', source: 'LA County Assessor' } } });
+await scenario('several homes and a unit typed in the address, as the real core returns it: the total is still labelled', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-total');
+  assert.match(await text(page, '[data-space="units"]'), /2 homes to rent/);
+  assert.match(await text(page, '#ys-whole-lot'), /^For the whole lot except one home/);
+}, undefined, { change: { units: { value: 3, tag: 'measured', source: 'LA County Assessor' }, property_type: { value: 'multi_family', tag: 'measured', source: 'LA County Assessor' }, unit_label: { value: '2', tag: 'owner-confirmed', source: 'Owner (typed with the address)' } } });
 await scenario('two manual entries in a row: "It is a home" stays with its own address, and no address keeps no answer', async (page) => {
   const manual = async (address) => {
     if (!(await page.locator('#manual-start').isVisible())) await page.goto(`${ORIGIN}/estimate/`);

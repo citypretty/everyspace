@@ -40,7 +40,7 @@ export function labelPoint(ring) {
 }
 
 /** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean}} o isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
-export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, wholeLotNote = () => null }) {
+export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, wholeLotNote = (homes, keepsOne) => null }) {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
   let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null;
 
@@ -184,7 +184,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
     const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers });
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
-    const lot = wholeLotNote();
+    const lot = wholeLotNote(r.facts.units, r.facts.liveHere); // liveHere: the best mix leaves out the home the owner keeps
     const now = JSON.stringify([key, r, early, isPoolPending(), lot, [...open]]);
     if (!force && now === sig && !mount.hidden) return;
     sig = now; last = r;

@@ -4,7 +4,7 @@
 // why, the legal status, the gross and net yearly ranges, the assumptions behind them, their sources and a confidence label.
 // It carries NO personal data: no name, no e-mail, no account, no listing link, no guest or host data. Pure: no I/O, no clock.
 
-import { cleanUnit } from './parcel.js';
+import { cleanUnit, stripUnit, unitsMatch } from './parcel.js';
 
 export const SUMMARY_SCHEMA = 'everyspace.property-summary/1';
 /** Longest summary a link may carry (characters of the encoded text). */
@@ -40,15 +40,43 @@ export const scopeOf = (/** @type {string|null} */ ownership) => (ownership === 
 export const WHOLE_LOT_LABEL = 'For the whole lot \u2014 tell us which part is yours to narrow it';
 
 /**
+ * The label for a monthly total that counts 2+ homes while the owner has not said the whole lot is theirs; null when it needs none.
+ * With `keepsOne` one home is left out of the total as the owner's own, so the label says that instead of plain "whole lot".
+ * @param {{homes:unknown, keepsOne:boolean, wholeSaid:boolean}} p
+ */
+export function homesTotalLabel({ homes, keepsOne, wholeSaid }) {
+  if (wholeSaid || !(Number(homes) >= 2)) return null;
+  return keepsOne ? 'For the whole lot except one home, left out as the one you live in \u2014 tell us which part is yours to narrow it' : WHOLE_LOT_LABEL;
+}
+
+/** "Unit 1 and 2", "Apt 1 & Apt 2", "#1, 2": more than one unit typed, so no single one is the owner's answer. @param {string} text */
+export const namesSeveralUnits = (text) => /(?:\b(?:units?|apts?|apartments?|suites?|ste|no|rooms?|rm|spc|space)\b\.?\s*#?|#)\s*[a-z0-9-]*\s*(?:\band\b|\bor\b|&|\+|\/|,(?=\s*(?:unit|apt|#|\d{1,4}[a-z]?\s*(?:,|$))))\s*\S/i.test(String(text ?? ''));
+
+/**
+ * The unit the owner typed and the units the lookup itself lists for the parcel. The profile keeps both under `unit_label`: tagged
+ * owner-confirmed it is only the typed text (core/property-profile.js), otherwise it is the county record's own. `viewUnit` is the one that
+ * makes this a single unit: a typed one does not on a parcel with 2+ homes, where nothing on record confirms it.
+ * @param {any} profile @param {string} [address] what the owner typed
+ * @returns {{typed:string|null, listed:string[], viewUnit:string|null}}
+ */
+export function unitClaims(profile, address = '') {
+  const a = profile?.attributes?.unit_label;
+  const label = val(a) === null ? null : cleanUnit(val(a));
+  const own = a?.tag === 'owner-confirmed';
+  const typed = namesSeveralUnits(address) ? null : (own ? label : null) ?? stripUnit(String(address ?? '')).unit ?? null;
+  return { typed, listed: label && !own ? [label] : [], viewUnit: own && Number(val(profile?.attributes?.units)) >= 2 ? null : label };
+}
+
+/**
  * Whole property or one unit, on a parcel with 2+ homes: `unsaid` while nothing says which (the figures are then the whole lot's, labelled,
- * never the owner's own). `typedUnit` is a unit in the address the owner typed: it answers for them, and they can change it.
- * @param {{units:unknown, view:string|null, ownership?:string|null, wholeBuilding?:boolean, unit?:string|null, typedUnit?:string|null}} p
+ * never the owner's own). A unit typed in the address answers it only when it is one the lookup lists for the parcel.
+ * @param {{units:unknown, view:string|null, ownership?:string|null, wholeBuilding?:boolean, unit?:string|null, typedUnit?:string|null, listedUnits?:string[]}} p
  * @returns {{unsaid:boolean, unit:string|null}} `unit`: the typed unit to pre-select, else null
  */
-export function lotScope({ units, view, ownership = null, wholeBuilding = false, unit = null, typedUnit = null }) {
-  const open = !ownership && !wholeBuilding && !unit && view !== 'condo' && Number(units) >= 2;
-  const pick = open && typedUnit ? String(typedUnit) : null;
-  return { unsaid: open && !pick, unit: pick };
+export function lotScope({ units, view, ownership = null, wholeBuilding = false, unit = null, typedUnit = null, listedUnits = [] }) {
+  const open = !ownership && !wholeBuilding && !unit && Number(units) >= 2;
+  const pick = open && typedUnit ? listedUnits.find((u) => unitsMatch(u, typedUnit)) ?? null : null;
+  return { unsaid: open && !pick && view !== 'condo', unit: pick };
 }
 
 /**
@@ -77,8 +105,13 @@ export function ownChoiceForScope(scope, profile) {
   return houseAdu ? 'single_family' : 'multi_family';
 }
 
+/**
+ * Null, so nothing can be handed over, when the parcel has 2+ homes and `ownership` is not said: the totals would be the whole lot's, and
+ * the reader prints them as the owner's.
+ */
 export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null, unit = null, linkScope = null }) {
   const at = profile?.attributes ?? {};
+  if (!ownership && Number(val(at.units)) >= 2) return null;
   // the unit: what the page holds, else the label the owner typed on the property list (review #16)
   if (ownership === 'condo' && !unit && typeof val(at.unit_label) === 'string') unit = cleanUnit(val(at.unit_label));
   const rows = new Map((ranking ?? []).map((r) => [r.id, r]));
@@ -204,8 +237,9 @@ export function compactSummary(full) {
 
 /** Where City Pretty reads a summary: its page with #es=<encoded summary>. */
 export const CITY_PRETTY_URL = 'https://city-pretty-phi.vercel.app/';
-/** A link that opens City Pretty with the compact summary in the fragment; null when even the compact form is over the limit. @param {any} full */
+/** A link that opens City Pretty with the compact summary in the fragment; null when even the compact form is over the limit, or there is no summary. @param {any} full */
 export function cityPrettyLink(full) {
+  if (!full) return null;
   const enc = encodeSummary(compactSummary(full));
   return enc.length <= MAX_SUMMARY_CHARS ? `${CITY_PRETTY_URL}#es=${enc}` : null;
 }

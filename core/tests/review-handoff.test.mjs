@@ -48,12 +48,40 @@ test('#16 "whole" on a house with its ADU keeps the house (single_family), as th
   assert.equal(ownChoiceForScope('nonsense', duplex), null);
 });
 
-test('which part is yours: unsaid on a lot with several homes until something says, and a typed unit answers it', async () => {
+test('which part is yours: unsaid on a lot with several homes until something says, and a typed unit answers it only when the lookup lists it', async () => {
   const { lotScope, WHOLE_LOT_LABEL } = await import('../handoff-summary.js');
   assert.match(WHOLE_LOT_LABEL, /^For the whole lot/);
   assert.deepEqual(lotScope({ units: 3, view: 'building' }), { unsaid: true, unit: null });
-  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2' }), { unsaid: false, unit: '2' });
+  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: 'Apt 2', listedUnits: ['1', '2', '3'] }), { unsaid: false, unit: '2' });
+  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '99', listedUnits: ['1', '2', '3'] }), { unsaid: true, unit: null });
+  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2' }), { unsaid: true, unit: null }, 'nothing lists it');
   for (const said of [{ ownership: 'multi_family' }, { wholeBuilding: true }, { unit: '1' }, { view: 'condo' }, { units: 1 }, { units: null }]) {
     assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2', ...said }), { unsaid: false, unit: null }, JSON.stringify(said));
   }
+});
+
+test('no hand-off payload can be built for a lot with several homes while the owner has not said which part is theirs', async () => {
+  const { cityPrettyLink } = await import('../handoff-summary.js');
+  const profile = { attributes: { units: A(3), property_type: A('multi_family'), property_key: { ...A('lac-ain:9990002002'), hidden: true } }, history: {} };
+  const make = (ownership) => buildSummary({ profile, address: '400 N Example Ave, Los Angeles, CA 90027', residence: 'yes', feasibility: { assessments: [] }, ranking: [], opps: [], now: NOW, netLo: 100, netHi: 200, grossLo: 300, grossHi: 400, ownership });
+  assert.equal(make(null), null);
+  assert.equal(cityPrettyLink(make(null)), null);
+  assert.equal(make('building').ownershipScope, 'whole');
+  assert.match(cityPrettyLink(make('building')), /#es=/);
+});
+
+test('a monthly total over several homes says what it counts until the whole lot is said to be the owner\'s', async () => {
+  const { homesTotalLabel, WHOLE_LOT_LABEL } = await import('../handoff-summary.js');
+  assert.equal(homesTotalLabel({ homes: 3, keepsOne: false, wholeSaid: false }), WHOLE_LOT_LABEL);
+  assert.match(homesTotalLabel({ homes: 3, keepsOne: true, wholeSaid: false }), /^For the whole lot except one home, left out as the one you live in/);
+  assert.equal(homesTotalLabel({ homes: 3, keepsOne: true, wholeSaid: true }), null);
+  assert.equal(homesTotalLabel({ homes: 1, keepsOne: true, wholeSaid: false }), null);
+});
+
+test('"Unit 1 and 2" is not one unit', async () => {
+  const { namesSeveralUnits, unitClaims } = await import('../handoff-summary.js');
+  for (const u of ['Unit 1 and 2', 'Apt 1 & 2', 'Unit 1 and Unit 2', '#1, 2', 'Unit K-3 or K-4']) assert.equal(namesSeveralUnits(`400 N Example Ave ${u}, Los Angeles, CA 90027`), true, u);
+  for (const u of ['Unit 2', '#2', 'Apt K-303', '']) assert.equal(namesSeveralUnits(`400 N Example Ave ${u}, Los Angeles, CA 90027`), false, u);
+  const p = { attributes: { units: A(3), unit_label: A('1', 'owner-confirmed') } };
+  assert.equal(unitClaims(p, '400 N Example Ave Unit 1 and 2, Los Angeles, CA 90027').typed, null);
 });

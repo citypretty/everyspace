@@ -69,9 +69,10 @@ export function roomRent(rents, beds) {
 }
 /**
  * The one parking price, for parking there today and for parking to add: published monthly rates of the three nearest public garages that are
- * in effect for the general public (none that is proposed or for businesses only). A rate whose effective date is not confirmed is used only
+ * open to the general public (none that is proposed or for businesses only). A rate whose effective date is not confirmed is used only
  * when no other such rate is in reach; otherwise the nearest one is listed and left out of the figure. `used`: how many sources, from the
- * first, make the figure. Null when no usable rate is in reach.
+ * first, make the figure. `from`: every publisher and date behind the figure. `unconfirmed`: the figure rests on a rate whose effective date is
+ * not confirmed. Null when no usable rate is in reach.
  * @param {{lat:number,lng:number}|null} pt
  */
 export function parkingRate(pt) {
@@ -82,8 +83,9 @@ export function parkingRate(pt) {
   if (!near.length) return null;
   const unused = confirmed.length ? inReach.filter((x) => x.s.unconfirmed).slice(0, 1) : [];
   const p = near.map((x) => x.r[5]).sort((a, b) => a - b), NOT_CONFIRMED = 'effective date not confirmed';
-  const line = (/** @type {any} */ x, /** @type {string} */ after = '') => ({ text: `${x.r[1]}, ${x.r[2]}: $${x.r[5]} a month, ${x.km.toFixed(1)} km away (${x.s.publisher}, ${x.s.effective}${x.s.unconfirmed ? `, ${NOT_CONFIRMED}` : ''})${after}`, url: x.s.url });
-  return { monthly: p[p.length >> 1], low: p[0], high: p[p.length - 1], nearestKm: near[0].km, nearestRate: `${near[0].s.rate}${near[0].s.unconfirmed ? `, ${NOT_CONFIRMED}` : ''}`, used: near.length, sources: [...near.map((x) => line(x)), ...unused.map((x) => line(x, '; not used in the figure'))] };
+  const dated = (/** @type {any} */ x) => `${x.s.publisher}, ${x.s.dated}${x.s.unconfirmed ? `, ${NOT_CONFIRMED}` : ''}`;
+  const line = (/** @type {any} */ x, /** @type {string} */ after = '') => ({ text: `${x.r[1]}, ${x.r[2]}: $${x.r[5]} a month, ${x.km.toFixed(1)} km away (${dated(x)})${after}`, url: x.s.url });
+  return { monthly: p[p.length >> 1], low: p[0], high: p[p.length - 1], nearestKm: near[0].km, from: [...new Set(near.map(dated))].join('; '), unconfirmed: near.some((x) => Boolean(x.s.unconfirmed)), used: near.length, sources: [...near.map((x) => line(x)), ...unused.map((x) => line(x, '; not used in the figure'))] };
 }
 /** @param {number} sqft @param {boolean} inLa */
 export function storageRate(sqft, inLa) {
@@ -93,7 +95,12 @@ export function storageRate(sqft, inLa) {
 }
 const times = (/** @type {any} */ p, /** @type {number} */ n) => (p && n > 0 ? { ...p, monthly: p.monthly * n, ...(p.low ? { low: p.low * n, high: p.high * n } : {}), each: p.monthly, count: n } : null);
 /** @param {string} id @param {string} label @param {any} price @param {any} [more] */
-const use = (id, label, price, more = {}) => ({ id, label, monthly: price?.monthly ?? null, low: price?.low ?? null, high: price?.high ?? null, each: price?.each ?? null, count: price?.count ?? null, sources: price?.sources ?? [], ...more });
+const use = (id, label, price, more = {}) => ({ id, label, monthly: price?.monthly ?? null, low: price?.low ?? null, high: price?.high ?? null, each: price?.each ?? null, count: price?.count ?? null, from: price?.from ?? null, unconfirmed: Boolean(price?.unconfirmed), sources: price?.sources ?? [], ...more });
+
+/** A space there today that adds nothing to the total because a rent for it is not on file. One the host has only by moving out is not counted here. @param {any} s */
+const isUnpriced = (s) => !s.onlyIfAway && !s.uses.some((/** @type {any} */ u) => u.monthly > 0) && s.uses.some((/** @type {any} */ u) => u.monthly === null && !u.bench && !u.barred);
+/** What a total leaves out for want of a price, to stand wherever that total does. @param {string[]} names */
+export const notIncluded = (names) => (names.length ? `Not included: ${names.join(', ')} — ${NO_PRICE.charAt(0).toLowerCase()}${NO_PRICE.slice(1)}` : '');
 
 /** Does a mapped alley run along the lot, away from its street edge? Then a back garage does not need the driveway. @param {any} geo */
 export function alleyBehind(geo) {
@@ -238,16 +245,16 @@ export function buildSpaces(input) {
   for (const k of ['basement', 'attic']) if (ans[k]) spaces.push({ id: k, type: 'storage', label: k === 'basement' ? 'Basement' : 'Attic', detail: 'priced as 100 sq ft', basis: 'You added it', where: [], uses: [use('storage', 'Storage', storageRate(100, inLa))] });
 
   // ---- the best set that can run together
-  const chosen = { ...pickBest(spaces, ans.use), unconfirmed: false };
+  const chosen = { ...pickBest(spaces, ans.use), unconfirmed: false, unpriced: spaces.filter(isUnpriced).map((s) => s.id === 'driveway' ? 'driveway parking' : s.label.charAt(0).toLowerCase() + s.label.slice(1)), rangeFrom: '' };
+  chosen.rangeFrom = [...new Set(Object.values(chosen.picks).filter((u) => u.high > u.low).map((u) => u.from))].join('; ');
   chosen.unconfirmed = spaces.some((s) => s.tag && chosen.picks[s.id]);
 
   // ---- what to add
-  // a new parking space leaves alone what is used today: the driveway, and the way from the alley into a detached garage
-  const alleyLot = alleyBehind(geo), drive = ans.driveway === false ? null : dwPoly;
-  // a garage under the main roof with no way in from the street is reached from the alley too, somewhere along the back of the house
-  const rearGarage = !alleyLot || !garage ? null : garage.detached ? garage.polygon : spots === 0 && main ? geo.buildings[lay?.mainIndex ?? 0].polygon : null;
-  const padLay = lay && lotLayout(geo, { ground: drive ? [drive] : [], reachedFromRear: rearGarage ? [rearGarage] : [] });
-  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(padLay, { spots, garage, multi, alley: alleyLot }) });
+  // a new parking space is offered only when nothing on file could need that ground: no garage (counted, or named on a permit), no driveway,
+  // and no other counted space beyond the home and its rooms. A kind of space added later blocks it too, until it is listed here.
+  const garageOnFile = Boolean(garage || (city?.garagePermit && ans.garage !== false)), driveOnFile = spots > 0 || Boolean(dwPoly && ans.driveway !== false);
+  const taken = multi || garageOnFile || driveOnFile || hasAdu || spaces.some((s) => !['home', 'rooms', 'attic', 'yard', 'pool'].includes(s.id));
+  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
     facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: !condo && !pool && ans.pool === null && at.pool_present?.note === NOT_CHECKED, condo, land, multi },
@@ -285,15 +292,16 @@ export function pickBest(spaces, wanted = {}) {
 }
 
 /**
- * Where a parking space could be added: along the rear lot line off a mapped alley, else beside the house when no driveway is on file and
- * no garage or second home could need that strip. Null when the outlines show no room.
- * @param {any} lay @param {{spots:number, garage:any, multi:boolean, alley:boolean}} now
+ * Where a parking space could be added: along the rear lot line off a mapped alley, else beside the house. Null when anything counted or on
+ * file could need the ground (`taken`), when any building stands behind the house on an alley lot, or when the outlines show no room.
+ * @param {any} lay @param {{taken:boolean, alley:boolean}} now
  * @returns {null|{from:'alley'|'street', cars:number, polygon:any}}
  */
 export function newParking(lay, now) {
   const P = lay?.newParking;
-  if (now.alley && P?.rear) return { from: 'alley', cars: P.rear.cars, polygon: P.rear.polygon };
-  if (P?.side && !now.multi && now.spots === 0 && (!now.garage || (now.garage.detached && now.alley))) return { from: 'street', cars: 1, polygon: P.side.polygon };
+  if (!P || now.taken || (now.alley && P.rearBuilt)) return null;
+  if (now.alley && P.rear) return { from: 'alley', cars: P.rear.cars, polygon: P.rear.polygon };
+  if (P.side) return { from: 'street', cars: 1, polygon: P.side.polygon };
   return null;
 }
 
@@ -340,8 +348,8 @@ function addOptions(c) {
   if (c.newParking) {
     // shown as low to high (monthly, the middle rate, only sorts the cards); no paving cost is on file, so there is no payback and it stays out of the total; one group with the other uses of the open ground
     const { from, cars, polygon } = c.newParking, p = times(c.park, cars), $ = (/** @type {number} */ n) => `$${n.toLocaleString('en-US')}`;
-    const near = c.park ? `. The nearest public garage${c.park.used > 1 ? 's charge' : ' charges'} ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car (nearest ${c.park.nearestKm.toFixed(1)} km away, ${c.park.nearestRate}). What a home space earns is not known` : '';
-    add({ id: 'parking', tag: 'inferred', group: 'backyard', label: cars > 1 ? `${cars} parking spaces` : 'Parking space', detail: `${from === 'alley' ? `Room for ${cars} car${cars > 1 ? 's' : ''} off the alley, if none park there today` : 'Room for 1 car beside the house, if none parks there today. May need a curb cut'}${pool}${near}`, allowed: 'check', where: polygon, sqft: null, monthly: p?.monthly ?? null, low: p?.low ?? null, high: p?.high ?? null, cost: null, sources: p?.sources ?? [] });
+    const near = c.park ? `. The nearest public garage${c.park.used > 1 ? 's charge' : ' charges'} ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car (${c.park.from}; nearest ${c.park.nearestKm.toFixed(1)} km away). What a home space earns is not known` : '';
+    add({ id: 'parking', tag: 'inferred', group: 'backyard', label: cars > 1 ? `${cars} parking spaces` : 'Parking space', detail: `${from === 'alley' ? `Room for ${cars} car${cars > 1 ? 's' : ''} off the alley, if none park there today` : 'Room for 1 car beside the house, if none parks there today. May need a curb cut'}${pool}${near}`, allowed: 'check', where: polygon, sqft: null, monthly: p?.monthly ?? null, low: p?.low ?? null, high: p?.high ?? null, unconfirmed: Boolean(p?.unconfirmed), cost: null, sources: p?.sources ?? [] });
   }
   if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'Cost is for the fence only', allowed: 'check', where: null, sqft: null, monthly: null, cost: cost('rv_pad', 0), sources: [] });
   if (c.spots > 0) add({ id: 'ev', group: 'driveway', label: 'Driveway EV charger', detail: 'Before labor and permits', allowed: 'yes', where: null, sqft: null, monthly: null, cost: cost('ev_charger', 0), sources: [] });

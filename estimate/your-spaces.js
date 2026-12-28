@@ -1,6 +1,6 @@
 // "Your spaces": address in, answer out. Draws the card from core/spaces.js: the lot with its spaces, what each makes a month, the best
 // set that can run together, and what to add. Not loaded with ?spaces=0. Answers live in memory and are dropped with the address.
-import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES } from '../core/spaces.js';
+import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES, notIncluded } from '../core/spaces.js';
 import { zipRents } from '../core/providers/hud-safmr.js';
 import { laCityFacts } from '../core/providers/la-city-property.js';
 import { frameFor, frameProject, NAIP_BACKDROP } from './lot-map.js';
@@ -62,6 +62,9 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   }
 
   const sourceHtml = (id, sources, basis = '') => (sources.length || basis ? `<details class="ys-src" data-ys-src="${esc(id)}"${open.has(id) ? ' open' : ''}><summary>Source</summary><ul>${sources.map((s) => `<li>${esc(s.text ?? s.publisher)} (<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(linkHost(s.url))}</a>)</li>`).join('')}${basis ? `<li>${esc(basis)}</li>` : ''}</ul></details>` : '');
+  /** Beside every total: the spaces it leaves out because no price is on file. */
+  const leftOut = (r, id) => { const t = notIncluded(r.best.unpriced); return t ? `<p class="small" id="${id}">${esc(t)}</p>` : ''; };
+  const dateTag = (u) => tagHtml(u?.unconfirmed ? "rate's effective date not confirmed" : '');
   const tagHtml = (t) => (t ? ` <span class="ys-tag">${esc(t)}</span>` : '');
   const chip = (id, act, on, text) => `<button type="button" class="ys-chip" id="${esc(id)}" data-ys="${esc(act)}" aria-pressed="${on}">${esc(text)}</button>`;
   const step = (id, label, n, min, max) => `<span class="ys-step"><span class="small">${esc(label)}</span><button type="button" id="ys-${id}-down" data-ys="${id}:${n - 1}" aria-label="Fewer: ${esc(label)}"${n <= min ? ' disabled' : ''}>−</button><output>${n}</output><button type="button" id="ys-${id}-up" data-ys="${id}:${n + 1}" aria-label="More: ${esc(label)}"${n >= max ? ' disabled' : ''}>+</button></span>`;
@@ -72,7 +75,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   function spaceHtml(s, r) {
     const one = s.id === 'one_home', pick = one ? null : r.best.picks[s.id], priced = s.uses.filter((u) => u.monthly > 0), off = !pick && !one;
     const shown = pick ?? priced[0] ?? null;
-    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) ? 'Not in the total' : s.uses.length ? NO_PRICE : 'In use'}</span>`;
+    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)}${dateTag(shown)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) ? 'Not in the total' : s.uses.length ? NO_PRICE : 'In use'}</span>`;
     const known = s.uses.filter((u) => u.monthly === null && (u.bench || u.barred));
     const waiting = s.uses.filter((u) => u.monthly === null && !known.includes(u)).map((u) => (/^[A-Z]{2}/.test(u.label) ? u.label : u.label.toLowerCase()));
     const note = s.onlyIfAway ? 'If you move out. Not in the total' : off && priced.length ? 'Not in the total' : '';
@@ -93,7 +96,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   function addHtml(a, r) {
     const rival = r.additions.find((x) => x.id === r.withAdditions.against[a.id]);
     const why = r.withAdditions.ids.includes(a.id) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not known';
-    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
+    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)}${dateTag(a)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
       <p class="small muted">${esc(a.detail)}</p>
       <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not known'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
       ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
@@ -185,12 +188,13 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const W = r.withAdditions;
     mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>
         <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
-        <p class="small muted">${r.best.total ? `The best mix you can rent at the same time${r.best.high > r.best.low ? `, ${usd(r.best.low)} to ${usd(r.best.high)}` : ''}. Before empty months, fees, upkeep and tax.${r.best.unconfirmed ? ' <strong id="ys-unconfirmed">Includes spaces marked assumed or inferred.</strong>' : ''}` : rents?.failed ? 'Rents did not load. <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p></div>
+        ${r.best.total ? leftOut(r, 'ys-left-out') : ''}
+        <p class="small muted">${r.best.total ? `The best mix you can rent at the same time${r.best.high > r.best.low ? `, ${usd(r.best.low)} to ${usd(r.best.high)} (parking rates: ${esc(r.best.rangeFrom)})` : ''}. Before empty months, fees, upkeep and tax.${r.best.unconfirmed ? ' <strong id="ys-unconfirmed">Includes spaces marked assumed or inferred.</strong>' : ''}` : rents?.failed ? 'Rents did not load. <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p></div>
         <div class="ys-seg" role="group" aria-label="Do you live here?"><button type="button" id="ys-live-yes" data-ys="liveHere:true" aria-pressed="${F.liveHere}">I live here</button><button type="button" id="ys-live-no" data-ys="liveHere:false" aria-pressed="${!F.liveHere}">I don't</button></div></div>
       <div class="ys-cols">${mapHtml(profile, r)}<div><ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul>${more}</div></div>
       ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}
       ${F.permitsFailed ? '<p class="small muted" id="ys-permits" style="margin-top:10px">Could not check permits. <button type="button" class="ys-chip" id="ys-permits-retry" data-ys="permits:1">Try again</button></p>' : ''}
-      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}.</p>` : ''}
+      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}.</p>${leftOut(r, 'ys-with-left-out')}` : ''}
         <p class="small muted" id="ys-add-note">Each amount is based on published prices for that kind of space, not a promise of what yours will earn. Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;
     placePhoto(profile);
     mount.hidden = false;

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { buildSpaces, propertyKey, isHomeOnRecord, HOME_USE_CODES, pickBest, homeRent, roomRent, parkingRate, storageRate, bestAdditions } from '../spaces.js';
+import { buildSpaces, propertyKey, isHomeOnRecord, HOME_USE_CODES, pickBest, homeRent, roomRent, parkingRate, storageRate, bestAdditions, notIncluded } from '../spaces.js';
 import { fieldsFromParcel } from '../providers/la-assessor.js';
 import { ownChoiceForScope } from '../handoff-summary.js';
 import { ownerConfirmed, NOT_CHECKED } from '../provenance.js';
@@ -228,11 +228,11 @@ test('building costs only where their source covers the place', () => {
 
 test('a parking space to add: off the alley or beside the house, priced from the nearest public garages, never in a total', () => {
   const pad = (r) => r.additions.find((a) => a.id === 'parking');
-  const r = run('house'), p = pad(r), near = parkingRate(R.house.attributes.location.value);
+  const r = run('smallHouse'), p = pad(r), near = parkingRate(R.smallHouse.attributes.location.value);
   assert.equal(p.label, '2 parking spaces');
   assert.deepEqual([p.low, p.high], [near.low * 2, near.high * 2]);
   assert.deepEqual(p.sources, near.sources);
-  assert.match(p.detail, new RegExp(`off the alley, if none park there today\\. The nearest public garages charge \\$${near.low} to \\$${near.high} a month per car \\(nearest ${near.nearestKm.toFixed(1)} km away, rate adopted 12 June 2025\\)\\. What a home space earns is not known$`));
+  assert.ok(p.detail.includes(`off the alley, if none park there today. The nearest public garage${near.used > 1 ? 's charge' : ' charges'} `) && p.detail.includes(` a month per car (${near.from}; nearest ${near.nearestKm.toFixed(1)} km away). What a home space earns is not known`), p.detail);
   assert.deepEqual([p.cost, p.payback, p.allowed, p.tag], [null, null, 'check', 'inferred']);
   for (const k of Object.keys(R)) assert.ok(!run(k).withAdditions.ids.includes('parking'), k);
   // no alley: beside the house, one car, and only while nothing says that strip is in use
@@ -243,13 +243,13 @@ test('a parking space to add: off the alley or beside the house, priced from the
   assert.equal(pad(run('noRecord', { ...HOME, driveway: false, garage: true })), undefined);
   assert.equal(pad(run('triplex')), undefined, 'the strip may lead to the homes behind');
   // away from every listed garage: the space is still named, with no price
-  const far = pad(run('house', HOME, { location: { value: { lat: 30.27, lng: -97.74 }, tag: 'measured' } }));
+  const far = pad(run('smallHouse', HOME, { location: { value: { lat: 30.27, lng: -97.74 }, tag: 'measured' } }));
   assert.deepEqual([far.monthly, far.sources], [null, []]);
   assert.doesNotMatch(far.detail, /\$/);
 });
 
 test('a new parking space is priced only from rates in effect for the general public', () => {
-  const at = (lat, lng) => ({ location: { value: { lat, lng }, tag: 'measured' } }), pad = (c) => run('house', HOME, c).additions.find((a) => a.id === 'parking');
+  const at = (lat, lng) => ({ location: { value: { lat, lng }, tag: 'measured' } }), pad = (c) => run('smallHouse', HOME, c).additions.find((a) => a.id === 'parking');
   for (const [name, pt] of [['Culver City', [34.0243, -118.3958]], ['Pasadena', [34.1450, -118.1510]]]) {
     const p = pad(at(...pt));
     assert.ok(p.low > 0 && p.sources.length > 0, name);
@@ -276,9 +276,11 @@ test("today's garage and driveway parking use the same rule: only rates in effec
 test('a rate with an unconfirmed effective date is shown as such, and used only when no other is in reach', () => {
   const alone = parkingRate({ lat: 33.773, lng: -118.1400 }); // east Long Beach: nothing else within 12 km
   assert.deepEqual([alone.monthly, alone.used], [80, 1]);
-  assert.match(alone.nearestRate, /effective date not confirmed/);
+  assert.equal(alone.unconfirmed, true);
+  assert.match(alone.from, /^City of Long Beach, memo of 28 August 2026, effective date not confirmed$/);
   assert.match(alone.sources[0].text, /City Place.*effective date not confirmed/);
   const both = parkingRate({ lat: 33.765, lng: -118.25 }); // between Long Beach and San Pedro
+  assert.equal(both.unconfirmed, false);
   assert.deepEqual([both.low, both.monthly, both.high, both.used], [80, 80, 80, 2]);
   assert.ok(both.sources.slice(0, both.used).every((s) => /San Pedro/.test(s.text)));
   assert.match(both.sources[both.used].text, /City Place.*effective date not confirmed\); not used in the figure/);
@@ -289,43 +291,99 @@ test('a rate with an unconfirmed effective date is shown as such, and used only 
 const M = localProjection({ lng: -118, lat: 34 });
 const rect = (x0, y0, x1, y1) => ({ type: 'Polygon', coordinates: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]].map((q) => M.toLngLat(q))] });
 const line = (a, b) => ({ type: 'LineString', coordinates: [M.toLngLat(a), M.toLngLat(b)] });
-const lotWith = (house, garage, answers = {}, more = {}) => buildSpaces({
-  profile: { attributes: { ...R.house.attributes, living_area_sqft: { value: 1200, tag: 'measured' } } }, rents: R.house.rents, city: null, answers,
-  geometry: { parcel: rect(0, 0, 15, 45), buildings: [{ polygon: house }, { polygon: garage }], frontEdge: line([0, 0], [15, 0]), streets: [{ name: 'alley', geometry: line([-20, 48], [40, 48]) }], ...more } });
-const across = (poly) => { const x = poly.coordinates[0].map((q) => M.toXY(q)[0]); return [Math.min(...x), Math.max(...x)]; };
+const lotWith = (buildings, answers = {}, { city = null, geometry = {}, ...more } = {}) => buildSpaces({
+  profile: { attributes: { ...R.house.attributes, living_area_sqft: { value: 1200, tag: 'measured' }, ...more } }, rents: R.house.rents, city, answers,
+  geometry: { parcel: rect(0, 0, 15, 45), buildings: buildings.map((polygon) => ({ polygon })), frontEdge: line([0, 0], [15, 0]), streets: [{ name: 'alley', geometry: line([-20, 48], [40, 48]) }], ...geometry } });
+const pad = (r) => r.additions.find((a) => a.id === 'parking');
+const SMALL = rect(1, 7, 14, 16); // a house its recorded living area fills: no garage is inferred under its roof
 
-test('a new parking space never sits on the way from the alley into a detached garage', () => {
-  const pad = (r) => r.additions.find((a) => a.id === 'parking');
-  const wide = lotWith(rect(1, 7, 14, 20), rect(1, 33, 14, 39)); // the garage takes the width of the lot: nothing is left
-  assert.ok(wide.best.picks.garage?.monthly > 0, 'the garage earns today');
-  assert.equal(pad(wide), undefined);
-  const left = lotWith(rect(1, 7, 14, 20), rect(1, 33, 7, 39)), p = pad(left);
-  assert.equal(p.label, '2 parking spaces');
-  assert.ok(across(p.where)[0] >= 7 - 0.01, `starts at ${across(p.where)[0]}`);
-  // a garage under the main roof, too close to the street for a driveway: the alley is its only way in
-  const under = lotWith(rect(1, 3, 14, 20), rect(6, 25, 7, 26), { garage: true });
-  assert.equal(by(under, 'garage').label, 'Garage');
-  assert.equal(pad(under), undefined);
-  // the owner says that building is no garage: its rear ground is not an apron
-  assert.ok(pad(lotWith(rect(1, 7, 14, 20), rect(1, 33, 14, 39), { garage: false })));
+test('on an alley lot a new parking space is offered when nothing is behind the house and nothing else is counted', () => {
+  const r = lotWith([SMALL]);
+  assert.deepEqual(ids(r), ['rooms', 'home', 'yard']);
+  assert.match(pad(r).detail, /Room for 2 cars off the alley/);
 });
 
-test('a new parking space never overlaps the driveway that is counted today', () => {
-  const r = lotWith(rect(3, 7, 14.5, 20), rect(7, 33, 14.5, 39)), drive = by(r, 'driveway'), p = r.additions.find((a) => a.id === 'parking');
-  assert.ok(drive.where.length, 'the strip beside the house is counted');
-  assert.equal(p.label, 'Parking space');
-  assert.ok(across(p.where)[0] >= across(drive.where[0])[1] - 0.01, `${across(p.where)} against ${across(drive.where[0])}`);
-  assert.ok(across(p.where)[1] <= 7 + 0.01);
+test('no new parking space with a garage of any kind: attached, detached, on a permit or said by the owner', () => {
+  const attached = lotWith([rect(1, 7, 14, 37)]); // its only way out may be the alley, whatever the street side shows
+  assert.equal(by(attached, 'garage').label, 'Garage');
+  assert.equal(by(attached, 'garage').tag, 'inferred');
+  assert.equal(pad(attached), undefined);
+  for (const garage of [rect(1, 33, 14, 39), rect(1, 33, 7, 39), rect(1, 21, 7, 27)]) {
+    const r = lotWith([SMALL, garage]);
+    assert.match(by(r, 'garage').label, /^(Detached garage|Back building)/);
+    assert.equal(pad(r), undefined);
+  }
+  assert.equal(pad(lotWith([SMALL], { garage: true })), undefined);
+  const named = { city: { aduPermit: null, garagePermit: { date: '2022-01-02' } } };
+  assert.equal(pad(lotWith([SMALL], {}, named)), undefined, 'a permit names a garage no outline shows');
+  assert.ok(pad(lotWith([SMALL], { garage: false }, named)), 'the owner says there is none');
+});
+
+test('no new parking space with any building behind the house, whatever it is counted as', () => {
+  const two = lotWith([rect(1, 7, 14, 20), rect(1, 33, 7, 39), rect(8, 33, 14, 38)]); // a garage and a second building counted as storage
+  assert.ok(by(two, 'garage') && by(two, 'shed'));
+  assert.equal(pad(two), undefined);
+  assert.equal(pad(lotWith([SMALL, rect(1, 33, 14, 39)], { garage: false })), undefined, 'the owner says it is no garage; it still stands there');
+  const tiny = lotWith([SMALL, rect(6, 30, 7, 31)]);
+  assert.deepEqual(ids(tiny), ['rooms', 'home', 'yard'], 'too small to be counted');
+  assert.equal(pad(tiny), undefined);
+  const parts = { type: 'MultiPolygon', coordinates: [SMALL.coordinates, rect(6, 30, 7, 31).coordinates] };
+  assert.equal(pad(lotWith([parts])), undefined, 'a small part of the house outline standing behind it');
+});
+
+test('no new parking space with a driveway on file or any other counted space', () => {
+  assert.equal(pad(lotWith([SMALL], { driveway: true })), undefined);
+  assert.equal(pad(lotWith([SMALL], {}, { driveway_area_sqft: { value: 400, tag: 'estimated' } })), undefined);
+  const mapped = { geometry: { driveway: { polygon: rect(0, 0, 3, 20) } } };
+  assert.equal(pad(lotWith([SMALL], {}, mapped)), undefined);
+  assert.ok(pad(lotWith([SMALL], { driveway: false }, mapped)), 'the owner says there is none');
+  const adu = { city: { aduPermit: permit() } };
+  assert.equal(pad(lotWith([SMALL], {}, adu)), undefined, 'a permitted guest house no outline shows');
+  assert.equal(pad(lotWith([SMALL], { basement: true })), undefined);
+  assert.equal(pad(lotWith([SMALL], {}, { units: { value: 2, tag: 'measured' } })), undefined);
+  // the same off an alley: the strip beside the house may be the way to the guest house
+  const street = { geometry: { streets: [] } }, narrow = rect(4, 7, 14, 18);
+  assert.match(pad(lotWith([narrow], {}, street)).detail, /beside the house/);
+  assert.equal(pad(lotWith([narrow], {}, { ...street, ...adu })), undefined);
+});
+
+const at = (lat, lng) => ({ location: { value: { lat, lng }, tag: 'measured' } });
+test('a space with no price is named next to the total', () => {
+  // in reach of the proposed Pasadena rates only: the rooms are priced, the driveway is not
+  assert.ok(run('noRecord', HOME, at(34.1450, -118.0300)).best.total > 0);
+  assert.equal(notIncluded(run('noRecord', HOME, at(34.1450, -118.0300)).best.unpriced), 'Not included: driveway parking — price not available yet');
+  assert.equal(notIncluded(run('noRecord', HOME, at(34.03, -118.476)).best.unpriced), '');
+  assert.equal(notIncluded(run('house').best.unpriced), '', 'nothing is left out here');
+  const away = run('house', { ...HOME, basement: true }, { ...at(30.27, -97.74), jurisdiction: { value: { city: 'Austin', state: 'TX', countyFips: '48453' }, tag: 'measured' } });
+  assert.equal(notIncluded(away.best.unpriced), 'Not included: back building (garage or workshop), backyard, basement — price not available yet');
+  const noRent = buildSpaces({ profile: { attributes: R.house.attributes }, geometry: R.house.geometry, rents: { ok: false }, city: null });
+  assert.equal(notIncluded(noRent.best.unpriced), 'Not included: 2 spare bedrooms — price not available yet');
+});
+
+test('a use priced from a rate whose effective date is not confirmed carries the flag, and a range names every publisher and date behind it', () => {
+  const drive = (pt) => by(run('noRecord', HOME, at(...pt)), 'driveway').uses[0];
+  assert.deepEqual([drive([33.773, -118.14]).monthly > 0, drive([33.773, -118.14]).unconfirmed], [true, true]);
+  assert.equal(drive([33.765, -118.25]).unconfirmed, false);
+  assert.equal(pad(run('smallHouse', HOME, at(33.773, -118.14))).unconfirmed, true);
+  const LADOT = 'City of Los Angeles, Department of Transportation, adopted 12 June 2025', SM = 'City of Santa Monica, in effect from 12 January 2026';
+  const p = parkingRate({ lat: 34.03, lng: -118.476 }); // two Santa Monica structures and a Los Angeles lot
+  assert.ok(p.high > p.low);
+  assert.deepEqual(p.from.split('; ').sort(), [LADOT, SM]);
+  const card = pad(run('smallHouse', HOME, at(34.03, -118.476)));
+  assert.ok(card.detail.includes(LADOT) && card.detail.includes(SM), card.detail);
+  const total = run('noRecord', HOME, at(34.03, -118.476)).best;
+  assert.ok(total.high > total.low && total.rangeFrom === p.from);
+  for (const s of p.sources) assert.doesNotMatch(s.text, /(effect|effective|from) [^;]*12 June 2025/);
 });
 
 test('a pool whose place on the lot is not known is said on the cards that propose ground', () => {
   const said = /A pool is on this lot; its position isn't checked/, seen = { pool_present: { value: true, tag: 'estimated' } };
   for (const id of ['parking', 'adu']) {
     const card = (r) => r.additions.find((a) => a.id === id);
-    assert.match(card(run('house', { pool: true })).detail, said, id);
-    assert.match(card(run('house', {}, seen)).detail, said, id);
-    assert.doesNotMatch(card(run('house')).detail, said, id);
-    assert.doesNotMatch(card(run('house', { pool: false }, seen)).detail, said, id);
+    assert.match(card(run('smallHouse', { pool: true })).detail, said, id);
+    assert.match(card(run('smallHouse', {}, seen)).detail, said, id);
+    assert.doesNotMatch(card(run('smallHouse')).detail, said, id);
+    assert.doesNotMatch(card(run('smallHouse', { pool: false }, seen)).detail, said, id);
   }
 });
 

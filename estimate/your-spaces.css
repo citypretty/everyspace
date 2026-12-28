@@ -46,3 +46,4 @@
 .ys-tag { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px dashed currentColor; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0; vertical-align: middle; }
 .ys-row { flex-wrap: wrap; }
 .ys-money { margin-left: auto; }
+.ys-money:has(.ys-tag) { white-space: normal; text-align: right; } /* notes beside an amount wrap on a phone */

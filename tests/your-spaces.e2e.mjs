@@ -69,17 +69,38 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'recorded-house.png') });
 });
-await scenario('what to add: a parking space with its price, its limits and why it is not in the total', async (page) => {
-  await open(page, FX.house.address);
-  await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
+const near = (lat, lng) => ({ location: { value: { lat, lng }, tag: 'measured', source: 'test' } });
+const ready = (page) => page.waitForFunction(() => /\$\d/.test(document.getElementById('ys-total')?.textContent ?? ''));
+await scenario('what to add: a parking space with its price, every rate behind it and why it is not in the total', async (page) => {
+  await open(page, FX.smallHouse.address); await ready(page);
   const card = '[data-add="parking"]';
-  assert.match(await text(page, card), /2 parking spaces inferred \+\$260 to \$370 \/month Room for 2 cars off the alley, if none park there today\. The nearest public garages charge \$130 to \$185 a month per car \(nearest [\d.]+ km away, rate adopted 12 June 2025\)\. What a home space earns is not known Cost not known Check with the city first Not in the total: not counted together with "Backyard home \(ADU\)"/);
+  assert.match(await text(page, card), /2 parking spaces inferred \+\$250 to \$308 \/month Room for 2 cars off the alley, if none park there today\. The nearest public garages charge \$125 to \$154 a month per car \((?=[^)]*City of Los Angeles, Department of Transportation, adopted 12 June 2025)(?=[^)]*City of Santa Monica, in effect from 12 January 2026)[^)]*; nearest [\d.]+ km away\)\. What a home space earns is not known Cost not known Check with the city first Not in the total/);
   assert.match(await text(page, '#ys-add-note'), /not a promise of what yours will earn/);
-  assert.match(await text(page, '#ys-with'), /\$8,723 a month/);
   await page.locator('[data-ys-src="a-parking"] summary').click();
   assert.equal(await page.locator('[data-ys-src="a-parking"] li a').count(), 3);
   if (SHOTS) await page.locator('.ys-add').screenshot({ path: path.join(SHOTS, 'what-to-add.png') });
+}, undefined, { change: near(34.03, -118.476) });
+await scenario('what to add: no parking space on an alley lot with a building behind the house', async (page) => {
+  await open(page, FX.house.address); await ready(page);
+  assert.equal(await page.locator('[data-add="parking"]').count(), 0);
+  await page.click('#ys-no-garage');
+  assert.equal(await page.locator('[data-space="garage"]').count(), 0);
+  assert.equal(await page.locator('[data-add="parking"]').count(), 0, 'the building still stands there');
+  assert.match(await text(page, '#ys-with'), /a month/);
 });
+const DRIVE = { driveway_area_sqft: { value: 400, tag: 'estimated', source: 'test' } };
+await scenario('a space with no price is named under each total', async (page) => {
+  await open(page, FX.smallHouse.address); await ready(page);
+  assert.match(await text(page, '[data-space="driveway"]'), /Price not available yet/);
+  for (const id of ['#ys-left-out', '#ys-with-left-out']) assert.match(await text(page, id), /^Not included: driveway parking, backyard — price not available yet$/, id);
+  if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'left-out.png') });
+}, undefined, { change: { ...DRIVE, ...near(34.1450, -118.0300) } });
+await scenario('a rate whose effective date is not confirmed says so on the row', async (page) => {
+  await open(page, FX.smallHouse.address); await ready(page);
+  assert.match(await text(page, '[data-space="driveway"] .ys-money'), /inferred rate's effective date not confirmed \$80 \/month/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'unconfirmed.png') });
+}, { width: 390, height: 844 }, { change: { ...DRIVE, ...near(33.773, -118.14) } });
 await scenario('what to add: a junior unit left out for an added bedroom says so', async (page) => {
   await open(page, FX.house.address);
   await page.waitForSelector('[data-add="jadu"]');

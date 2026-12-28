@@ -670,7 +670,7 @@ const coverageWord = (x) => (x?.rulesApplied === true ? 'full' : x?.rulesCoverag
 function ideasNow() {
   const o = readIdeas();
   return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => {
-    const money = partState(p.id) !== 'unsaid' && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
+    const money = !isUnsaid(p.id) && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
     return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x) };
   }));
 }
@@ -687,49 +687,16 @@ function saveAbout(placeId, about) {
   const open = about?.scope === 'whole_unsaid' ? { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: n(about.homes) } : null;
   try { const o = readAbout(); if (open) o[placeId] = open; else if (a && (a.scope || (a.type && a.bedrooms != null))) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
 }
-// Whether it is known which part of the parcel a saved place is: 'said'; 'unsaid' (the record leaves it open and the host has not answered);
-// 'unchecked' (saved before this was asked: shown as before while checkSavedParts below finds out); null when no scan's figures were kept.
-// While 'unsaid', what was saved from the scan stays saved, and is neither shown nor compared as the host's own.
-function partState(placeId) {
-  const a = readAbout()[placeId], ideas = readIdeas()[placeId];
-  if (a?.scope === 'whole_unsaid') return 'unsaid';
-  if (['unit', 'whole'].includes(a?.scope)) return 'said';
-  return a?.type || Number.isFinite(a?.bedrooms) || Number.isFinite(a?.lat) || (Array.isArray(ideas) && ideas.some((x) => x?.fromScan === true && Number.isFinite(x.lowCents))) ? 'unchecked' : null;
-}
-const aboutKnown = (placeId) => (partState(placeId) === 'unsaid' ? null : readAbout()[placeId] ?? null);
+// The place was added while nothing said which part of the lot is the host's. Until they say it, what was saved from the scan stays saved,
+// and is neither shown nor compared as their own. A place saved before that was asked has no marker: it is shown as it was saved, with no
+// lookup and no question, and gets a marker only when the host has it scanned again.
+const isUnsaid = (placeId) => readAbout()[placeId]?.scope === 'whole_unsaid';
+const aboutKnown = (placeId) => (isUnsaid(placeId) ? null : readAbout()[placeId] ?? null);
 function partNotice(p) {
-  if (partState(p.id) !== 'unsaid') return '';
+  if (!isUnsaid(p.id)) return '';
   const homes = readAbout()[p.id]?.homes;
-  return `<div class="card flat" data-part-notice="unsaid" style="margin-top:12px"><p class="small" style="margin:0 0 8px">${homes === 1 ? 'The unit in this address was not found on the county record, so the bedrooms and figures saved with it are not used as yours.'
-    : `The county record shows ${homes >= 2 ? esc(homes) : 'several'} homes on this lot, so its bedrooms and figures are not used as yours yet.`}</p>
+  return `<div class="card flat" data-part-notice="unsaid" style="margin-top:12px"><p class="small" style="margin:0 0 8px">The county record shows ${homes >= 2 ? esc(homes) : 'several'} homes on this lot, so its bedrooms and figures are not used as yours yet.</p>
     <button class="btn sm primary" data-act="whichpart" data-id="${p.id}">Tell us which part is yours</button></div>`;
-}
-/** What a lookup of a saved place settles: its marker, or null when it did not say (it failed, or gave no home count): then nothing changes. */
-function partFound(r) {
-  if (r?.ok !== true) return null;
-  if (r.needsUnit) return r.needsUnit.unitCount >= 1 ? { scope: 'whole_unsaid', homes: r.needsUnit.unitCount } : null; // several units, or not the unit on record
-  const u = r.profile?.attributes?.units, homes = r.lot?.homes ?? (u && u.tag !== 'unavailable' && u.value != null ? Number(u.value) : null);
-  if (homes >= 2) return { scope: 'whole_unsaid', homes };
-  if (r.part?.scope === 'unit' && r.part.source === 'record') return { scope: 'unit', homes }; // a condominium unit's own record
-  return homes === 1 || r.part?.source === 'one_home' ? { scope: r.part?.scope === 'unit' ? 'unit' : 'whole', homes: 1 } : null;
-}
-// Places saved before that question existed are looked up once per page load, in the background, by the same call "Scan my property" makes.
-// Only the marker is added to what is saved. A lookup that fails changes nothing and is tried again on the next load.
-const partsTried = new Set();
-async function checkSavedParts() {
-  const user = S.user?.id, todo = S.properties.filter((p) => p.address && partState(p.id) === 'unchecked' && !partsTried.has(p.id));
-  if (!todo.length) return;
-  todo.forEach((p) => partsTried.add(p.id));
-  const scan = scanSeam() ?? (await import('../estimate/quick-scan.js').catch(() => null))?.scanProperty;
-  if (!scan) return;
-  for (const p of todo) {
-    let r = null; try { r = await scan(fullAddress(p), { listedPrices: LISTED_PRICES }); } catch { /* tried again on the next load */ }
-    if (!user || S.user?.id !== user) return; // signed out, or another account
-    const mark = partFound(r), now = S.properties.find((x) => x.id === p.id);
-    if (!mark || !now || fullAddress(now) !== fullAddress(p) || partState(p.id) !== 'unchecked') continue;
-    try { const o = readAbout(); o[p.id] = { ...(o[p.id] ?? { type: null, bedrooms: null, lat: null, lng: null }), ...mark }; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { continue; }
-    if (mark.scope === 'whole_unsaid' && !dlg().open) render();
-  }
 }
 // What comparable listings ask for amenities this place does not have yet (core/value-cards.js). Only for a place whose kind,
 // bedrooms and position the scan found, and only inside the area the figures cover. What the photos show, and a pool or backyard
@@ -873,7 +840,7 @@ async function loadAll() {
   await extra;
 }
 async function refresh(quiet = true) {
-  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); checkSavedParts(); }
+  try { await loadAll(); S.ready = true; S.loadError = null; render(); offerPending(); loadMods(); }
   catch (e) {
     console.warn('load failed', e);
     if (isAuthError(e)) return endSession();
@@ -2148,10 +2115,16 @@ async function saveRecheck(placeId, result) {
     catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; }
     place.address = address;
   }
-  const next = scanIdeas(result), keys = new Set(next.map((x) => x.key));
-  // an idea saved earlier that this answer has no figure for stays, by name only
-  const old = (readIdeas()[placeId] ?? []).filter((x) => x && !keys.has(x.key)).map((x) => ({ key: x.key, label: x.label }));
-  saveIdeas(placeId, [...next, ...old]); saveAbout(placeId, result.about);
+  if (result.about?.scope === 'whole') {
+    // The whole lot is theirs: what was saved is theirs as it is, and only the marker is added. This lookup does not have what they said when
+    // the place was added (whether they live there, what they corrected on the photo), so its figures never take the place of the saved ones.
+    try { const o = readAbout(); o[placeId] = { ...(o[placeId] ?? { type: null, bedrooms: null, lat: null, lng: null }), scope: 'whole', homes: result.about.homes ?? null }; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+  } else {
+    const next = scanIdeas(result), keys = new Set(next.map((x) => x.key));
+    // an idea saved earlier that this answer has no figure for stays, by name only
+    const old = (readIdeas()[placeId] ?? []).filter((x) => x && !keys.has(x.key)).map((x) => ({ key: x.key, label: x.label }));
+    saveIdeas(placeId, [...next, ...old]); saveAbout(placeId, result.about);
+  }
   if (dlg().open) closeDialog();
   render();
   const a = result.about;

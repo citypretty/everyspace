@@ -99,8 +99,7 @@ async function run(address, deps, signal) {
     if (namesSeveralUnits(typedText)) typed.unit = null; // "#1, 2" is not unit 1
     // a unit handed over by the estimator rides along only when the address names no other unit (review #3): when they differ, ask
     const handUnit = typeof deps.handUnit === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(deps.handUnit) ? deps.handUnit : null;
-    const sameUnit = (/** @type {any} */ a, /** @type {any} */ b) => String(a).replace(/^0+/, '').toUpperCase() === String(b).replace(/^0+/, '').toUpperCase();
-    if (handUnit && !unit && typed.unit && !sameUnit(handUnit, typed.unit)) {
+    if (handUnit && !unit && typed.unit && !unitsMatch(handUnit, typed.unit)) {
       progress.end();
       return { ...empty(), identity: { status: 'needs_confirmation', code: 'inputs_disagree', key: null, scope: 'unit', candidates: [],
         reason: `The unit handed over (Unit ${handUnit}) is not the unit in the address (Unit ${typed.unit}). Which one is yours? Check the address and scan again.` } };

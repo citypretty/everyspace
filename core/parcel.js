@@ -217,8 +217,8 @@ export function cleanUnit(raw) {
 }
 
 /**
- * Comparison key of a unit: "NO 18" = "18" = "#18" = "Unit 18" = "018"; "4 B" = "4b" = "4-B". Letters and digits only, upper case; leading
- * zeros of an all-digit unit are dropped. Null for an empty unit.
+ * Comparison key of a unit: "NO 18" = "18" = "#18" = "Unit 18" = "018"; "4 B" = "4b" = "4-B"; "01A" = "1A"; "Penthouse 1" = "PH 1" = "PH1".
+ * Letters and digits only, upper case; leading zeros of its number are dropped. Null for an empty unit.
  * @param {string|number|null|undefined} raw
  */
 export function normalizeUnit(raw) {
@@ -226,8 +226,11 @@ export function normalizeUnit(raw) {
   if (!c) return null;
   const k = c.replace(/[^A-Z0-9]/g, '');
   if (!k) return null;
-  return /^\d+$/.test(k) ? String(Number(k)) : k;
+  return k.replace(/^PENTHOUSE/, 'PH').replace(/^(PH)?0+(?=\d)/, '$1');
 }
+
+/** A penthouse is a unit named in one word or two: "Penthouse 1", "PH 1", "PH-1", "PH1". Its number, or one letter. */
+const PH_RE = /^(?:PENTHOUSE|PH)[\s#-]*(\d{1,3}[A-Z]?)$|^(?:PENTHOUSE|PH)[\s#-]+([A-Z])$/;
 
 /** Do two unit texts name the same unit? False when either is empty. @param {any} a @param {any} b */
 export function unitsMatch(a, b) {
@@ -249,7 +252,7 @@ export function compareUnits(a, b) {
 /**
  * Take the unit out of a typed address. A unit is a designator word ("Apt", "Unit", "Ste", "No", "Suite", "Number", "Spc", "Rm"), "#", or a
  * standalone "-", followed by a unit value, AFTER the street (after its suffix when it has one: "100 No Name Rd" and "5 Unit Dr" have no
- * unit); or a whole comma part such as ", Apt 4,". The rest of the address is returned unchanged ("123 Main St Apt 4, Los Angeles, CA" ->
+ * unit); or a whole comma part such as ", Apt 4,". A penthouse ("Penthouse 1", "PH 1") needs no designator word and is returned as "PH1". The rest of the address is returned unchanged ("123 Main St Apt 4, Los Angeles, CA" ->
  * "123 Main St, Los Angeles, CA").
  * @param {string} address
  * @returns {{address:string, unit:string|null}}
@@ -270,23 +273,31 @@ export function stripUnit(address) {
     let sfx = -1;
     for (let j = off + 1; j < rest.length; j++) if (SUFFIXES[rest[j]]) { sfx = j + 1; break; }
     const from = sfx > 0 ? sfx + 1 : 2; // first token index a designator may take
+    // a penthouse at token i, in one token ("PH1") or more ("PH 1", "Penthouse #1")
+    const penthouse = (/** @type {number} */ i) => {
+      for (let n = 1; n <= 3 && i + n <= toks.length; n++) { const m = PH_RE.exec(toks.slice(i, i + n).map((x) => x.t).join(' ')); if (m) return { unit: `PH${m[1] ?? m[2]}`, end: toks[i + n - 1].e }; }
+      return null;
+    };
+    const without = (/** @type {number} */ s, /** @type {number} */ e) => [[first.slice(0, s).trimEnd(), first.slice(e).trim()].filter(Boolean).join(' '), ...parts.slice(1)].join(',').trim();
     for (let p = from; p < toks.length; p++) {
       const w = toks[p].t;
+      const bare = sfx > 0 ? penthouse(p) : null;
+      if (bare) return { address: without(toks[p].s, bare.end), unit: bare.unit };
       const isWord = UNIT_WORDS.has(w), isHash = w === '#', isDash = w === '-' && sfx > 0 || w === '-' && p >= 2;
       if (!isWord && !isHash && !isDash) continue;
       let v = p + 1;
       if (isWord && toks[v]?.t === '#') v++;
       if (isWord && toks[v]?.t === '-') v++;
-      const val = toks[v]?.t;
+      const val = toks[v]?.t, ph = val ? penthouse(v) : null;
+      if (ph) return { address: without(toks[p].s, ph.end), unit: ph.unit };
       if (!val || !unitValueOk(val)) continue;
-      const cut = first.slice(0, toks[p].s).trimEnd();
-      const tail = first.slice(toks[v].e).trim();
-      const line = [cut, tail].filter(Boolean).join(' ');
-      return { address: [line, ...parts.slice(1)].join(',').trim(), unit: cleanUnit(val) };
+      return { address: without(toks[p].s, toks[v].e), unit: cleanUnit(val) };
     }
   }
   // a whole comma part: ", Apt 4," / ", #4" / ", Unit 4B"
   for (let i = 1; i < parts.length; i++) {
+    const ph = PH_RE.exec(cleanUnit(parts[i]) ?? '');
+    if (ph) return { address: parts.filter((_, k) => k !== i).join(',').trim(), unit: `PH${ph[1] ?? ph[2]}` };
     const m = new RegExp(`^\\s*(?:${UNIT_WORD_RE}\\.?\\s*#?\\s*|#\\s*)([A-Za-z0-9][A-Za-z0-9-]{0,9})\\s*$`, 'i').exec(parts[i]);
     if (m && unitValueOk(m[1].toUpperCase())) return { address: parts.filter((_, k) => k !== i).join(',').trim(), unit: cleanUnit(m[1]) };
   }

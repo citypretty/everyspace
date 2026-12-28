@@ -467,14 +467,15 @@ export function mountAddProperty(root, deps) {
         h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'part-unit', onclick: press('unit') }, typed ? `One home on it (Unit ${typed}, as you typed)` : 'One home on it')));
   }
 
-  /** A saved place looked up again: asked only when the record leaves it open, then handed back. Nothing saved changes before that. */
+  /** A saved place looked up again: asked only when the record leaves it open, then handed back. Nothing saved changes before that, and nothing
+   *  is asked or marked unless the address is matched to exactly one county parcel: another parcel must never answer for this place. */
   function renderRecheck() {
-    const known = S.result || S.byHand;
+    const known = Boolean(S.result) && S.identity?.status === 'matched';
     if (known && !isUnsaid()) { saveRecheck(); return; }
     const head = known ? null : heading('Not checked');
     const again = h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-again', onclick: () => runScan() }, 'Try again');
     const ask = known ? partQuestion(saveRecheck) : null;
-    show(whereLine(), head, ask, known ? null : h('p', { class: 'ap-muted', 'data-ap': 'recheck-none' }, `${S.identity?.reason ?? 'This address could not be looked up just now.'} Nothing you saved was changed.`),
+    show(whereLine(), head, ask, known ? null : h('p', { class: 'ap-muted', 'data-ap': 'recheck-none' }, `${S.identity?.status === 'matched' ? 'The county records for this address could not be read just now.' : `This address could not be matched to one parcel${S.identity?.reason ? `: ${S.identity.reason}` : '.'}`} Nothing you saved was changed.`),
       h('div', { class: 'ap-actions ap-actions-start' }, known ? null : again, deps.onCancel ? cancelButton() : null));
     focusOn(head ?? ask.querySelector('h3'));
     say(known ? 'Which part is yours?' : 'Not checked. Nothing you saved was changed.');
@@ -528,7 +529,7 @@ export function mountAddProperty(root, deps) {
     const missed = ask.missed && clean(ask.missed.unit, 20) ? { unit: clean(ask.missed.unit, 20), address: clean(ask.missed.address, 200) } : null;
     const another = missed && units.length === 1; // the one record here is another unit's
     const missedLine = missed ? h('p', { class: 'ap-warn ap-warn-amber', 'data-ap': 'unit-missed' }, `Unit ${missed.unit} was not found at this address. ${another ? `The only record here is Unit ${units[0].unit}. Pick it if it is yours, or correct your unit.` : 'Pick yours from the list, or correct your unit.'}`) : null;
-    const byHand = missed ? h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'unit-by-hand', onclick: () => continueByHand(missed) }, `Continue with Unit ${missed.unit}: I will add its details`) : null;
+    const byHand = missed && !deps.recheck ? h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'unit-by-hand', onclick: () => continueByHand(missed) }, `Continue with Unit ${missed.unit}: I will add its details`) : null;
     const typedUnit = missed || units.length === 0 || total > units.length ? h('form', { class: 'ap-entry', novalidate: true, 'data-ap': 'unit-typed', onsubmit: (e) => {
       e.preventDefault();
       const raw = clean(e.currentTarget.querySelector('input').value, 20), v = typeof deps.oneUnit === 'function' ? deps.oneUnit(raw) : raw;
@@ -552,7 +553,6 @@ export function mountAddProperty(root, deps) {
     S.result = null; S.facts = []; S.income = null; S.ownerEdits = Object.create(null);
     keepTicked([], tickedNow());
     S.identity = { status: 'needs_confirmation', key: null, scope: 'unit', reason: `Unit ${unit} was not found on the county record, so nothing is filled in for it.` };
-    if (deps.recheck) { renderRecheck(); return; }
     startByHand(); renderFound();
   }
 
@@ -634,7 +634,8 @@ export function mountAddProperty(root, deps) {
     // Which unit, and whether any of this is theirs, is the scan's own scope (core/lot-scope.js); only without one is the typed text read here.
     const part = S.result?.part ?? null, unsaid = part?.scope === 'whole_unsaid';
     const unit = part?.scope === 'whole_said' ? null : part?.unit || S.unit || unitIn(S.typed);
-    if (unit && !new RegExp(`(?:\\bunit|#|\\bapt\\.?|\\bsuite)\\s*${unit.replace(/[^a-z0-9]/gi, '')}\\b`, 'i').test(street)) street = `${street} Unit ${unit}`;
+    const same = (/** @type {any} */ u) => String(u ?? '').replace(/[^a-z0-9]/gi, '').toUpperCase();
+    if (unit && same(unitIn(street)) !== same(unit) && !new RegExp(`(?:\\bunit|#|\\bapt\\.?|\\bsuite)\\s*${unit.replace(/[^a-z0-9]/gi, '')}\\b`, 'i').test(street)) street = `${street} Unit ${unit}`;
     // What the scan learned about the home itself (kind, bedrooms, where it is), so the page can compare it with similar listings.
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     // While which part is theirs is unsaid, what the scan says is the whole lot's: none of it is saved as this host's,

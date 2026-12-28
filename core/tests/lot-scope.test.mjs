@@ -2,7 +2,8 @@
 // addresses and parcels only. The estimator page and the Host Console panel are checked in a browser: tests/which-part.e2e.mjs, tests/host-places.e2e.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { whichPart, partOf, viewOfPart, addressForPart, oneUnit } from '../lot-scope.js';
+import { whichPart, partOf, viewOfPart, addressForPart, oneUnit, typedUnitOf } from '../lot-scope.js';
+import { stripUnit } from '../parcel.js';
 import { buildSummary } from '../handoff-summary.js';
 import { unitOfBuildingRecord, SHARED_LOT_KEYS } from '../identity-profile.js';
 import { addressWithUnit, answerScan, scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js';
@@ -26,6 +27,17 @@ const TABLE = [
   [1, '1', null, NAMED, ['unit_not_found', '5', 'host']],
   [1, '5', 'Apt 99', NAMED, ['unit', '5', 'host']], // corrected to the unit on record
   [1, '1', '#01', null, ['unit', '1', 'record']],
+  // the same unit written another way is the same unit; another unit still is not
+  [1, '1A', '01A', null, ['unit', '1A', 'record']],
+  [1, '01A', '1A', null, ['unit', '01A', 'record']],
+  [1, 'PH1', 'Penthouse 1', null, ['unit', 'PH1', 'record']],
+  [1, 'PH 1', 'PH1', null, ['unit', 'PH 1', 'record']],
+  [1, 'PENTHOUSE 1', 'PH 1', null, ['unit', 'PENTHOUSE 1', 'record']],
+  [8, 'PH 1', 'Penthouse 1', null, ['unit', 'PH 1', 'typed']],
+  [1, 'A', '1A', null, ['unit_not_found', '1A', 'typed']],
+  [1, '1A', 'A', null, ['unit_not_found', 'A', 'typed']],
+  [1, 'PH1', 'PH2', null, ['unit_not_found', 'PH2', 'typed']],
+  [1, '1', 'PH1', null, ['unit_not_found', 'PH1', 'typed']],
   [1, '1', 'Apt 99', WHOLE, ALL],
   [null, null, null, null, ['whole_said', null, 'homes_unknown']],
   ...[2, 3, 8].flatMap((homes) => [
@@ -56,6 +68,17 @@ test(`whichPart: ${TABLE.length} rows`, () => {
   // other units the lookup lists count as the record's too; one that is not among them does not
   assert.deepEqual(whichPart({ homes: 8, listedUnits: ['1', '4B'], typedUnit: '4 b' }), { scope: 'unit', unit: '4B', source: 'typed' });
   assert.equal(whichPart({ homes: 8, listedUnits: ['1', '4B'], typedUnit: '9' }).scope, 'whole_unsaid');
+});
+
+test('a penthouse typed in an address is read whole, in any of its spellings', () => {
+  for (const t of ['Penthouse 1', 'PH 1', 'PH1', 'PH-1', '#PH 1', 'Unit PH 1', 'Unit Penthouse 1']) {
+    assert.deepEqual(stripUnit(typedAt(t)), { address: typedAt(), unit: 'PH1' }, t);
+  }
+  for (const t of ['PH 1', 'Penthouse 1', 'Unit PH1']) assert.deepEqual(stripUnit(typedAt().replace(',', `, ${t},`)), { address: typedAt(), unit: 'PH1' }, t);
+  assert.equal(stripUnit(typedAt('Penthouse A')).unit, 'PHA');
+  assert.equal(typedUnitOf(typedAt('Penthouse 1 and 2')), null);
+  assert.equal(typedUnitOf(typedAt('01A')), null, 'no designator, no unit');
+  assert.equal(stripUnit('100 Penthouse Dr, Los Angeles, CA 90097').unit, null);
 });
 
 test('several units typed are not one unit', () => {

@@ -16,7 +16,7 @@ import { cleanUnit, stripUnit, unitsMatch } from './parcel.js';
  */
 
 /** "Unit 1 and 2", "Apt 1 & Apt 2", "#1, 2": more than one unit typed, so no single one is the owner's answer. @param {string} text an address */
-export const namesSeveralUnits = (text) => /(?:\b(?:units?|apts?|apartments?|suites?|ste|no|rooms?|rm|spc|space)\b\.?\s*#?|#)\s*[a-z0-9-]*\s*(?:\band\b|\bor\b|&|\+|\/|,(?=\s*(?:unit|apt|#|\d{1,4}[a-z]?\s*(?:,|$))))\s*\S/i.test(String(text ?? ''));
+export const namesSeveralUnits = (text) => /(?:\b(?:units?|apts?|apartments?|suites?|ste|no|rooms?|rm|spc|space|penthouses?|ph)\b\.?\s*#?|#)\s*[a-z0-9-]*\s*(?:\band\b|\bor\b|&|\+|\/|,(?=\s*(?:unit|apt|#|\d{1,4}[a-z]?\s*(?:,|$))))\s*\S/i.test(String(text ?? ''));
 
 /** One unit's text ("Unit 2", "#2", "2"), or null when it is empty or names several ("1, 2", "Unit 1 and 2"). @param {unknown} text */
 export function oneUnit(text) {

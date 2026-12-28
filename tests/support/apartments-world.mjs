@@ -16,13 +16,14 @@ const RECORDS = {
   condo: { file: 'synthetic-assessor-condo-single.json', set: { SitusUnit: 'NO 1', SitusHouseNo: '8800', SitusStreet: 'FIXTURE WAY', SitusAddress: '8800 FIXTURE WAY   NO 1', SitusZIP: '90097-0001', SitusFullAddress: '8800 FIXTURE WAY NO 1 LOS ANGELES CA 90097', Bedrooms1: 2 } },
 };
 
-/** A fetch for that parcel. @param {string|null} recordUnit the unit label the assessor record itself carries, or null for none @param {'apartments'|'adu'|'house'|'condo'|'down'} [kind] 'down': no service answers */
-export function apartments(recordUnit = null, kind = 'apartments') {
+/** A fetch for that parcel. @param {string|null} recordUnit the unit label the assessor record itself carries, or null for none @param {'apartments'|'adu'|'house'|'condo'|'down'} [kind] 'down': no service answers
+ * @param {{identity?: boolean}} [o] identity: the shared identity's own parcel query is answered too, so the address is matched to that one parcel */
+export function apartments(recordUnit = null, kind = 'apartments', { identity = false } = {}) {
   return async (url) => {
     if (kind === 'down') return json({}, 503);
     const u = String(url), d = decodeURIComponent(u);
-    // the shared identity's parcel query is not answered, so the county lookup runs (as in core/tests/quick-scan.test.mjs)
-    if (d.includes('LACounty_Parcel') && /outFields=AIN,APN,SitusHouseNo/.test(d)) return json({ error: { code: 503, message: 'not answered in this test' } });
+    // the shared identity's parcel query is not answered (unless asked for), so the county lookup runs (as in core/tests/quick-scan.test.mjs)
+    if (!identity && d.includes('LACounty_Parcel') && /outFields=AIN,APN,SitusHouseNo/.test(d)) return json({ error: { code: 503, message: 'not answered in this test' } });
     if (d.includes('CAMS_Locator')) return json(fx('providers/synthetic-cams-apartments.json'));
     if (d.includes('LACounty_Parcel')) {
       const rec = RECORDS[kind], r = fx(`providers/${rec?.file ?? 'synthetic-assessor-apartments.json'}`);

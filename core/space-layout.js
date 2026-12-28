@@ -32,10 +32,12 @@ const edgeDist = (/** @type {number} */ x, /** @type {number} */ y, /** @type {n
 
 /**
  * @param {{parcel:any, buildings:Array<{polygon:any}>, frontEdge:any}} g
+ * @param {{ground?:any[], reachedFromRear?:any[]}} [inUse] ground a new parking space must leave alone: polygons in use as they are (a driveway),
+ *   and buildings reached from the rear lot line (a garage on an alley), which keep the ground behind them across their whole width
  * @returns {null|{buildings:Array<{areaSqft:number, front:number, back:number}>, mainIndex:number, driveway:null|{lengthM:number, spots:number, polygon:any, reaches:number}, aduSite:null|{sqft:number, polygon:any}, newParking:{side:null|{polygon:any}, rear:null|{cars:number, polygon:any}}}}
- *   newParking: where a parking space would fit by shape alone, beside the house or along the rear lot line
+ *   newParking: where a parking space would fit, beside the house or along the rear lot line, clear of the buildings and of `inUse`
  */
-export function lotLayout(g) {
+export function lotLayout(g, inUse = {}) {
   const ring = outer(g?.parcel), fe = g?.frontEdge?.coordinates;
   if (ring.length < 4 || !Array.isArray(fe) || fe.length < 2) return null;
   const pr = localProjection(/** @type {any} */ (centroid(g.parcel)));
@@ -99,9 +101,16 @@ export function lotLayout(g) {
     }
     const i0 = wide.side ? a - w + 1 : a;
     if (i0 < 0 || i0 + w > W) return null;
-    for (let j = j0; j < j1; j++) for (let i = i0; i < i0 + w; i++) if (!open[j * W + i]) return null;
+    for (let j = j0; j < j1; j++) for (let i = i0; i < i0 + w; i++) if (!free[j * W + i]) return null;
     return { polygon: box(u0 + i0 * CELL_M, v0 + j0 * CELL_M, u0 + (i0 + w) * CELL_M, v0 + j1 * CELL_M) };
   };
+  const free = Uint8Array.from(open);
+  const kept = (inUse.ground ?? []).map((p) => outer(p).map(uv)).filter((r) => r.length >= 4);
+  const aprons = (inUse.reachedFromRear ?? []).map((p) => outer(p).map(uv)).filter((r) => r.length >= 4).map((r) => ({ a: Math.min(...r.map((p) => p[0])), b: Math.max(...r.map((p) => p[0])), v: Math.min(...r.map((p) => p[1])) }));
+  if (kept.length || aprons.length) for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+    const [u, v] = at(i, j), half = CELL_M / 2 - 0.01; // any part of the cell, not only its middle
+    if (aprons.some((x) => u + half > x.a && u - half < x.b && v + half > x.v) || kept.some((r) => inside(u, v, r) || edgeDist(u, v, r) < half)) free[j * W + i] = 0;
+  }
   const newParking = {
     side: sideSpace(),
     rear: main ? rearSpaces() : null,
@@ -114,7 +123,7 @@ export function lotLayout(g) {
       const w = Math.ceil((cars * STALL_WIDTH_M) / CELL_M);
       for (let j = H - 1; j >= deep - 1 && at(0, j - deep + 1)[1] > /** @type {any} */ (main).back; j--) for (let i = 0, run = 0; i < W; i++) {
         let ok = rear[i] >= j && rear[i] - j <= slack;
-        for (let k = 0; ok && k < deep; k++) ok = open[(j - k) * W + i] === 1;
+        for (let k = 0; ok && k < deep; k++) ok = free[(j - k) * W + i] === 1;
         run = ok ? run + 1 : 0;
         if (run === w) return { cars, polygon: box(u0 + (i - w + 1) * CELL_M, v0 + (j - deep + 1) * CELL_M, u0 + (i + 1) * CELL_M, v0 + (j + 1) * CELL_M) };
       }

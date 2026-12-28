@@ -89,10 +89,11 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       ${waiting.length ? `<p class="small muted" style="margin-top:6px">${esc(NO_PRICE)}: ${esc(waiting.join(', '))}</p>` : ''}</li>`;
   }
   const years = (p) => (p.low === p.high ? `about ${p.low.toFixed(1)} years` : p.high < 1 ? 'under a year' : `${p.low < 10 ? p.low.toFixed(1) : Math.round(p.low)} to ${p.high < 10 ? p.high.toFixed(1) : Math.round(p.high)} years`);
+  const gain = (a) => (a.low && a.high > a.low ? `+${usd(a.low)} to ${usd(a.high)}` : `+${usd(a.addedMonthly)}`);
   function addHtml(a, r) {
-    const counted = (x) => r.withAdditions.ids.includes(x.id), rival = r.additions.find((x) => x.group === a.group && counted(x));
-    const why = counted(a) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not known';
-    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)} +${usd(a.addedMonthly)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
+    const rival = r.additions.find((x) => x.id === r.withAdditions.against[a.id]);
+    const why = r.withAdditions.ids.includes(a.id) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not known';
+    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
       <p class="small muted">${esc(a.detail)}</p>
       <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not known'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
       ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
@@ -118,7 +119,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const adu = r.additions.find((a) => a.id === 'adu');
     if (adu?.where) parts.push(area('adu', adu.where, 'is-new', 'Add a home', adu.addedMonthly ? `+${usd(adu.addedMonthly)}` : ''));
     const pad = adu?.where ? null : r.additions.find((a) => a.id === 'parking' && a.where); // one new thing on the map: the two can overlap
-    if (pad) parts.push(area('parking', pad.where, 'is-new', 'Add parking', pad.addedMonthly ? `+${usd(pad.addedMonthly)}` : ''));
+    if (pad) parts.push(area('parking', pad.where, 'is-new', 'Add parking', pad.addedMonthly ? gain(pad) : ''));
     const label = `Your lot from above: ${r.spaces.filter((s) => s.where.length).map((s) => s.label.toLowerCase()).join(', ')}`;
     return `<div><div class="ys-map" style="aspect-ratio:${W}/${H}"><div class="ys-photo"></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}"><path class="ys-lot" d="${path(g.parcel)}"/>${shapes.join('')}${parts.join('')}</svg></div>
       <p class="tiny muted" style="margin-top:4px">${esc(NAIP_BACKDROP.credit)}${adu?.where ? '. Dashed: room for a new home' : pad ? '. Dashed: room for parking' : ''}</p></div>`;

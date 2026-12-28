@@ -2,13 +2,16 @@
 // Prices and building costs used by the "Your spaces" view (core/spaces.js). Every number has a public source; nothing here is a guess.
 // A space type with no entry here has no price, and the page says "price not available yet".
 
-/** Published monthly parking rates of city-owned garages and lots, Los Angeles County. Coordinates: US Census geocoder, from the street address. */
+/**
+ * Published monthly parking rates of city-owned garages and lots, Los Angeles County. Coordinates: US Census geocoder, from the street address.
+ * rate: the rate's date in words. limited: set when the rate is not one the general public pays today.
+ */
 export const PARKING_SOURCES = Object.freeze({
-  la: { publisher: 'City of Los Angeles, Department of Transportation', effective: 'rates adopted 12 June 2025', url: 'https://docs.lms.lacity.gov/OnlineDocs/2025/25-0600-s41_rpt_dot_7-02-25.pdf' },
-  sm: { publisher: 'City of Santa Monica', effective: 'from 12 January 2026', url: 'https://www.santamonica.gov/media/Parking/Parking%20Prices/Approved%20Pricing%20Table%20-%20FINAL%20RATES.pdf' },
-  cc: { publisher: 'City of Culver City', effective: 'read 26 December 2026; rate for local businesses', url: 'https://www.culvercity.gov/Services/Parking-Streets-Transportation/Lease-Business-Parking' },
-  lb: { publisher: 'City of Long Beach', effective: 'memo of 28 August 2026', url: 'https://www.longbeach.gov/globalassets/city-manager/media-library/documents/memos-to-the-mayor-tabbed-file-list-folders/2026/august-28--2026---city-place-parking-garage-rate-change' },
-  pas: { publisher: 'City of Pasadena', effective: 'fee schedule proposed June 2026', url: 'https://ww2.cityofpasadena.net/2026%20Agendas/Jun_08_26/AR%2027.pdf' },
+  la: { publisher: 'City of Los Angeles, Department of Transportation', effective: 'rates adopted 12 June 2025', rate: 'rate adopted 12 June 2025', url: 'https://docs.lms.lacity.gov/OnlineDocs/2025/25-0600-s41_rpt_dot_7-02-25.pdf' },
+  sm: { publisher: 'City of Santa Monica', effective: 'from 12 January 2026', rate: 'rate in effect from 12 January 2026', url: 'https://www.santamonica.gov/media/Parking/Parking%20Prices/Approved%20Pricing%20Table%20-%20FINAL%20RATES.pdf' },
+  cc: { publisher: 'City of Culver City', effective: 'read 26 December 2026; rate for local businesses', limited: 'local businesses only', url: 'https://www.culvercity.gov/Services/Parking-Streets-Transportation/Lease-Business-Parking' },
+  lb: { publisher: 'City of Long Beach', effective: 'memo of 28 August 2026', rate: 'rate from a memo of 28 August 2026', url: 'https://www.longbeach.gov/globalassets/city-manager/media-library/documents/memos-to-the-mayor-tabbed-file-list-folders/2026/august-28--2026---city-place-parking-garage-rate-change' },
+  pas: { publisher: 'City of Pasadena', effective: 'fee schedule proposed June 2026', limited: 'proposed', url: 'https://ww2.cityofpasadena.net/2026%20Agendas/Jun_08_26/AR%2027.pdf' },
 });
 /** [source, name, address, lat, lng, dollars a month] @type {ReadonlyArray<[string,string,string,number,number,number]>} */
 export const PARKING_MONTHLY = Object.freeze(/** @type {any} */ ([

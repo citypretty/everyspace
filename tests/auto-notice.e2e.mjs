@@ -8,6 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './support/browser.mjs';
+import { NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from '../core/provenance.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -167,6 +168,30 @@ await scenario('a result landing while the host is on the property view is said 
   await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
   assert.equal(await note(page).count(), 1, 'said once');
   assert.equal((await noteText(page)).split('estimate updated').length, 2);
+});
+
+const unknown = (note) => ({ pool_present: { value: null, tag: 'unavailable', source: 'test', confidence: 0, retrievedAt: null, note } });
+await scenario('a mapped pool the city permits take back leaves the total, and the page asks about it', async (page) => {
+  const was = await total(page);
+  await release(page, 'extras', POOL); assert.notEqual(await total(page), was);
+  await release(page, 'late-pool', unknown(POOL_ASKS['pool-work']));
+  assert.equal(await total(page), was);
+  assert.ok((await noteText(page)).includes('City permits record later work, so the pool on the map is no longer counted — estimate updated.'), await noteText(page));
+  await page.locator('#back-property').click();
+  await page.locator('#ys-pool-ask').waitFor(); assert.equal(await page.locator('#ys-pool-ask').innerText(), POOL_ASKS['pool-work']);
+});
+await scenario('"could not check" waits until every pool source has answered', async (page) => {
+  await page.locator('#back-property').click(); await page.waitForSelector('#ys-has-pool');
+  const row = page.locator('.fact[data-key="pool_present"]');
+  await release(page, 'extras', unknown(NOT_CHECKED));
+  assert.equal(await page.locator('#ys-pool-unchecked').count(), 0); assert.doesNotMatch(await row.innerText(), /Could not check/);
+  await release(page, 'late-pool', null);
+  assert.equal(await page.locator('#ys-pool-unchecked').innerText(), 'Could not check the map for a pool.'); assert.match(await row.innerText(), /Could not check/);
+});
+await scenario('permits answered, map failed: both are said', async (page) => {
+  await page.locator('#back-property').click(); await page.waitForSelector('#ys-has-pool');
+  await release(page, 'late-pool', unknown(NO_POOL_PERMIT));
+  assert.equal(await page.locator('#ys-pool-unchecked').innerText(), `${NO_POOL_PERMIT}.`);
 });
 
 await scenario('two results in the same tick share one note with one old and one new total', async (page) => {

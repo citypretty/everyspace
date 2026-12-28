@@ -3,7 +3,7 @@
 // the best set that can run at the same time, and what to add. Pure: no network, no clock. The owner answers nothing up front; every
 // assumption is one of ANSWERS and can be changed with one tap. A use with no sourced price carries `monthly: null`, never a stand-in.
 import { distanceM, localProjection } from './geometry.js';
-import { NOT_CHECKED } from './provenance.js';
+import { NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from './provenance.js';
 import { lotLayout, CAR_LENGTH_M, MAX_ADU_SQFT } from './space-layout.js';
 import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING } from './data/space-prices.js';
 import { PUBLIC_STORAGE_LA_2025 } from './commercial-prices.js';
@@ -243,6 +243,7 @@ export function buildSpaces(input) {
   const yard = condo ? null : num(at, 'usable_back_yard_sqft');
   if (yard && yard >= 200) spaces.push({ id: 'yard', type: 'yard', label: 'Backyard', detail: `about ${round10(yard).toLocaleString('en-US')} sq ft of usable ground`, basis: 'Lot outline minus buildings', where: [], uses: [na('events', 'Small events', jur.countyFips === '06059' ? BENCHMARKS.eventsOrange : local(BENCHMARKS.events)), na('garden', 'Garden plot', local(BENCHMARKS.garden)), ...(freeSpots || (lay?.driveway?.spots ?? 0) > 1 ? [na('boat', 'Boat storage', local(BENCHMARKS.boatStorage)), na('rv', 'RV or other trailer storage')] : [])] });
   const poolRecord = inLa && /^01.[13]$/.test(code), pool = ans.pool ?? (poolRecord || Boolean(num(at, 'pool_area_sqft')) || val(at, 'pool_present') === true);
+  const poolNote = !condo && !pool && ans.pool === null && (at.pool_present?.value ?? null) === null ? at.pool_present?.note ?? null : null; // why it is not known
   if (pool && !condo) spaces.push({ id: 'pool', type: 'pool', tag: ans.pool ? null : 'inferred', label: 'Pool', detail: 'by the hour', basis: ans.pool ? 'You said there is a pool' : poolRecord ? 'The county use code is one that homes with a pool carry'  : /building permit/.test(String(at.pool_present?.source ?? '')) ? `${at.pool_present.source}` : 'Seen on the map or photo', where: [], uses: [na('hourly', 'Hourly pool rental', local(BENCHMARKS.pool))] });
   for (const k of ['basement', 'attic']) if (ans[k]) spaces.push({ id: k, type: 'storage', label: k === 'basement' ? 'Basement' : 'Attic', detail: 'priced as 100 sq ft', basis: 'You added it', where: [], uses: [use('storage', 'Storage', storageRate(100, inLa))] });
 
@@ -259,7 +260,7 @@ export function buildSpaces(input) {
   const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
-    facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: !condo && !pool && ans.pool === null && at.pool_present?.note === NOT_CHECKED, condo, land, multi },
+    facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: poolNote === NOT_CHECKED || poolNote === NO_POOL_PERMIT, poolNote: poolNote === NOT_CHECKED ? 'Could not check the map for a pool' : poolNote === NO_POOL_PERMIT ? poolNote : null, poolAsk: Object.values(POOL_ASKS).includes(poolNote) ? poolNote : null, condo, land, multi },
     spaces, best: chosen, additions, withAdditions: bestAdditions(additions, chosen.total), aduSite: lay?.aduSite ?? null,
   };
 }

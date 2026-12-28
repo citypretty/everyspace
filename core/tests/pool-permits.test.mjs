@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { poolFromPermits, poolPermitOf, POOL_PERMIT_TABLES } from '../providers/la-city-pool-permits.js';
+import { poolFromPermits, poolPermitOf, POOL_PERMIT_TABLES, POOL_WORDS } from '../providers/la-city-pool-permits.js';
 import { poolFromRecord, runCountyPath, runOlderPath, settleProfile } from '../../estimate/county-path.js';
 import { buildSpaces } from '../spaces.js';
-import { NOT_CHECKED } from '../provenance.js';
+import { NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from '../provenance.js';
 
 const NOW = '2026-12-28T12:00:00Z', APN = '9999000001';
 const json = (body, status = 200) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
@@ -46,14 +46,14 @@ test('what does not show a pool: unfinished, not a house, not a pool, or a chang
     { work_desc: "NEW 7' X 7' SPA PER STD SWIMMING POOL PLAN" }, { work_desc: 'NEW SPA WITH AUTOMATIC POOL COVER AND POOL EQUIPMENT' }, { work_desc: 'NEW KOI POND PER POOL STANDARD' }, { work_desc: 'SUPPL. PERMIT TO REVISE THE POOL LAYOUT' }, { work_desc: 'FILL IN POOL' }, { work_desc: '' }]) {
     assert.equal(poolPermitOf([permit(o)]), null, JSON.stringify(o));
   }
-  for (const work_desc of ['SWIMMING POOL & SPA', 'REPLASTER (E) SWIMMING POOL', "ADD SPA TO (E) POOL PER STD PLAN #268"]) assert.ok(poolPermitOf([permit({ work_desc })]), work_desc);
+  assert.ok(poolPermitOf([permit({ work_desc: 'REPLASTER (E) SWIMMING POOL' })]));
 });
 
 test('a later permit that may have removed the pool or the home leaves it unknown; one that did not, or came before, does not', () => {
   const gone = [{}, { status_desc: 'Issued' }, { issue_date: '2021-05-04T00:00:00.000' }, { issue_date: null }, { work_desc: 'BACK FILL SWIMMING POOL' }, { permit_type: 'Bldg-Demolition', work_desc: 'DEMO SFD, CLEAR LOT' }, { permit_type: 'Bldg-Demolition', work_desc: '' },
-    { work_desc: 'EXCAVATION AND BACKFILL FOR POOL' }, { permit_type: 'Bldg-Demolition', work_desc: 'DEMO SFD. EXISTING POOL TO REMAIN' }];
+    { work_desc: 'EXCAVATION AND BACKFILL FOR POOL' }, { permit_type: 'Bldg-Alter/Repair', work_desc: 'KITCHEN REMODEL. EXISTING POOL TO REMAIN' }, { permit_type: 'Bldg-Demolition', work_desc: 'DEMO SFD. EXISTING POOL TO REMAIN' }];
   for (const o of gone) assert.equal(poolPermitOf([permit(), removal(o)]), null, JSON.stringify(o));
-  const kept = [{ status_desc: 'Permit Expired' }, { issue_date: '2020-01-01T00:00:00.000' }, { permit_type: 'Bldg-Demolition', work_desc: 'DEMO DETACHED GARAGE' }, { permit_type: 'Bldg-New', work_desc: 'NEW DETACHED ADU' }, { permit_type: 'Bldg-New', work_desc: 'NEW ACCESSORY DWELLING UNIT' }, { permit_type: 'Bldg-Alter/Repair', work_desc: 'KITCHEN REMODEL. EXISTING POOL TO REMAIN' }];
+  const kept = [{ status_desc: 'Permit Expired' }, { issue_date: '2020-01-01T00:00:00.000' }, { permit_type: 'Bldg-Demolition', work_desc: 'DEMO DETACHED GARAGE' }, { permit_type: 'Bldg-New', work_desc: 'NEW DETACHED ADU' }, { permit_type: 'Bldg-New', work_desc: 'NEW ACCESSORY DWELLING UNIT' }];
   for (const o of kept) assert.ok(poolPermitOf([permit(), removal(o)]), JSON.stringify(o));
   assert.equal(poolPermitOf([permit(), removal(), permit({ issue_date: '2025-06-01T00:00:00.000' })]).issue_date.slice(0, 4), '2025', 'a newer pool');
 });
@@ -66,10 +66,40 @@ test('wording that does not say a pool is built or worked on is never a pool', (
     assert.equal(poolPermitOf([permit({ work_desc: t })]), null, t);
 });
 test('wording that says so is a pool', () => {
-  for (const t of ['NEW SWIMMING POOL', 'New pool/spa.', 'NEW POOL AND SPA', 'CONSTRUCT POOL', '(N) POOL & SPA PER STANDARD PLAN #268', "NEW 13'-6\" X 36'-0\" POOL W/ 4'-0\" X 8'-0\" SPA AND AUTOMATIC POOL COVER PER STD. PLAN #268", 'NEW SPA / POOL', "(15' X 30') POOL AND (7' X 7') SPA PER STD PLAN #266",
-    'BUILD NEW GUNITE POOL WITH SPA', 'ePlan. NEW POOL AND SPA', 'PROPOSED NEW SWIMMING POOL AT REAR OF LOT', "NEW 15' X 28' IRR-SHAPED POOL PER STD PLAN # 267", 'SWIMMING POOL', 'POOL PER STANDARD PLAN #266', 'REPLASTER (E) POOL.  NO STRUCTURAL CHANGES.', 'RE-PLASTER EXISTING SWIMMING POOL', 'REMODEL EXISTING POOL AND ADD SPA', 'REMODEL OF (E) POOL AND SPA PER STANDARD PLAN NO. 268',
-    'POOL REMODEL; NEW SKIMMER', "ADD 7' X 7' SPA TO (E) POOL", 'ADD SPA INSIDE OF EXISTING POOL', 'CONSTRUCTION OF NEW SWIMMING POOL IN THE REAR OF SINGLE FAMILY DWELLING'])
+  for (const t of ['NEW SWIMMING POOL', 'New pool/spa.', 'NEW POOL AND SPA', 'CONSTRUCT POOL', '(N) POOL & SPA PER STANDARD PLAN #268', "NEW 13'-6\" X 36'-0\" POOL W/ 4'-0\" X 8'-0\" SPA AND AUTOMATIC POOL COVER PER STD. PLAN #268", 'NEW SPA / POOL',
+    'BUILD NEW GUNITE POOL WITH SPA', 'ePlan. NEW POOL AND SPA', "NEW 15' X 28' IRR-SHAPED POOL PER STD PLAN # 267", 'REPLASTER EXISTING SWIMMING POOL', 'REMODEL OF (E) POOL AND SPA PER STANDARD PLAN NO. 268',
+    'CONSTRUCTION OF NEW SWIMMING POOL IN THE REAR OF SINGLE FAMILY DWELLING', 'NEW IN-GROUND POOL PER ENGINEER\u2019S DETAILS. 1 OF 2', 'NEW POOL AND SPA PER L.A. CITY STD PLAN #155BE AND DETAIL #640'])
     assert.ok(poolPermitOf([permit({ work_desc: t })]), t);
+});
+test('the rule is closed: wording it used to read as a pool, but that holds an unknown word or no building verb, is now unknown', () => {
+  for (const t of ['SWIMMING POOL & SPA', 'SWIMMING POOL', 'POOL PER STANDARD PLAN #266', "(15' X 30') POOL AND (7' X 7') SPA PER STD PLAN #266", 'PROPOSED NEW SWIMMING POOL AT REAR OF LOT', 'REPLASTER (E) POOL.  NO STRUCTURAL CHANGES.', 'RE-PLASTER EXISTING SWIMMING POOL',
+    'REMODEL EXISTING POOL AND ADD SPA', 'POOL REMODEL; NEW SKIMMER', "ADD 7' X 7' SPA TO (E) POOL", "ADD SPA TO (E) POOL PER STD PLAN #268", 'ADD SPA INSIDE OF EXISTING POOL'])
+    assert.equal(poolPermitOf([permit({ work_desc: t })]), null, t);
+  for (const w of ['ADJACENT', 'LOT', 'EQUIPMENT', 'ONLY', 'EXCLUDED', 'NOW', 'REPLACE', 'REPAIR', 'NOT', 'NO', 'WITHOUT', 'SEPARATE', 'PORTABLE', 'CONVERT', 'TO', 'BY', 'OVER', 'REMOVE', 'HOUSE', 'DECK', 'POOLS']) assert.ok(!POOL_WORDS.includes(w), w);
+});
+test('reviewer: whatever follows the pool is read too, and one unknown word or a known word out of place is not a pool', () => {
+  for (const t of ['REPAIR POOL AND REPLACE WITH SPA', 'REMODEL POOL, NOW SPA', 'NEW POOL, ADJACENT LOT', 'NEW POOL, EQUIPMENT ONLY', 'NEW POOL. POOL EXCLUDED', 'POOL REPAIR EQUIPMENT',
+    'REMODEL POOL. NEW SPA', 'NEW SPA FOR POOL', 'NEW SPA WITH POOL COVER', 'NEW SPA PER STANDARD POOL PLAN', 'NEW POOL COVER', 'NEW POOL PLAN', 'NEW POOL DETAILS', 'NEW DWELLING AND POOL', 'NEW POOL BY BLUE HAVEN', 'POOL', 'POOL NEW SPA', 'NEW SPA. EXISTING POOL', 'NEW SPA AND EXISTING POOL', 'NEW POOL W/ O SPA'])
+    assert.equal(poolPermitOf([permit({ work_desc: t })]), null, t);
+  assert.equal(poolPermitOf([permit({ work_desc: `NEW ${'0 X '.repeat(20000)}POOLS` })]), null, 'long text ends at once');
+});
+const LATER = [['REPLACE POOL W/ LAWN', 'Grading'], ['RMV POOL', 'Grading'], ['TEAR OUT POOL', 'Bldg-Alter/Repair'], ['DECK OVER EXISTING POOL', 'Bldg-Alter/Repair'], ['NEW GARAGE OVER POOL', 'Bldg-New'], ['DEMO GARAGE & S/P', 'Bldg-Demolition'],
+  ['DEMO GARAGE & S / P', 'Bldg-Demolition'], ['NEW SHED AT SWMG AREA', 'Bldg-New'], ['PATIO AT FORMER SWIMMING AREA', 'Bldg-Addition'], ['POOL', 'Electrical'], ['BACKFILL AND COMPACT', 'Swimming-Pool/Spa'], ['NEW SWIMMING POOL', 'Bldg-New']];
+test('reviewer: any later or same-day live permit that names a pool cancels it, whatever its wording or type, unless it shows a pool itself', () => {
+  const pool = issued('NEW SWIMMING POOL', 2015);
+  for (const [t, type] of LATER) for (const year of [2015, 2020]) assert.equal(poolPermitOf([pool, issued(t, year, type)]), null, `${year} ${t}`);
+  for (const [t, type] of LATER) assert.ok(poolPermitOf([pool, issued(t, 2014, type)]), `before it: ${t}`);
+  assert.equal(poolPermitOf([pool, { ...issued('NEW POOL', 2020), status_desc: 'Issued' }]), null, 'not finished: the old one may be gone');
+  assert.ok(poolPermitOf([pool, { ...issued('RMV POOL', 2020), status_desc: 'Permit Expired' }]));
+  assert.ok(poolPermitOf([pool, issued('REPLASTER (E) POOL', 2020)])); assert.ok(poolPermitOf([pool, issued('NEW BATHS/PATIO COVER', 2020, 'Bldg-Alter/Repair')]));
+});
+test('every permit that can cancel is asked for, whatever its type', async () => {
+  const f = tables([]); await poolFromPermits({ apn: APN }, { fetch: f, now: NOW });
+  for (const u of f.calls) {
+    const like = [...u.replace(/\+/g, ' ').matchAll(/upper\(work_desc\) like '%([^%]+)%'/g)].map((m) => m[1]);
+    for (const [t, type] of LATER) assert.ok(like.some((x) => t.includes(x)) || ['Swimming-Pool/Spa', 'Bldg-New', 'Bldg-Demolition'].includes(type), t);
+    assert.ok(like.includes('S/P') && like.includes('POOL') && like.includes('SWMG') && like.includes('SWIM'));
+  }
 });
 test('a later permit that takes a pool away, or builds over the lot, cancels it whatever else it says is new', () => {
   const pool = issued('NEW SWIMMING POOL', 2015);
@@ -85,7 +115,7 @@ test('new-building permits are asked for too', async () => {
 
 test('a removal in a newer table hides a pool in an older one', async () => {
   const f = tables([removal()], [permit({ issue_date: '2012-01-01T00:00:00.000' })]);
-  assert.deepEqual(await poolFromPermits({ apn: APN }, { fetch: f, now: NOW }), { ok: true, pool: null });
+  assert.deepEqual(await poolFromPermits({ apn: APN }, { fetch: f, now: NOW }), { ok: true, pool: null, said: 'pool-work' });
 });
 
 // ---- the page's path -------------------------------------------------------------------------------------------------
@@ -130,7 +160,33 @@ test('either source showing a pool is enough; one showing none never overrules t
 test('no source shows a pool: unknown, never "no"; still "could not check" when the map did not answer', async () => {
   const a = (await settled(EMPTY, NONE)).pool, b = (await settled(REFUSED, NONE)).pool;
   assert.equal(a?.value ?? null, null); assert.notEqual(a?.note, NOT_CHECKED);
-  assert.deepEqual([b.value, b.note], [null, NOT_CHECKED]);
+  assert.deepEqual([b.value, b.note], [null, NO_POOL_PERMIT], 'the permits did answer');
+  const notAsked = (await settled(REFUSED, () => json('', 503))).pool, dead = (await settled(REFUSED, () => json([permit({ status_desc: 'Permit Expired' })]))).pool;
+  for (const x of [notAsked, dead]) assert.deepEqual([x.value, x.note], [null, NOT_CHECKED]);
+});
+
+const FILLED = () => json([removal()]), REBUILT = () => json([permit({ permit_type: 'Bldg-New', work_desc: 'NEW 2-STORY SFD' })]);
+test('a pool on the map with a permit after which it may be gone: never settled, the owner is asked', async () => {
+  for (const [permits, said] of [[FILLED, 'pool-work'], [() => json([permit({ issue_date: '2015-01-01T00:00:00.000' }), removal()]), 'pool-work'], [REBUILT, 'building']]) {
+    const p = (await settled(slow(MAPPED, 100), permits)).pool;
+    assert.deepEqual([p.value, p.tag, p.note], [null, 'unavailable', POOL_ASKS[said]]);
+  }
+  assert.equal((await settled(MAPPED, (u) => (u.includes(POOL_PERMIT_TABLES[0]) ? FILLED() : json('', 503)))).pool.note, POOL_ASKS['pool-work'], 'an older table that fails does not hide the removal');
+  assert.equal((await settled(EMPTY, FILLED)).pool?.value ?? null, null);
+});
+test('a mapped pool already shown is taken back when the permits answer later, in either pending part', async () => {
+  for (const [map, o] of [[MAPPED, { extrasCapMs: 3000 }], [slow(MAPPED, 300), { extrasCapMs: 100, mapMs: 3000 }]]) {
+    const { c } = await look(map, slow(FILLED, 600), o), late = await c.pending.find((p) => p.late).promise;
+    const last = late.next ? await late.next : late;
+    assert.equal(last.attrs.pool_present.note, POOL_ASKS['pool-work']);
+    assert.equal((await settleProfile(c)).attributes.pool_present.value, null);
+  }
+});
+test('"Your spaces" asks, or says what could not be checked', () => {
+  const facts = (note, answers = {}) => buildSpaces({ profile: { attributes: { property_type: { value: 'single_family', tag: 'measured' }, jurisdiction: { value: { city: 'Los Angeles', state: 'CA', countyFips: '06037' }, tag: 'measured' }, bedrooms: { value: 3, tag: 'measured' }, use_code: { value: '0100', tag: 'measured' }, pool_present: { value: null, tag: 'unavailable', note } } }, answers }).facts;
+  const ask = facts(POOL_ASKS['pool-work']); assert.deepEqual([ask.pool, ask.poolUnchecked, ask.poolAsk], [false, false, 'City permits record later work on the pool \u2014 is it still there?']);
+  for (const pool of [true, false]) assert.equal(facts(POOL_ASKS['pool-work'], { pool }).poolAsk, null);
+  assert.deepEqual([facts(NO_POOL_PERMIT).poolUnchecked, facts(NO_POOL_PERMIT).poolNote], [true, 'No pool permit on record; could not check the map']);
 });
 
 test('a permit that answers after the page stopped waiting comes through the one late part', async () => {
@@ -189,7 +245,7 @@ test('permits are asked only inside the city, and not when the use code already 
 test('every page that runs the lookup says the parcel number goes to the city, and credits it', () => {
   for (const p of ['estimate/index.html', 'index.html', 'host/add-property.js']) {
     const s = readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-    assert.match(s, /parcel number (is sent|goes) to the city['\u2019]s public building-permit records/, p); assert.match(s, p === 'index.html' ? /LADBS, CC BY 4\.0/ : /LADBS, .{0,30}https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/.{0,80}CC BY 4\.0/, p); // the home page links only to its own pages
+    assert.match(s, /parcel number (is sent|goes) to the city['\u2019]s public building-permit records/, p); assert.match(s, p === 'index.html' ? /LADBS, CC BY 4\.0, https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/\)/ : /LADBS, .{0,30}https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/.{0,80}CC BY 4\.0/, p); // the home page links only to its own pages
   }
 });
 

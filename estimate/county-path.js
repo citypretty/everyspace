@@ -7,7 +7,8 @@
 // older path in core/parcel.js run (OpenStreetMap Nominatim, then the county parcel service).
 // The optional extras (pool, transit stop) prefer official sources: the stop from Caltrans' California Transit Stops
 // layer, the pool from the LA County Assessor use code where it shows one, else (City of Los Angeles) from a finished pool permit or the map, whichever
-// shows one first. A pool shown by any one of them is a pool; one that shows none never overrules another that does. OpenStreetMap's Overpass service (often slow or
+// shows one first. A pool shown by any one of them is a pool; one that shows none never overrules another that does, but a permit after which the
+// pool may be gone turns a mapped pool into a question to the owner. OpenStreetMap's Overpass service (often slow or
 // answering 504) is asked only for what those cannot answer: the pool in a small request of its own, stops in another, each tried
 // again once, and on the older path also building outlines. After EXTRAS_CAP_MS the page says "Could not check" and stops
 // waiting; a pool answer that comes later (up to MAP_MAX_MS) still fills in. Nothing is stored outside memory.
@@ -29,10 +30,10 @@ import { createBrowserRegistry, browserSplitYard, setSuggestionBias } from '../c
 import { splitYard } from '../core/yard.js';
 import { OVERPASS, addressMismatch, overpassNear, poolNear, transitNear, buildingsNear, resolveAddress, geocode, BROWSER_GEOCODERS, CONFIDENCE } from '../core/parcel.js';
 import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profile.js';
-import { sourced, unavailable, NOT_CHECKED } from '../core/provenance.js';
+import { sourced, unavailable, NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
 import { nearestStateStop, SOURCE_NAME as STOPS_NAME, URL_ as STOPS_URL, TIMEOUT_MS as STOPS_TIMEOUT_MS } from '../core/providers/caltrans-transit-stops.js';
-import { poolFromPermits } from '../core/providers/la-city-pool-permits.js';
+import { poolFromPermits, SOURCE as PERMITS_NAME } from '../core/providers/la-city-pool-permits.js';
 import { unitRequest } from './unit-adapter.js';
 import { withIdentity, withRulesJurisdiction } from '../core/identity-profile.js';
 
@@ -177,6 +178,7 @@ export async function settleProfile(result) {
   for (const r of await Promise.all((result.pending ?? []).map((x) => x.promise))) {
     if (r?.profile) base = r.profile;
     if (r?.attrs) Object.assign(extra, r.attrs);
+    if (r?.next) Object.assign(extra, (await r.next)?.attrs);
   }
   return mergeProfile(base, extra);
 }
@@ -309,15 +311,20 @@ function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
   const poolP = record && poolFromRecord(record, ctx.now) ? Promise.resolve(null) : askPool();
   const stopP = state === 'CA' ? nearestStateStop(point, { ...deps, timeoutMs: Math.min(ctx.stopsTimeoutMs ?? STOPS_TIMEOUT_MS, cap) }) : Promise.resolve({ ok: false });
   const mapStopP = stopP.then((stop) => (stop.ok || left() < 500 ? null : overpassCapped(point, { want: ['stops'], serverSeconds: Math.ceil(left() / 1000) }, deps, { capMs: left() })));
-  // The permits and the map are asked side by side, and the first to show a pool is the answer: neither holds the other back.
-  /** @type {{permit?:any, map?:any}} */ const found = {};
-  const permitP = recordsP.then(({ profile }) => (poolFromRecord(profile, ctx.now) ? { ok: false } : within(askPermits(profile, ctx), ctx.mapMs ?? MAP_MAX_MS, { ok: false }))).then((r) => { if (r.ok && r.pool) found.permit = r.pool; }).catch(() => {});
-  const mapPoolP = Promise.all([recordsP, poolP]).then(async ([{ boundary }, osm]) => { if (!osm?.ok) return false; const pool = await poolFromMap(osm, point, boundary, deps); if (pool) found.map = pool; return true; }).catch(() => false);
-  const best = () => found.permit ?? found.map ?? null;
-  // {pool} once it is known: a value, or null when the map answered and neither shows one; {} when it could not be checked
+  // The permits and the map are asked side by side, and the first to show a pool is the answer: neither holds the other back. A permit that may
+  // have undone the pool takes a mapped one back: the owner is asked instead.
+  const permitP = recordsP.then(({ profile }) => (poolFromRecord(profile, ctx.now) ? { ok: false } : within(askPermits(profile, ctx), ctx.mapMs ?? MAP_MAX_MS, { ok: false }))).catch(() => ({ ok: false }));
+  const mapPoolP = Promise.all([recordsP, poolP]).then(async ([{ boundary }, osm]) => (osm?.ok ? { ok: true, pool: await poolFromMap(osm, point, boundary, deps) } : { ok: false })).catch(() => ({ ok: false }));
+  /** Both have answered or given up: {pool}, a value, the reason there is none, or null (the map shows none); {} when it could not be checked. */
+  const poolSettled = Promise.all([permitP, mapPoolP]).then(([permit, map]) => {
+    if (permit.pool) return { pool: permit.pool };
+    if (map.pool) return { pool: POOL_ASKS[permit.said] ? unavailable(POOL_ASKS[permit.said], PERMITS_NAME) : map.pool };
+    if (map.ok) return { pool: null };
+    return permit.ok && !permit.said ? { pool: unavailable(NO_POOL_PERMIT, PERMITS_NAME) } : {};
+  });
   const poolAnswer = new Promise((resolve) => {
-    for (const p of [permitP, mapPoolP]) p.then(() => { if (best()) resolve({ pool: best() }); });
-    Promise.all([permitP, mapPoolP]).then(([, mapOk]) => resolve(best() || mapOk ? { pool: best() } : {}));
+    for (const p of [permitP, mapPoolP]) p.then((r) => { if (r.pool) resolve({ pool: r.pool }); });
+    poolSettled.then(resolve);
   });
   const settledRecord = recordsP.then(({ profile }) => poolFromRecord(profile, ctx.now));
   const shown = (async () => {
@@ -336,7 +343,12 @@ function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
     return attrs;
   })();
   // null clears "could not check" when the map did answer in the end and shows no pool: the line is then an ordinary blank
-  const late = Promise.all([shown, poolAnswer]).then(([attrs, a]) => (attrs.pool_present?.note === NOT_CHECKED && 'pool' in a ? { pool_present: a.pool } : null)).catch(() => null);
+  const takeBack = (was) => poolSettled.then((a) => (was?.value === true && a.pool && a.pool.value !== true ? { pool_present: a.pool } : null)).catch(() => null);
+  const late = Promise.all([shown, settledRecord]).then(([attrs, onRecord]) => {
+    if (onRecord) return null;
+    if (attrs.pool_present?.note !== NOT_CHECKED) return takeBack(attrs.pool_present);
+    return poolAnswer.then((a) => ('pool' in a ? { pool_present: a.pool, next: takeBack(a.pool) } : null));
+  }).catch(() => null);
   return { shown, late };
 }
 
@@ -345,9 +357,11 @@ function askPoolOf(point, radiusM, ctx) {
   const capMs = ctx.mapMs ?? ctx.extrasCapMs ?? MAP_MAX_MS;
   return overpassCapped(point, { buildingRadiusM: radiusM, want: ['pools'], serverSeconds: Math.ceil(Math.min(capMs, MAP_ATTEMPT_MS) / 1000) }, { fetch: ctx.fetch, now: ctx.now }, { capMs });
 }
+/** A late pool answer; `next`: the permits may still take a mapped pool back after it. */
+const latePart = (a) => { if (!a) return null; const { next, ...attrs } = a; return { attrs, ...(next ? { next: next.then(latePart) } : {}) }; };
 /** The two pending parts of the extras: what the page waits for, and the pool answer that comes after it (`late`: nothing waits for it). */
 const extrasParts = (x) => [{ keys: EXTRA_KEYS, part: 'extras', promise: x ? x.shown.then((attrs) => ({ attrs })).catch(() => ({ attrs: extrasUnchecked() })) : Promise.resolve(null) },
-  { keys: [], part: 'late-pool', late: true, promise: x ? x.late.then((attrs) => (attrs ? { attrs } : null)) : Promise.resolve(null) }];
+  { keys: [], part: 'late-pool', late: true, promise: x ? x.late.then(latePart) : Promise.resolve(null) }];
 
 /** The county assembler's output -> the estimator's profile (same additions as before: city, total open ground). */
 export function countyProfile(pj, now) {

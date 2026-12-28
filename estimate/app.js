@@ -8,7 +8,7 @@ import { runCountyPath, runOlderPath, sessionFetch, mergeProfile } from './count
 import { attachAddressSuggest, getPickedLocation, setPickedLocation, getPickedDifference } from './address-suggest.js';
 import { createProfile } from '../core/profile.js';
 import { unavailable as unavailableValue } from '../core/provenance.js';
-import { confidenceLabel, NOT_CHECKED } from '../core/provenance.js';
+import { confidenceLabel, NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from '../core/provenance.js';
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
@@ -177,7 +177,7 @@ const humanKeys = (t) => t.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (k) => factLabel(k
 const S = {
   run: 0, busy: false, address: '', phase: 'address', // address | confirm | candidates | unit | results
   result: null, confirmed: false, path: '', countyMatched: '', // path: 'county' | 'fallback' (which lookup produced the profile)
-  base: null, extra: {}, owner: {}, profile: null, loading: new Set(), notFound: false, serviceDown: false, hints: {},
+  base: null, extra: {}, owner: {}, profile: null, loading: new Set(), latePool: 0, notFound: false, serviceDown: false, hints: {},
   includeInvestments: false, overrides: {}, editInput: null,
   goal: 'max_net_income', maxUpfront: '', noStrangers: false, onlyKnownRules: false,
   residence: null, rulePlace: '', // "Do you live here?": 'yes' | 'no' | null (not answered or skipped: both cases are shown); the place of rules an owner with no looked-up place chose
@@ -211,6 +211,7 @@ if (spacesOn) {
       mount: document.getElementById('your-spaces'), fetch: lookupFetch,
       getAddress: () => S.address,
       isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
+      isPoolPending: () => S.latePool > 0,
       getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
       getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
     });
@@ -504,15 +505,19 @@ function follow(run, pending) {
   const parts = pending.filter((p) => p && p.promise);
   if (!parts.length) { progress.done(); return; }
   for (const p of parts) for (const k of p.keys ?? []) S.loading.add(k);
+  S.latePool = parts.filter((p) => p.late).length;
   const left = new Set(parts.filter((p) => p.part !== 'photo' && !p.late)); // the photo and a late map answer are the slowest and nothing waits for them, the progress line included
   const nextStage = () => {
     if (!left.size) { progress.done(); return; }
     progress.stage([...left].some((p) => p.part === 'buildings') ? 'buildings' : 'finishing');
   };
   nextStage();
-  for (const p of parts) {
+  const take = (p) => {
     p.promise.then((v) => v, () => null).then((v) => {
       if (run !== S.run) return;
+      if (v?.next) { S.latePool++; take({ part: p.part, late: true, promise: v.next }); } // the permits may still take a mapped pool back
+      // "could not check" was held back until every pool source had answered; the earnings view does not show it, so it is not drawn again
+      const said = p.late && --S.latePool === 0 && !v && S.page === 'property' && poolUnknown(S.profile?.attributes?.pool_present);
       const before = S.page === 'earn' ? earnShown() : null, was = S.profile?.attributes;
       if (v) S.hostEdit = false;
       if (v?.profile) S.base = v.profile;
@@ -520,7 +525,9 @@ function follow(run, pending) {
       if (v?.geometry) S.geometry = v.geometry;
       const waited = (p.keys ?? []).filter((k) => S.loading.delete(k)).length;
       left.delete(p);
-      if (v || waited) { // nothing arrived and no line was waiting for it: the page stays as it is
+      const onlyWhy = p.late && S.page === 'earn' && !hasValue(was?.pool_present) && !hasValue(v?.attrs?.pool_present); // still no pool, only a better reason: the property view says it
+      if (onlyWhy) recompute();
+      else if (v || waited || said) { // nothing arrived and no line was waiting for it: the page stays as it is
         recompute(); S.keepStatus = S.page === 'property';
         renderAuto();
         // a tick later: new outlines can make the satellite view send its own figures (lot-map.js adoptBundle), part of this same result
@@ -534,7 +541,8 @@ function follow(run, pending) {
       }
       nextStage();
     });
-  }
+  };
+  for (const p of parts) take(p);
 }
 
 /** The totals on the earnings view as the host reads them, and the options behind them; null while it shows none (the "which part is yours?" question). */
@@ -582,6 +590,7 @@ function causeOf(part, was = {}, now = {}) {
     const source = String(now.pool_present.source ?? '');
     return /OpenStreetMap/i.test(source) ? 'Pool found on the map (OpenStreetMap)' : `Pool found (${source || 'public records'})`;
   }
+  if (was.pool_present?.value === true && !hasValue(now.pool_present)) return 'City permits record later work, so the pool on the map is no longer counted';
   if (changed.includes('building_footprint_sqft')) return `Building outline loaded (${from(['building_footprint_sqft'], 'OpenStreetMap')})`;
   return `Map details loaded (${from(['transit_distance_m'], 'OpenStreetMap')})`;
 }
@@ -605,7 +614,7 @@ const autoNoteHtml = () => (S.autoNotes.length ? `<div class="callout ok">${S.au
 
 function resetSession() {
   dropNotes(); S.hostEdit = false; S.askedRun = -1; S.hostRun = -1;
-  S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.serviceDown = false; S.hints = {};
+  S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.latePool = 0; S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
   S.path = ''; S.countyMatched = ''; S.picked = null; S.pickedDiff = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
@@ -946,6 +955,8 @@ function renderResults() {
 
 /** A fact whose source did not answer. */
 const unchecked = (a) => a?.tag === 'unavailable' && a.note === NOT_CHECKED;
+/** A pool line without a value whose source gave a reason: it could not be checked, or the permits ask. */
+const poolUnknown = (a) => unchecked(a) || a?.note === NO_POOL_PERMIT;
 const hasValue = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
 /** The keys listed, in order: the fixed list, then the extras that have something, then any other owner fact. */
 function factKeys() {
@@ -1012,7 +1023,7 @@ function factRow(key) {
     labelHtml = `<label class="flabel" for="${id}"${qTitle}>${esc(label)}</label>`;
     ctl = `${approx}<input id="${id}" type="text" ${kind === 'number' ? 'inputmode="decimal" ' : ''}autocomplete="off" spellcheck="false" data-fact="${esc(key)}" data-kind="${kind}" value="${esc(shownText(key, a))}" placeholder="Add"${loading ? ' class="loading" aria-busy="true"' : ''}${est ? ` title="${esc(ESTIMATE_TIP)}"` : ''}${describe}>${kind === 'number' ? `<span class="unit"${u.label ? '' : ' aria-hidden="true"'}>${esc(u.label)}</span>` : ''}`;
   }
-  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : has && fromAssessor(a) ? `<span class="small muted">${esc(assessorNote(a))}</span>` : !has && !loading && unchecked(a) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
+  const meta = mine ? `<span class="edited">Edited by you</span><button type="button" class="linkbtn" id="undo-${safeId(key)}" data-act="undo" data-key="${esc(key)}" aria-label="Undo your change to ${esc(label)}">Undo</button>` : has && fromAssessor(a) ? `<span class="small muted">${esc(assessorNote(a))}</span>` : !has && !loading && key === 'pool_present' && (Object.values(POOL_ASKS).includes(a?.note) || (a?.note === NO_POOL_PERMIT && !S.latePool)) ? `<span class="small muted">${esc(a.note)}</span>` : !has && !loading && unchecked(a) && !(key === 'pool_present' && S.latePool) ? `<span class="small muted">${NOT_CHECKED}</span>` : '';
   return `<div class="fact${kind === 'number' ? ' num' : ''}" data-key="${esc(key)}" data-state="${mine ? 'edited' : loading ? 'loading' : has ? (est ? 'estimated' : 'value') : 'empty'}">
     ${labelHtml}<div class="fact-ctl">${ctl}</div><div class="fact-meta">${meta}</div>${hint}</div>`;
 }

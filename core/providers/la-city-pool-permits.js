@@ -10,74 +10,70 @@ export const POOL_PERMIT_TABLES = Object.freeze(['pi9x-tg5x', 'dyxf-7hc4', 'e67z
 export const SOURCE = 'City of Los Angeles building permit';
 const urlOf = (/** @type {string} */ id) => `https://data.lacity.org/resource/${id}.json`;
 const LIMIT = 200;
+/** Any type of permit whose text may name a pool (`namesPool` below decides). */
+const NAMED = ['%POOL%', '%S/P%', '%S /P%', '%S/ P%', '%S / P%', '%SWMG%', '%SWIM%'].map((x) => `upper(work_desc) like '${x}'`).join(' OR ');
 
 const DONE = /cofo (issued|corrected)|finaled/i, DEAD = /expired|revoke|refund|cancel|withdrawn|not ready|no progress/i;
 const dateOf = (/** @type {any} */ r) => (/^\d{4}-\d{2}-\d{2}/.test(String(r?.issue_date ?? '')) ? String(r.issue_date).slice(0, 10) : '');
 
-// ---- finding a pool: the description must open by naming a pool as the thing built or worked on, in one of the forms below. Any other
-// wording (a contractor's name, a plan's name, a pool mentioned in passing) matches none of them and stays unknown.
-/** One plain form of the many spellings: upper case, sizes dropped, "(N)" NEW, "(E)" EXISTING, "/" and "&" AND, other marks a full stop. @param {string} raw */
-const plain = (raw) => raw.toUpperCase().replace(/^(\s*EPLAN\b[\s.:]*)+(1\.)?/, '')
-  .replace(/\(N\)/g, ' NEW ').replace(/\(E\)|\bEXIST(ING|G)?\b\.?|\bEX\b\.?/g, ' EXISTING ').replace(/\bW\/(?!O)/g, ' WITH ')
-  .replace(/\bSWIMM?ING[\s-]*(?=POOL)/g, '').replace(/\bIN-?\s?GROUND\b/g, ' ').replace(/\bRE-(?=[A-Z])/g, 'RE').replace(/([A-Z])-(?=[A-Z])/g, '$1 ')
-  .replace(/#?\d[\d.,'"\u2019\u201d-]*/g, ' ').replace(/['"\u2019\u201d#]/g, ' ')
-  .replace(/\b(X|FT|FEET|SQ|SF|DIA|DIAM|DIAMETER|DEEP|MAX|DEPTH|IRR|IRREG|IRREGULAR(?:LY)?|SHAPED?|ATTACHED|A|AN|THE)\b\.?(?!\w)/g, ' ')
-  .replace(/\(\s*[.,;:]*\s*\)/g, ' ').replace(/[&/+]/g, ' AND ').replace(/[^A-Z,\s]+/g, ' . ').replace(/\s+/g, ' ').replace(/^[ .,]+|[ .,]+$/g, '');
-const KIND = '(?:(?:NEW|PROPOSED?|GUNITE|CONCRETE|FIBERGLASS|RESIDENTIAL|PRIVATE|LAP|INFINITY) )*';
-const PLAN = 'PER (?:LA|L|CITY|ST[A-Z]*|ENG[A-Z]*|PLN|PLANS?|DETAILS?)\\b';
-const PLACE = '(?:ON PILES|IN REAR|IN BACK|AT REAR|FOR SFD|FOR SINGLE FAMILY)\\b';
-/** What may follow the pool: the end, a mark, its plan, its parts. "POOL COVER", "POOL HOUSE", "POOL EQUIPMENT", "POOL PLAN" are other things. */
-const SPA = `${KIND}(?:SPA|JACUZZI|HOT TUB)(?= ?(?:$|[.,]|${PLAN}|${PLACE}|WITH\\b|WITHIN\\b|INSIDE\\b|AND ${KIND}(?:BAJA|WATER|AUTOMATIC|POOL COVER)\\b))`;
-const PARTS = `$|[.,]|${PLAN}|WITH\\b|AND ${SPA}|AND ${KIND}(?:BAJA|WATER|AUTOMATIC|POOL COVER)\\b`;
-const WORK = '(?:ADD|NEW|RELOCATE|RELOCATION|REPLACE|REPLASTER|RETILE|RESURFACE|CHANGE|REDUCE|RAISE|REPAIR|INSTALL)\\b';
-const VERB = '(?:REPLASTER(?:ING)?|REMODEL(?:ING)?|REPAIR|RENOVAT(?:E|ION)|RESURFAC(?:E|ING)|REFINISH|RETILE|ALTERATION|ALTER|ENLARGE|MODIFY)';
-const SAYS_POOL = [
-  // "new pool and spa", "construct pool"
-  `^(?=CONSTRUCT|BUILD|INSTALL|ADD|NEW|PROPOSE)(?:(?:CONSTRUCT|CONSTRUCTION OF|BUILD|INSTALL|ADD) )?${KIND}(?:SPA AND ${KIND})?POOL(?= ?(?:${PARTS}|${PLACE}|CONSTRUCTION\\b))`,
-  // "14 x 30 swimming pool per standard plan", "pool and spa": with no verb, nothing but the pool, its spa, its plan. "POOL: NEW SPA" is a heading
-  `^${KIND}POOL(?: AND ${KIND}(?:SPA|JACUZZI))?(?= ?(?:$|${PLAN}|${PLACE}|WITH\\b))`,
-  // "replaster (existing) pool", "remodel of existing pool and spa"; "pool remodel"
-  `^${VERB}(?: AND ${VERB})?(?: (?:OF|TO))? (?:EXISTING )?(?:SPA AND )?POOL(?= ?(?:${PARTS}|${PLACE}|AND ${WORK}|TO (?:ADD|REDUCE|REVISE|INCLUDE)\\b))`,
-  `^(?:EXISTING )?POOL (?:AND SPA )?(?:REMODEL|REPLASTER|RESURFACING|RENOVATION|REPAIR)\\b`,
-  // "add spa to (existing) pool", "add baja shelf within existing pool"
-  `^(?:ADD |INSTALL |CONSTRUCT )?${KIND}(?:SPA|JACUZZI|BAJA (?:SHELF|BENCH|STEPS?)) (?:TO|WITHIN|IN|INSIDE(?: OF)?) EXISTING POOL(?= ?(?:${PARTS}|AND ${WORK}))`,
-].map((x) => new RegExp(x));
-/** A second lock on top of the forms: said anywhere in the description, the pool may be somewhere else, later, movable, or not there. */
-const DOUBT = /\b(NO|NOT|NON|WITHOUT|NEVER|OMIT\w*|LIEU|INSTEAD|FUTURE|LATER|PHASE|PORTABLE|TEMPORARY|INFLATABLE|ABOVE[\s-]*GROUND|NEIGHBOU?R\w*|ADJOINING|PONDS?|KOI|WADING|REFLECTING|FOUNTAIN|SPA ONLY|SUPP\w*|VOID|CANCEL\w*)\b|\bW\/O\b|N['\u2019]T\b|\b(SEPARATE|OTHER|ANOTHER|DIFFERENT) (PERMIT|APPLICATION)/;
-const HARMLESS = /\bNO\.?\s*#?\s*\d+|\bNO STRUCTURAL (CHANGES?|WORK)\b/g;
+// ---- finding a pool: a closed rule. Every word of the description must be one the rule knows, and together they must be one sentence: a pool
+// is the thing built or remodelled, then perhaps its spa, its cover, its place, its plan, and nothing else. A word it does not know, or a known
+// one out of place, leaves the pool unknown. Add a word only when real descriptions use it and it cannot change what is said about the pool.
+/** Words that say nothing about whether there is a pool, wherever they stand: numbers (all read as "0"), sizes, kinds. */
+const ASIDE = new Set('0 X FT FEET SQ SF DEEP MAX DIA DIAMETER IRREGULAR IRREG IRR SHAPE SHAPED ATTACHED PRIVATE RESIDENTIAL GUNITE CONCRETE INGROUND INFINITY A THE EPLAN'.split(' '));
+const DRAWN = '(?:(?:ENGINEER|ENGINEERING|ENGINEERED|ENGR|ENG)(?: DESIGN| PLANS| PLAN| DETAILS| DETAIL)?|DETAILS|DETAIL)';
+const PLAN = `PER (?:(?:CITY OF )?(?:LOS ANGELES|LA) (?:CITY )?|CITY )?(?:APPROVED )?(?:(?:STANDARD )?(?:PLANS|PLAN|PLN)|${DRAWN})(?: (?:AND |AND PER |WITH |PER )?${DRAWN})*`;
+const SPA = '(?:SPA|JACUZZI)';
+const SENTENCE = new RegExp('^(?:(?:PROPOSED NEW|PROPOSED|NEW|(?:CONSTRUCT|BUILD|INSTALL|CONSTRUCTION OF)(?: NEW)?)'
+  + `(?: ${SPA} AND(?: NEW)?)?(?: SWIMMING)? POOL(?:(?: AND| WITH)? NEW ${SPA}|(?: AND| WITH) ${SPA})?|(?:REMODEL|REPLASTER)(?: OF)?(?: EXISTING)?(?: SWIMMING)? POOL(?:(?: AND| WITH)(?: NEW)? ${SPA})?)`
+  + `(?: (?:AND|WITH) (?:AUTOMATIC |AUTO )?POOL COVER)?(?: ON PILES)?(?: (?:AT|IN) REAR)?(?: (?:OF|FOR) (?:SFD|(?:SINGLE FAMILY )?DWELLING))?(?: ${PLAN})?(?: NOISE CONTROL INSPECTION(?: IS)? REQUIRED)?$`);
+/** Every word the rule knows; any other makes it "not a pool". */
+export const POOL_WORDS = Object.freeze([...new Set([...ASIDE, ...(SENTENCE.source.match(/[A-Z]+/g) ?? [])])]);
 
-/** Does the description say, in so many words, that a pool is built or worked on? @param {any} text */
+/** The words of a description: upper case, no punctuation, "(N)" NEW, "(E)" EXISTING, "/" and "&" AND, "STD" STANDARD. @param {any} raw */
+const wordsOf = (raw) => String(raw ?? '').toUpperCase().replace(/\s+/g, ' ')
+  .replace(/\(N\)/g, ' NEW ').replace(/\(E\)/g, ' EXISTING ').replace(/\bW ?\/ ?O(UT)?\b/g, ' WITHOUT ').replace(/\bW ?\//g, ' WITH ').replace(/\bSTD\b/g, 'STANDARD')
+  .replace(/\bPLAN NO\.? ?#? ?(?=\d)/g, 'PLAN ').replace(/\bIN[ -]GROUND\b/g, 'INGROUND').replace(/\bL\. ?A\./g, 'LA').replace(/[ .(]\d+ OF \d+[ .)]*$/, '').replace(/ENGINEER['\u2019]?S\b/g, 'ENGINEER')
+  .replace(/(\d)['"\u2018\u2019\u201d ]*X ?(?=\d)/g, '$1 X ').replace(/#( ?\d+)(BE|A)\b/g, '$1').replace(/(\d) ?\/ ?(?=\d)/g, '$1 ')
+  .replace(/[/&+]/g, ' AND ').replace(/[^A-Z0-9]+/g, ' ').replace(/\b\d+\b/g, '0').trim().split(' ');
+/** Does the description say, and say nothing but, that a pool is built or remodelled? @param {any} text */
 export function saysPool(text) {
-  const raw = String(text ?? '').toUpperCase(), t = plain(raw);
-  return !DOUBT.test(raw.replace(HARMLESS, ' ')) && !TAKEN_AWAY.test(raw) && SAYS_POOL.some((x) => x.test(t));
+  const words = wordsOf(text);
+  return words.every((w) => POOL_WORDS.includes(w)) && SENTENCE.test(words.filter((w) => !ASIDE.has(w)).join(' '));
 }
 /** A finished permit to build or remodel a pool at a house. @param {any} r */
 const showsPool = (r) => r?.permit_type === 'Swimming-Pool/Spa' && r.permit_sub_type === '1 or 2 Family Dwelling' && DONE.test(String(r.status_desc ?? '')) && Boolean(dateOf(r)) && saysPool(r.work_desc);
 
 // ---- cancelling a pool: broad on purpose. A pool wrongly left unknown is only a question to the owner.
-const TAKEN_AWAY = /FILL(ED|ING|S)?\b|\bDEMO|\bREMOV|\bCONVER[TS]|\bDE-?COMMISSION|\bCAP(S|PED|PING)?\b|\bABANDON|\bELIMINAT|\bDELET|\bDISMANTL|\bDESTROY|\bBUR(Y|IED)\b|\bCLOS(E|ED|URE)\b|\bREPLAC\w*\s+(THE\s+)?(\(E\)\s*|EXIST\w*\s+)?(SWIMMING\s+)?POOL\s+(WITH|BY)\b|\b(IN)?TO\s+(AN?\s+)?(NEW\s+)?(\(N\)\s*)?(SPA|JACUZZI|POND|PATIO|DECK|PLANTER|GARDEN|YARD|LAWN)\b/i;
+/** The permit is about a pool, or its type or text names one ("POOL", "S/P", "SWMG", "SWIMMING"). @param {any} r */
+const namesPool = (r) => /pool|\bs\s*\/\s*p\b|swmg|swim/i.test(`${r?.permit_type ?? ''} ${r?.work_desc ?? ''}`);
 const OUTBUILDING = /garage|carport|\bshed\b|patio|gazebo|trellis|pergola|cabana|accessory|\badu\b/i;
 const MORE_THAN_THAT = /\bs\.?\s?f\.?\s?[drh]\b|dwelling|residen|house|home|duplex|triplex|famil|apartment|\bunits?\b|building|bldg|structure|stor(y|ies)|clear|entire|\ball\b|\blot\b|\bsite\b|\bmain\b/i;
 /** Clearly nothing but a garage, a shed, a guest house or the like. @param {string} t */
 const onlyOutbuilding = (t) => OUTBUILDING.test(t) && !MORE_THAN_THAT.test(t.replace(/accessory\s+(dwelling|living)(\s+units?)?|accessory\s+(structure|building|bldg)/gi, ' '));
 
-/** A live permit after which the pool may be gone. In doubt, it counts. @param {any} r */
+/** A live permit after which the pool may be gone: any that names a pool and does not itself show one, a demolition, a new building. In doubt, it counts. @param {any} r */
 function mayRemovePool(r) {
-  const t = String(r?.work_desc ?? '');
-  if (DEAD.test(String(r?.status_desc ?? ''))) return false;
-  if (/pool/i.test(t) && TAKEN_AWAY.test(t)) return true;
-  return ['Bldg-Demolition', 'Bldg-New'].includes(r?.permit_type) && !onlyOutbuilding(t);
+  if (DEAD.test(String(r?.status_desc ?? '')) || showsPool(r)) return false;
+  return namesPool(r) || (['Bldg-Demolition', 'Bldg-New'].includes(r?.permit_type) && !onlyOutbuilding(String(r?.work_desc ?? '')));
 }
+const cancelDay = (/** @type {any} */ r) => dateOf(r) || '9999';
 
 /** The newest pool permit that no later (or same-day) permit may have undone, or null. @param {any[]} rows */
 export function poolPermitOf(rows) {
-  const gone = rows.filter(mayRemovePool).map((r) => dateOf(r) || '9999').sort().pop() ?? '';
+  const gone = rows.filter(mayRemovePool).map(cancelDay).sort().pop() ?? '';
   return rows.filter((r) => showsPool(r) && dateOf(r) > gone).sort((a, b) => (dateOf(a) < dateOf(b) ? 1 : -1))[0] ?? null;
+}
+/** When no permit shows a pool, what the permits do say: later work on a pool, a later demolition or new building, only a dead permit that names a
+ *  pool, or (undefined) nothing about one. @param {any[]} rows @returns {'pool-work'|'building'|'named'|undefined} */
+function saidOf(rows) {
+  const off = rows.filter(mayRemovePool);
+  return off.some(namesPool) ? 'pool-work' : off.length ? 'building' : rows.some(namesPool) ? 'named' : undefined;
 }
 
 /**
  * @param {{apn?:any}} p the parcel number @param {any} deps {fetch, now, timeoutMs}
- * @returns {Promise<{ok:true, pool:any}|{ok:false, reason:string, code:string}>} `pool`: a sourced `true`, or null when no permit shows one.
+ * @returns {Promise<{ok:true, pool:any, said?:string}|{ok:false, reason:string, code:string, said?:string}>} `pool`: a sourced `true`, or null when no permit shows one (`said`: see saidOf).
  *   A table that does not answer ends the search unanswered: a removal could be in it.
  */
 export async function poolFromPermits(p, deps) {
@@ -86,9 +82,9 @@ export async function poolFromPermits(p, deps) {
   /** @type {any[]} */ const rows = [];
   for (const id of POOL_PERMIT_TABLES) {
     const r = await callJson(`${urlOf(id)}?` + qs({ $select: 'permit_nbr,issue_date,status_desc,permit_type,permit_sub_type,work_desc',
-      $where: `apn='${apn}' AND (permit_type in('Swimming-Pool/Spa','Bldg-Demolition','Bldg-New') OR upper(work_desc) like '%POOL%')`, $limit: String(LIMIT) }), deps);
-    if (!r.ok) return fail(r.reason, r.code);
-    if (!Array.isArray(r.json) || r.json.length >= LIMIT) return fail('malformed or cut-off response', 'malformed_json');
+      $where: `apn='${apn}' AND (permit_type in('Swimming-Pool/Spa','Bldg-Demolition','Bldg-New') OR ${NAMED})`, $limit: String(LIMIT) }), deps);
+    const bad = !r.ok ? fail(r.reason, r.code) : !Array.isArray(r.json) || r.json.length >= LIMIT ? fail('malformed or cut-off response', 'malformed_json') : null;
+    if (bad) return { ...bad, said: saidOf(rows) }; // what a newer table already said still holds
     rows.push(...r.json);
     const hit = poolPermitOf(rows);
     if (hit) {
@@ -96,5 +92,6 @@ export async function poolFromPermits(p, deps) {
         method: `finished swimming-pool permit ${String(hit.permit_nbr ?? '')} on this parcel`.replace('  ', ' '), note: 'From the city permit records (LADBS); change it if the pool is gone.' }) };
     }
   }
-  return { ok: true, pool: null };
+  const said = saidOf(rows);
+  return { ok: true, pool: null, ...(said ? { said } : {}) };
 }

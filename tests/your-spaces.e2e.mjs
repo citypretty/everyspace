@@ -7,6 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './support/browser.mjs';
+import { POOL_ASKS } from '../core/provenance.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SHOTS = process.env.SPACES_SHOTS ?? null;
@@ -152,6 +153,12 @@ await scenario('a map that did not answer is said for the pool and the bus stop,
   await page.click('#ys-has-pool');
   assert.equal(await page.locator('#ys-pool-unchecked').count(), 0);
 }, undefined, { change: { pool_present: silent, transit_distance_m: silent } });
+await scenario('later work on the pool in the city permits: the page asks, and one tap answers either way', async (page) => {
+  await open(page, FX.house.address);
+  assert.equal(await text(page, '#ys-pool-ask'), POOL_ASKS['pool-work']); assert.match(await text(page, '.fact[data-key="pool_present"]'), /is it still there\?/);
+  assert.equal(await page.locator('[data-space="pool"]').count(), 0);
+  await page.click('#ys-yes-pool'); await page.waitForSelector('[data-space="pool"]'); assert.equal(await page.locator('#ys-pool-ask').count(), 0);
+}, undefined, { change: { pool_present: { ...gone, source: 'test', note: POOL_ASKS['pool-work'] } } });
 await scenario('an assumption is tagged beside its number and one tap settles it', async (page) => {
   await open(page, FX.house.address);
   await page.waitForSelector('#ys-unconfirmed');

@@ -39,8 +39,8 @@ export function labelPoint(ring) {
   return best;
 }
 
-/** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean}} o isLoading: the property record is still arriving */
-export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false }) {
+/** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean}} o isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
+export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false }) {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
   let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null;
 
@@ -184,7 +184,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
     const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers });
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
-    const now = JSON.stringify([key, r, early, [...open]]);
+    const now = JSON.stringify([key, r, early, isPoolPending(), [...open]]);
     if (!force && now === sig && !mount.hidden) return;
     sig = now; last = r;
     const F = r.facts, focus = mount.contains(document.activeElement) ? document.activeElement.id : null;
@@ -204,7 +204,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       return;
     }
     const more = F.condo || F.land ? '' : `<p class="small" style="margin-top:14px" id="ys-also">Something missing or wrong? Tap to change it.</p><div class="ys-chips" role="group" aria-labelledby="ys-also">
-      ${[['garage', 'Garage', F.garage], ['driveway', 'Driveway', F.driveway], ['pool', 'Pool', F.pool], ['basement', 'Basement', answers.basement], ['attic', 'Attic', answers.attic]].map(([k, t, on]) => chip(`ys-has-${k}`, `${k}:${!on}`, on, t)).join('')}${F.kindKnown && answers.isHome !== true ? '' : chip('ys-is-home', 'isHome:false', true, 'It is a home')}</div>${F.poolUnchecked ? '<p class="small muted" id="ys-pool-unchecked" style="margin-top:6px">Could not check the map for a pool.</p>' : ''}`;
+      ${[['garage', 'Garage', F.garage], ['driveway', 'Driveway', F.driveway], ['pool', 'Pool', F.pool], ['basement', 'Basement', answers.basement], ['attic', 'Attic', answers.attic]].map(([k, t, on]) => chip(`ys-has-${k}`, `${k}:${!on}`, on, t)).join('')}${F.kindKnown && answers.isHome !== true ? '' : chip('ys-is-home', 'isHome:false', true, 'It is a home')}</div>${F.poolUnchecked && !isPoolPending() ? `<p class="small muted" id="ys-pool-unchecked" style="margin-top:6px">${esc(F.poolNote)}.</p>` : ''}${F.poolAsk ? `<p class="small" id="ys-pool-ask" style="margin-top:6px">${esc(F.poolAsk)}</p><div class="ys-chips" role="group" aria-labelledby="ys-pool-ask">${chip('ys-yes-pool', 'pool:true', false, 'Yes, I have this')}${chip('ys-no-pool', 'pool:false', false, 'I do not')}</div>` : ''}`;
     const W = r.withAdditions;
     mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>
         <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>

@@ -57,6 +57,9 @@ export function unavailable(reason, source = 'unknown') {
 
 /** The note of a fact whose source did not answer, so the page can say so instead of leaving it out. */
 export const NOT_CHECKED = 'Could not check';
+/** Why a pool is not known, when the city permits say something about it: shown as they stand. The two in POOL_ASKS put the question to the owner. */
+export const NO_POOL_PERMIT = 'No pool permit on record; could not check the map';
+export const POOL_ASKS = Object.freeze({ 'pool-work': 'City permits record later work on the pool — is it still there?', building: 'City permits record a later demolition or new building — is the pool still there?' });
 
 /**
  * A value typed or confirmed by the owner. Always confidence 1.

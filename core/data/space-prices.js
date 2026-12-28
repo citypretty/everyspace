@@ -89,7 +89,50 @@ export const ADU_LAW = Object.freeze({ text: 'California law: a city must allow 
 const TOT = { generalFundDollars: 33347000, generalFundRate: 0.13, nights: 734650 };
 /** Average price of a booked short-term rental night: the city's General Fund share of the short-term rental tax, divided by that share's rate and by the nights booked. The two years before, worked out the same way: $354 and $347. */
 export const LA_CITY_NIGHT = Math.round(TOT.generalFundDollars / TOT.generalFundRate / TOT.nights);
-const PARK_FEES = { text: 'County of Los Angeles Parks and Recreation, fee schedule from 1 August 2025', url: 'https://parks.lacounty.gov/fees' };
+/**
+ * What public agencies charge to reserve a park area or rent a public pool: comparisons for a backyard or a home pool, never their income.
+ * A row is used only with its page, the fee line as printed there and the year it is for. per: rows are ranged together only with the same one.
+ * @typedef {{space:'yard'|'pool', region:'LA'|'Orange', agency:string, low:number, high:number, per:string, what:string, dated:string, read:string, url:string, quote:string}} FacilityFee
+ */
+const LAC = 'County of Los Angeles Parks and Recreation', TEMPLE = 'City of Temple City', READ = '28 December 2026';
+const LAC_SCHEDULE = 'https://parks.lacounty.gov/wp-content/uploads/2020/02/DPRFeeScheduleEffectiveAug.1.2025_Sharing.pdf';
+const TEMPLE_SCHEDULE = 'https://www.templecityca.gov/DocumentCenter/View/24697/Adopted-Master-Fee-and-Fines-Schedule_Exhibit-A-List-of-Fees-FY2526';
+/** @type {ReadonlyArray<FacilityFee>} */
+export const FACILITY_FEES = Object.freeze([
+  { space: 'yard', region: 'LA', agency: LAC, low: 80, high: 128, per: 'per reservation or day', what: 'small picnic area up to 50 people, $80 individuals to $128 commercial, per reservation', dated: 'effective 1 August 2025', read: READ, url: LAC_SCHEDULE, quote: 'Small Picnic Area (up to 50 people) $0 $60 $80 $128' },
+  { space: 'yard', region: 'LA', agency: LAC, low: 100, high: 147, per: 'per reservation or day', what: 'special event on a non-playing field, $100 individuals to $147 commercial per 1/4 acre per day', dated: 'effective 1 August 2025', read: READ, url: LAC_SCHEDULE, quote: 'Special Event, Non-playing Field Areas per 1/4 acre, per day | $0 | $75 per 1/4 acre, per day | $100 per 1/4 acre, per day | $147 per 1/4 acre, per day' },
+  { space: 'yard', region: 'LA', agency: TEMPLE, low: 85, high: 85, per: 'per reservation or day', what: 'small picnic shelter, $85 per day, deposit extra', dated: 'FY 2025-26', read: READ, url: TEMPLE_SCHEDULE, quote: 'PRF-18 Picnic shelter, small or 1/2 of large shelter $85 per day $83 per day $2 $100' },
+  { space: 'yard', region: 'LA', agency: TEMPLE, low: 142, high: 142, per: 'per reservation or day', what: 'large picnic shelter, $142 per day, deposit extra', dated: 'FY 2025-26', read: READ, url: TEMPLE_SCHEDULE, quote: 'PRF-19 Picnic shelter, large $142 per day $138 per day $4 $100' },
+  { space: 'yard', region: 'Orange', agency: 'City of Irvine', low: 44, high: 71, per: 'an hour', what: 'park picnic shelter up to 75 people, $44 to $71 an hour (a $13 resident rate is left out), deposit extra', dated: '2026', read: READ, url: 'https://www.cityofirvine.gov/sites/default/files/legacy-documents/2026-cs-facility-rental-fees-11x8.5in-flier-all-1.pdf', quote: 'Picnic Shelter 1-4 75 $200 $13 $60 $44 $66 $58 $71' },
+  { space: 'pool', region: 'LA', agency: LAC, low: 210, high: 210, per: 'an hour', what: 'group rental of a whole public pool, $210 an hour plus staff time and utilities', dated: 'effective 1 August 2025', read: READ, url: 'https://parks.lacounty.gov/fees/', quote: 'Individuals: $210/hour/pool plus costs for staff time and utilities' },
+  { space: 'pool', region: 'LA', agency: 'City of San Gabriel', low: 100, high: 100, per: 'an hour', what: 'private pool rental, $100 an hour, 2-hour minimum, lifeguard and deposit extra', dated: 'FY 2025-26', read: READ, url: 'https://www.sangabrielcity.com/DocumentCenter/View/23906/FEE-SCHEDULE-FY25-26', quote: 'POOL RENTAL (2 hour minimum) Private (per hour) $100' },
+]);
+const usable = (/** @type {FacilityFee} */ r) => /^https:\/\//.test(r.url ?? '') && Boolean(r.quote?.trim()) && /\b20\d\d\b/.test(r.dated ?? '') && r.low > 0 && r.high >= r.low;
+/**
+ * One sentence for a space in a county, from the usable rows only; null when there is none. Each unit keeps its own range.
+ * @param {'yard'|'pool'} space @param {'LA'|'Orange'} region @param {ReadonlyArray<FacilityFee>} [rows]
+ */
+export function facilityComparison(space, region, rows = FACILITY_FEES) {
+  const use = rows.filter((r) => r.space === space && r.region === region && usable(r));
+  if (!use.length) return null;
+  const parts = [...new Set(use.map((r) => r.per))].map((per) => {
+    const of = use.filter((r) => r.per === per), low = Math.min(...of.map((r) => r.low)), high = Math.max(...of.map((r) => r.high));
+    const agencies = new Set(of.map((r) => r.agency)).size;
+    // calendar years named by the rows: "FY 2025-26" runs into 2026
+    const years = of.flatMap((r) => [...r.dated.matchAll(/\b(20\d\d)(?:-(\d\d))?\b/g)].flatMap((m) => [Number(m[1]), ...(m[2] ? [Number(`20${m[2]}`)] : [])]));
+    const a = Math.min(...years), b = Math.max(...years);
+    return { low, high, per, text: `${low === high ? `$${low}` : `$${low} to $${high}`} ${per} (${agencies} public ${agencies === 1 ? 'agency' : 'agencies'}, ${a === b ? a : `${a}-${String(b).slice(2)}`})` };
+  });
+  const where = region === 'LA' ? 'Los Angeles County' : 'Orange County', fees = parts.map((p) => p.text).join(' and ');
+  const what = space === 'yard'
+    ? `For comparison: to reserve an outdoor area, public parks in ${where} charge ${fees} — a public-facility price, not what a backyard earns`
+    : `For comparison: public pools in ${where} rent for ${fees}, staff costs not all included — a public-facility price, not what a pool earns`;
+  const sources = [...new Set(use.map((r) => r.url))].map((url) => {
+    const of = use.filter((r) => r.url === url);
+    return { text: `${of[0].agency}, ${of[0].dated}, read ${of[0].read}: ${of.map((r) => r.what).join('; ')}`, url };
+  });
+  return { low: parts[0].low, high: parts[0].high, per: parts[0].per, what, sentence: true, sources };
+}
 /** City of Long Beach Level 2 rates as posted: lowest non-peak and highest peak, dollars per kWh, before the 15% surcharge every driver pays. */
 const LB_EV = { nonPeak: 0.2404, peak: 0.3450, surcharge: 0.15 };
 const lbEv = (/** @type {number} */ rate) => Math.round(rate * (1 + LB_EV.surcharge) * 100) / 100;
@@ -107,12 +150,13 @@ export const BENCHMARKS = Object.freeze({
   nightLaArea: hotel(199, 'the Los Angeles area'),
   nightSantaMonica: hotel(283, 'Santa Monica'),
   office: { low: 300, high: 440, per: 'a month per 100 sq ft', what: 'What federal agencies pay for offices in Los Angeles County, services included. A room at home may bring less', sources: [{ text: 'US General Services Administration lease inventory, November 2026: middle half of 101 office leases in Los Angeles County, $35.76 to $52.31 per sq ft a year', url: 'https://www.gsa.gov/real-estate/leasing' }] },
-  events: { low: 80, high: 128, per: 'a booking', what: 'What Los Angeles County parks charge for a picnic area for up to 50 people', sources: [PARK_FEES] },
+  events: facilityComparison('yard', 'LA'),
+  eventsOrange: facilityComparison('yard', 'Orange'),
   garden: { low: 60, high: 200, per: 'a year for one plot', what: 'What Santa Monica, South Pasadena and Torrance charge for a community garden plot', sources: [
     { text: 'City of Santa Monica, 2026-27: $100 under 150 sq ft, $150 up to 249 sq ft, $200 above', url: 'https://www.santamonica.gov/process-explainers/how-to-renew-your-community-garden-permit' },
     { text: 'City of South Pasadena, 2024: $120 a year', url: 'https://southpasadenaca.gov/files/assets/public/v/1/community-services/documents/administration/south-pasadena-community-garden-gardeners-agreement-march-2024.pdf' },
     { text: 'City of Torrance, read 27 December 2026: $120 for two years', url: 'https://www.torranceca.gov/Our-Community/Community-Gardens' }] },
-  pool: { low: 210, high: 210, per: 'an hour', what: 'What Los Angeles County charges a group for a whole public pool, before staff and utilities. Not a home pool price', sources: [PARK_FEES] },
+  pool: facilityComparison('pool', 'LA'),
   // boats only: no city or county price for storing an RV was found in Los Angeles County
   boatStorage: { low: 123, high: 123, per: 'a month', what: 'City of Long Beach lot, boat plus trailer up to 25 ft, 2026 rate, a public facility\'s charge. What a home space earns is not known', sources: [
     { text: 'City of Long Beach, Alamitos Bay Slip & Storage Rates 2026: dry boat storage, $123.00 a month up to 25 ft', url: 'https://longbeach.gov/globalassets/park/media-library/documents/marine/forms-and-permits/marina-forms/abm_rate_flyer_2026' },

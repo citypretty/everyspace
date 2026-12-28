@@ -7,7 +7,7 @@ import { fieldsFromParcel } from '../providers/la-assessor.js';
 import { ownChoiceForScope } from '../handoff-summary.js';
 import { ownerConfirmed, NOT_CHECKED } from '../provenance.js';
 import { zipRents } from '../providers/hud-safmr.js';
-import { BENCHMARKS, HOME_SHARING, LA_CITY_NIGHT } from '../data/space-prices.js';
+import { BENCHMARKS, HOME_SHARING, LA_CITY_NIGHT, FACILITY_FEES, facilityComparison } from '../data/space-prices.js';
 import { laCityFacts } from '../providers/la-city-property.js';
 import { lotLayout } from '../space-layout.js';
 import { pointInPolygon, centroid, localProjection } from '../geometry.js';
@@ -52,7 +52,7 @@ test('a published figure that is not a rent is shown as what it is and never ent
   assert.equal(LA_CITY_NIGHT, 349, 'the city budget counts 13 of the 14 points of the tax');
   assert.match(BENCHMARKS.nightLaCity.sources[0].text, /13 of the 14 points/);
   const r = run('house', { pool: true }), u = (s, id) => by(r, s).uses.find((x) => x.id === id);
-  assert.deepEqual([u('rooms', 'nightly').bench.low, u('rooms', 'office').bench.high, u('yard', 'events').bench.low, u('yard', 'garden').bench.high, u('pool', 'hourly').bench.low], [349, 440, 80, 200, 210]);
+  assert.deepEqual([u('rooms', 'nightly').bench.low, u('rooms', 'office').bench.high, u('yard', 'events').bench.low, u('yard', 'garden').bench.high, u('pool', 'hourly').bench.low], [349, 440, 80, 200, 100]);
   for (const s of r.spaces) for (const x of s.uses) if (x.bench || x.barred) assert.deepEqual([x.monthly, x.low, x.high], [null, null, null]);
   assert.equal(run('house', { pool: true, use: { rooms: 'nightly', yard: 'events' } }).best.total, r.best.picks.garage.monthly, 'choosing one adds nothing');
   assert.equal(by(run('house', {}), 'home').uses.find((x) => x.id === 'mid').bench, null, 'no furnished premium is made up');
@@ -590,4 +590,40 @@ test('answers belong to one property: never to an empty key, never to the next a
   assert.equal(propertyKey(p, { address: '2 Example St, Los Angeles', parcel: '0000000001' }).kept, false, 'another address');
   for (const none of [{}, { address: '' }, { address: '  , ', parcel: '' }]) assert.equal(propertyKey(null, none), null);
   assert.equal(propertyKey(null, { address: '1 Example St' }).kept, false);
+});
+
+const BEFORE = {
+  backyard: [3231, 3231, 3231, 8723, 'Not included: backyard — price not available yet'],
+  pool: [3770, 3670, 3890, 5700, 'Not included: pool — price not available yet'],
+  both: [3231, 3231, 3231, 8723, 'Not included: backyard, pool — price not available yet'],
+};
+test('backyard and pool: public prices in one sentence with their units, and totals are what they were before', () => {
+  const lines = (r) => Object.fromEntries(r.spaces.filter((s) => s.id === 'yard' || s.id === 'pool').map((s) => [s.id, s.uses.find((u) => u.id === 'events' || u.id === 'hourly').bench?.what ?? null]));
+  assert.deepEqual(lines(run('house', { pool: true })), {
+    yard: 'For comparison: to reserve an outdoor area, public parks in Los Angeles County charge $80 to $147 per reservation or day (2 public agencies, 2025-26) — a public-facility price, not what a backyard earns',
+    pool: 'For comparison: public pools in Los Angeles County rent for $100 to $210 an hour (2 public agencies, 2025-26), staff costs not all included — a public-facility price, not what a pool earns',
+  });
+  // total, low, high, with additions, left out: recorded from d5892db
+  for (const [k, answers, ...was] of [
+    ['house', {}, ...BEFORE.backyard], ['duplexGarage', { pool: true }, ...BEFORE.pool], ['house', { pool: true }, ...BEFORE.both],
+  ]) {
+    const r = run(k, answers);
+    assert.deepEqual([r.best.total, r.best.low, r.best.high, r.withAdditions.total, notIncluded(r.best.unpriced)], was, k);
+  }
+});
+
+test('Orange County never shows Los Angeles figures, and the reverse', () => {
+  const orange = run('house', { ...HOME, pool: true }, { jurisdiction: { value: { city: 'Irvine', state: 'CA', countyFips: '06059' }, tag: 'measured' } });
+  const bench = (r, id, u) => by(r, id).uses.find((x) => x.id === u).bench;
+  assert.equal(bench(orange, 'yard', 'events').what, 'For comparison: to reserve an outdoor area, public parks in Orange County charge $44 to $71 an hour (1 public agency, 2026) — a public-facility price, not what a backyard earns');
+  assert.equal(bench(orange, 'pool', 'hourly'), null);
+  assert.doesNotMatch(JSON.stringify(orange.spaces), /lacounty|templecity|sangabriel/);
+  assert.doesNotMatch(JSON.stringify(run('house', { pool: true }).spaces), /irvine|Orange County/i);
+});
+
+test('a public fee with no page, no quoted line or no year cannot be shown; units are not mixed', () => {
+  const row = FACILITY_FEES[0];
+  for (const bad of [{ url: '' }, { quote: ' ' }, { dated: 'undated page' }]) assert.equal(facilityComparison('yard', 'LA', [{ ...row, ...bad }]), null, JSON.stringify(bad));
+  const mixed = facilityComparison('yard', 'LA', [row, { ...row, low: 500, high: 500, per: 'an hour' }, { ...row, low: 1, dated: 'undated page' }]);
+  assert.match(mixed.what, /\$80 to \$128 per reservation or day \(1 public agency, 2025\) and \$500 an hour \(1 public agency, 2025\)/);
 });

@@ -56,7 +56,11 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
   assert.match(await text(page, '[data-space="rooms"]'), /2 spare bedrooms \$2,666/);
   assert.match(await text(page, '[data-space="garage"]'), /\$565/);
-  assert.match(await text(page, '[data-space="yard"]'), /Small events: \$80 to \$128 a booking.*Los Angeles County parks charge.*Not in the total/);
+  assert.match(await text(page, '[data-space="yard"]'), /Backyard.*Price not available yet.*Small events\. For comparison: to reserve an outdoor area, public parks in Los Angeles County charge \$80 to \$147 per reservation or day \(2 public agencies, 2025-26\) — a public-facility price, not what a backyard earns\./);
+  await page.click('#ys-has-pool');
+  assert.match(await text(page, '[data-space="pool"]'), /Price not available yet.*For comparison: public pools in Los Angeles County rent for \$100 to \$210 an hour \(2 public agencies, 2025-26\)/);
+  assert.match(await text(page, '#ys-left-out'), /backyard, pool/);
+  await page.click('#ys-has-pool');
   assert.match(await text(page, '[data-space="yard"]'), /Garden plot: \$60 to \$200 a year/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="nightly"]'), /\$349 a night.*average.*home you live in.*up to 120 nights a year, or more with an Extended.*Not in the total/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="office"]'), /\$300 to \$440 a month per 100 sq ft/);

@@ -10,6 +10,8 @@ import { stripUnit, unitsMatch } from './parcel.js';
 
 /** How far the record found may be from where the place was saved. Further away it is another property's. */
 export const NEAR_M = 30;
+/** A place without a marker has no record of an address edit, so its saved values can be kept only when the record is at the very spot it was saved. */
+export const SAME_SPOT_M = 5;
 
 /** @param {any} p @returns {{lat:number, lng:number}|null} */
 const point = (p) => (Number.isFinite(p?.lat) && Number.isFinite(p?.lng) ? { lat: p.lat, lng: p.lng } : null);
@@ -154,12 +156,33 @@ function inWords(diff, before, after) {
 }
 
 /**
- * The saved row with only the host's answer noted (MARKER_FIELDS), every saved value as it was. Null after a change of address: those values are
- * the earlier address's. The part they had already said is no new answer, so nothing at all is written over it, its count of homes included.
- * @param {{address:string|null, about:any, ideas:any[]}} before @param {any} about the marked `about` the check would save
+ * Whether "Keep my saved values" can be offered, and what is said about it. It cannot when the saved values may not be this home's: after a change
+ * of address; for one home, when they were not saved for one and the record is not one home's own; and for a place without a marker, when the
+ * record is not at the spot where it was saved.
+ * @param {{address:string|null, about:any}} before @param {{address?:string|null, about:any, source:string|null}} found as for recheckPlan
+ * @returns {{ok:boolean, note:string, earlier:string|null}} `note`: what keeping does, or why it is not offered; `earlier`: one more line to show
  */
-function keepRow(before, about) {
-  if (before.about?.addressChanged === true) return null;
+export function keepOffer(before, found) {
+  const no = (/** @type {string} */ note) => ({ ok: false, note, earlier: null }), unmarked = !before.about?.scope;
+  if (before.about?.addressChanged === true) return no('The address was changed after these values were saved. They belong to the earlier address, so they cannot be kept for this one.');
+  if (found.about?.scope === 'unit' && partSaid(before.about)?.scope !== 'unit' && found.source !== 'record') return no('The saved values may be the whole lot’s, so they cannot be kept for one home on it.');
+  if (unmarked) {
+    const was = point(before.about), is = point(found.about);
+    if (!was || !is || distanceM(was, is) > SAME_SPOT_M) return no('The record found is not at the exact spot where this place was saved. The saved values may be an earlier address’s, so they cannot be kept for this one.');
+  }
+  return { ok: true, earlier: unmarked ? 'If you changed the address since saving, these are the earlier address’s.' : null,
+    note: (found.address ?? before.address) !== before.address ? 'Keeps your saved values; the unit you just chose is not saved.'
+      : '“Keep my saved values” only notes which part of the lot is yours. Every other value stays as you saved it.' };
+}
+
+/**
+ * The saved row with only the host's answer noted (MARKER_FIELDS), every saved value as it was; null when that cannot be offered (keepOffer).
+ * The part they had already said is no new answer, so nothing at all is written over it, its count of homes included.
+ * @param {{address:string|null, about:any, ideas:any[]}} before @param {any} about the marked `about` the check would save
+ * @param {{address?:string|null, about:any, source:string|null}} found
+ */
+function keepRow(before, about, found) {
+  if (!keepOffer(before, found).ok) return null;
   if (partSaid(before.about)?.scope === about?.scope) return before;
   return { ...before, about: { ...before.about, ...Object.fromEntries(Object.entries(about ?? {}).filter(([k]) => MARKER_FIELDS.includes(k))) } };
 }
@@ -167,7 +190,7 @@ function keepRow(before, about) {
 /**
  * The complete row the check would save (`after`), and every difference from the saved one in words (`changes`). Nothing else says what changes:
  * no changes means only MARKER_FIELDS are added, and any change is written only once the host has confirmed the list. `keep` is the row written
- * instead when they keep their saved values; null when that cannot be offered.
+ * instead when they keep their saved values; null when that cannot be offered (keepOffer says why).
  * Whatever the lookup found takes the saved value's place in that row, also at the same address, so that a difference is listed and never dropped;
  * an idea without a figure now stays by name. Only a lookup that says nothing of the home leaves the saved values as they are. At the same address
  * and part, a count of homes this record does not give takes nothing away.
@@ -191,7 +214,7 @@ export function recheckPlan(before, found) {
       return figure(x) === null ? x : without(x, FIGURE);
     }), ...found.ideas.filter((x) => !had.has(x.key))];
   }
-  return { after, keep: keepRow(before, after.about), changes: inWords(rowDiff(before, after), before, after) };
+  return { after, keep: keepRow(before, after.about, found), changes: inWords(rowDiff(before, after), before, after) };
 }
 
 /** Both stores (place id -> about, place id -> ideas) with this place's row put in exactly as it is, and every other place's untouched.

@@ -2084,7 +2084,7 @@ function mountAdd(root, { pending = null, onCancel = null, recheck = null } = {}
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : recheck ? { address: fullAddress(recheck) } : null,
-    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), changes: (result) => { const { changes, keep } = recheckPlanFor(recheck, result); recheck.listed = JSON.stringify(changes); return { changes, canKeep: keep !== null }; } } : null,
+    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), changes: (result) => { const { before, found } = recheckRows(recheck, result), { changes } = m.recheck.recheckPlan(before, found); recheck.listed = JSON.stringify(changes); return { changes, keep: m.recheck.keepOffer(before, found) }; } } : null,
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
     onDone: (result, { keep = false } = {}) => (recheck ? saveRecheck(recheck, result, keep) : saveProperty(result, pending)),
     ...(onCancel ? { onCancel } : {}),
@@ -2125,13 +2125,14 @@ function partDialog(place, title = 'Which part is yours?') {
 }
 const ideasOf = (placeId) => { const x = readIdeas()[placeId]; return Array.isArray(x) ? x : []; };
 const keptWith = (placeId) => JSON.stringify([readAbout()[placeId] ?? null, readIdeas()[placeId] ?? []]);
-/** The row the check would save and what differs from the saved one. The address is the host's own text: only a unit they picked or typed just now
+/** The saved row and what the check found, as core/recheck.js compares them. The address is the host's own text: only a unit they picked or typed just now
  *  goes into it, or two units of one building would look the same. @param row {id, address} */
-function recheckPlanFor(row, result) {
+function recheckRows(row, result) {
   const named = result.unit && row.address ? ADD.mods.scan.addressWithUnit(row.address, result.unit) : row.address;
-  return ADD.mods.recheck.recheckPlan({ address: row.address, about: readAbout()[row.id] ?? null, ideas: ideasOf(row.id) },
-    { address: named === row.address ? row.address : clean(named, 200), about: aboutToKeep(result.about), ideas: scanIdeas(result), source: result.source });
+  return { before: { address: row.address, about: readAbout()[row.id] ?? null, ideas: ideasOf(row.id) },
+    found: { address: named === row.address ? row.address : clean(named, 200), about: aboutToKeep(result.about), ideas: scanIdeas(result), source: result.source } };
 }
+function recheckPlanFor(row, result) { const { before, found } = recheckRows(row, result); return ADD.mods.recheck.recheckPlan(before, found); }
 /** Both of this browser's stores with this place's row in them, or neither. */
 function storeRow(placeId, row) {
   const keys = [ABOUT_KEY, IDEAS_KEY], next = ADD.mods.recheck.putRow({ about: readAbout(), ideas: readIdeas() }, placeId, row);

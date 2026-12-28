@@ -488,15 +488,15 @@ export function mountAddProperty(root, deps) {
   }
   /** Every saved value that saving would add, replace or remove is listed first (core/recheck.js), and none is written until the host says so. */
   function confirmRecheck() {
-    const { changes, canKeep } = deps.recheck.changes(collect());
+    const { changes, keep } = deps.recheck.changes(collect());
     if (!changes.length) { saveRecheck(); return; }
     const head = heading('This check found other values');
     show(whereLine(), head, h('p', { class: 'ap-muted' }, 'This is what was saved with this place and what “Use these values” would save instead. Your spaces, sites and bookings stay as they are.'),
       h('ul', { 'data-ap': 'recheck-changes' }, changes.map((x) => h('li', {}, clean(x.text, 600)))),
-      h('p', { class: 'ap-muted', 'data-ap': 'recheck-keep-note' }, canKeep ? '“Keep my saved values” only notes which part of the lot is yours. Every other value stays as you saved it.'
-        : 'The address was changed after these values were saved. They belong to the earlier address, so they cannot be kept for this one.'),
+      h('p', { class: 'ap-muted', 'data-ap': 'recheck-keep-note', id: `${id}-keep-note` }, keep.note),
+      keep.earlier ? h('p', { class: 'ap-muted', 'data-ap': 'recheck-earlier', id: `${id}-keep-earlier` }, keep.earlier) : null,
       h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-confirm', onclick: () => saveRecheck() }, 'Use these values'),
-        canKeep ? h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'recheck-keep', onclick: () => saveRecheck(true) }, 'Keep my saved values') : null, cancelButton()));
+        keep.ok ? h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'recheck-keep', 'aria-describedby': `${id}-keep-note${keep.earlier ? ` ${id}-keep-earlier` : ''}`, onclick: () => saveRecheck(true) }, 'Keep my saved values') : null, cancelButton()));
     focusOn(head); say('This check found other values. Nothing is changed yet.');
   }
   /** @param {boolean} [keep] the host keeps their saved values: only the answer is saved */

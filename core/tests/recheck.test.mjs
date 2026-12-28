@@ -2,7 +2,7 @@
 // lookup (estimate/quick-scan.js) over the synthetic parcels of tests/support/apartments-world.mjs. Invented addresses only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MARKER_FIELDS, NEAR_M, aboutAfterEdit, putRow, recheckPlan, recordIsPlace, rowDiff, sameAddress } from '../recheck.js';
+import { MARKER_FIELDS, NEAR_M, SAME_SPOT_M, aboutAfterEdit, keepOffer, putRow, recheckPlan, recordIsPlace, rowDiff, sameAddress } from '../recheck.js';
 import { stripUnit } from '../parcel.js';
 import { answerScan, scanProperty } from '../../estimate/quick-scan.js';
 import { apartments, typedAt } from '../../tests/support/apartments-world.mjs';
@@ -128,8 +128,47 @@ test('the saved values can be kept only at the address they were saved for; a pa
   const found = { about: { ...marked, bedrooms: 5, homes: 1 }, ideas: [NEW_YARD] };
   assert.equal(plan(aboutAfterEdit(marked, A, '14 Elm St, Los Angeles, CA 90097'), [YARD], found).keep, null);
   for (const same of ['12 Elm Street, Los Angeles, CA 90097-0001', '12 Elm St, Los Angeles, CA']) { const about = aboutAfterEdit(marked, A, same); assert.deepEqual(plan(about, [YARD], found).keep, { address: typedAt(), about, ideas: [YARD] }); }
-  assert.deepEqual(plan(marked, [YARD], { about: { ...found.about, scope: 'unit', homes: 8 } }).keep.about, { ...marked, scope: 'unit' });
+  assert.equal(plan(marked, [YARD], { about: { ...found.about, scope: 'unit', homes: 8 }, source: 'host' }).keep, null, 'the whole lot\'s values are not one home\'s');
   assert.deepEqual(plan(marked, [YARD], { ...found, address: typedAt('Unit 1') }).keep.address, typedAt(), 'a unit named now goes into the address only with the values found');
+});
+
+test('"One home" on a lot: the lot\'s beds and figure cannot be kept as that home\'s, unless the record is one home\'s own', () => {
+  const lot = saved(HERE, { bedrooms: 12 }), one = { type: 'condo', bedrooms: null, ...HERE, scope: 'unit', homes: 8 };
+  for (const mark of [{}, { scope: 'whole', homes: 8 }, { scope: 'whole_unsaid', homes: 8 }]) for (const source of ['host', 'typed']) {
+    const p = plan({ ...lot, ...mark }, [YARD], { about: one, source }), offer = keepOffer({ address: typedAt(), about: { ...lot, ...mark } }, { about: one, source });
+    assert.equal(p.keep, null, `${JSON.stringify(mark)} ${source}`);
+    assert.deepEqual(offer, { ok: false, note: 'The saved values may be the whole lot’s, so they cannot be kept for one home on it.', earlier: null });
+  }
+  const unit = { ...lot, bedrooms: 2, scope: 'unit', homes: 8 };
+  assert.deepEqual(plan(unit, [YARD], { about: one, source: 'host' }).keep.about, unit, 'already said to be one home');
+  assert.deepEqual(plan(lot, [YARD], { about: one, source: 'record' }).keep.about, { ...lot, scope: 'unit', homes: 8 });
+});
+
+test('never marked, 12 Elm edited to 14 Elm, 16.6 m away: 12 Elm\'s values cannot be kept; within 5 m they can, with a line about the address', () => {
+  assert.equal(SAME_SPOT_M, 5);
+  const A = '12 Elm St, Los Angeles, CA', B = '14 Elm St, Los Angeles, CA', north = (m) => ({ lat: HERE.lat + m / 111195, lng: HERE.lng });
+  const found = (m) => ({ about: saved(north(m), { bedrooms: 5, scope: 'whole', homes: 1 }), ideas: [NEW_YARD], source: 'one_home' });
+  const row = (about) => ({ address: B, about, ideas: [YARD] }), mine = aboutAfterEdit(saved(HERE), A, B);
+  assert.equal(recordIsPlace(mine, { identity: { status: 'matched' }, profile: { attributes: { location: { value: north(16.6) } } } }).ok, true, 'inside the 30 m guard');
+  for (const m of [16.6, 5.1]) {
+    assert.equal(recheckPlan(row(mine), found(m)).keep, null, `${m} m`);
+    assert.match(keepOffer(row(mine), found(m)).note, /^The record found is not at the exact spot where this place was saved\./);
+  }
+  for (const m of [0, 4.9]) {
+    assert.deepEqual(recheckPlan(row(mine), found(m)).keep.ideas, [YARD], `${m} m`);
+    assert.equal(keepOffer(row(mine), found(m)).earlier, 'If you changed the address since saving, these are the earlier address’s.');
+  }
+  const marked = row(saved(HERE, { scope: 'whole', homes: 1 }));
+  assert.ok(recheckPlan(marked, found(16.6)).keep, 'a marked place notes an address edit itself');
+  assert.equal(keepOffer(marked, found(16.6)).earlier, null);
+});
+
+test('a unit chosen in this step is not saved by keeping, and that is said', () => {
+  const unit = saved(HERE, { type: 'condo', scope: 'unit', homes: 8 }), before = { address: typedAt('Unit 99'), about: unit, ideas: [YARD] };
+  const found = { address: typedAt('Unit 1'), about: { ...unit, bedrooms: 2 }, ideas: [], source: 'host' };
+  assert.deepEqual(keepOffer(before, found), { ok: true, note: 'Keeps your saved values; the unit you just chose is not saved.', earlier: null });
+  assert.equal(recheckPlan(before, found).keep.address, before.address);
+  assert.match(keepOffer(before, { ...found, address: before.address }).note, /^“Keep my saved values” only notes which part/);
 });
 
 test('local rules, a unit the host names now, and fields this file has no words for are listed as well', () => {
@@ -147,18 +186,18 @@ const flat = (v, path = '', out = {}) => {
   else if (v !== null && v !== undefined) out[path] = v;
   return out;
 };
-test('400 made-up places: the fields the write changes are exactly the fields listed', () => {
+test('1500 made-up places: the fields the write changes are exactly the fields listed', () => {
   let seed = 20261228;
   const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   const pick = (...xs) => xs[Math.floor(rnd() * xs.length)];
   const idea = (key) => { const base = { key, label: pick(key, `My ${key}`) }; if (rnd() < 0.3) return base; const low = pick(100000, 249700, 249750), rules = pick([true, 'full'], [false, 'none'], [false, 'no_rule_on_file']);
     return { ...base, lowCents: low, highCents: low + pick(100000, 450400), rulesApplied: rules[0], rulesCoverage: rules[1], fromScan: true }; };
   const ideas = () => ['backyard', 'pool', 'garage_storage', 'entire_home--30plus'].filter(() => rnd() < 0.5).map(idea);
-  const home = () => ({ type: pick('house', 'condo', null), bedrooms: pick(null, 0, 2, 3, 12), lat: pick(null, 34.06, 34.0601), lng: pick(null, -118.26, -118.2601) });
+  const home = () => ({ type: pick('house', 'condo', null), bedrooms: pick(null, 0, 2, 3, 12), lat: pick(null, 34.06, 34.06, 34.06002, 34.06015), lng: pick(null, -118.26, -118.26, -118.2601) });
   const spaces = () => ['s1', 's2'].filter(() => rnd() < 0.5).map((id) => ({ id, title: pick('Whole home', 'Yard') }));
   const photo = () => (rnd() < 0.3 ? { photo: { yardSqft: pick(400, 900), corrected: true } } : {}), listings = () => (rnd() < 0.3 ? { listings: [{ id: 'l1', channel: pick('airbnb', 'vrbo') }] } : {});
   let quiet = 0, listed = 0, kept = 0, refused = 0;
-  for (let n = 0; n < 400; n++) {
+  for (let n = 0; n < 1500; n++) {
     const mark = pick(null, null, { scope: 'unit', homes: pick(null, 8) }, { scope: 'whole', homes: pick(1, 8) }, { scope: 'whole_unsaid', homes: 8 });
     let about = rnd() < 0.1 ? null : { ...home(), ...photo(), ...listings(), ...(rnd() < 0.3 ? { spaces: spaces() } : {}), ...mark };
     if (about?.scope && rnd() < 0.5) about = aboutAfterEdit(about, '12 Elm St, Los Angeles, CA', '14 Elm St, Los Angeles, CA');
@@ -185,7 +224,13 @@ test('400 made-up places: the fields the write changes are exactly the fields li
     const read = (o) => ({ about: o.about.p1 ?? null, ideas: o.ideas.p1 ?? [] }), saving = (r) => JSON.parse(JSON.stringify(putRow(stores, 'p1', r))), bare = (o) => JSON.stringify(Object.entries(o ?? {}).filter(([k]) => !MARKER_FIELDS.includes(k)));
     assert.deepEqual(read(stores), { about: before.about, ideas: before.ideas }, 'Cancel: the saved row');
     assert.deepEqual({ address: p.after.address, ...read(wrote) }, JSON.parse(JSON.stringify(p.after)), 'Use these values: exactly `after`');
-    assert.equal(p.keep === null, about?.addressChanged === true);
+    const metres = (x, y) => ([x?.lat, x?.lng, y.lat, y.lng].every(Number.isFinite) ? Math.hypot(x.lat - y.lat, (x.lng - y.lng) * Math.cos(34.06 * Math.PI / 180)) * 111195 : Infinity);
+    const lotAsHome = scope === 'unit' && about?.scope !== 'unit' && found.source !== 'record', elsewhere = !about?.scope && metres(about, found.about) > 5;
+    assert.equal(p.keep === null, about?.addressChanged === true || lotAsHome || elsewhere, input);
+    const offer = keepOffer(before, found);
+    assert.equal(offer.ok, p.keep !== null);
+    assert.equal(offer.earlier !== null, offer.ok && !about?.scope);
+    assert.equal(/the unit you just chose is not saved/.test(offer.note), offer.ok && found.address !== before.address);
     if (p.keep) {
       const w = saving(p.keep), r = read(w);
       assert.equal(p.keep.address, before.address);

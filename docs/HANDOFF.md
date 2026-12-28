@@ -87,7 +87,7 @@ Added 2026-12-19 (same schema id; readers ignore fields they do not know):
 
 - `propertyKey`: the shared property identity key `lac-ain:<AIN>` when one assessor parcel matched; null otherwise.
 - `rulesPlace`: `{city, unincorporated, county}`: the local rules applied, from the assessor record's tax-rate city (not the mailing city).
-- `ownershipScope`: `whole` or `unit` (from `ownership`); `unit`: the unit label when one unit; `ownershipScopeFromLink`: `{scope, unit}` as a link said it.
+- `ownershipScope`: `whole` or `unit`, from the one scope decision (`core/lot-scope.js` `whichPart`; no summary is built while it is unsaid); `unit`: the unit label when one unit, never the record's own label on a parcel with 2+ homes unless the owner gave the same unit; `ownershipScopeFromLink`: `{scope, unit}` as a link said it.
 - `reopenLink`: an estimator link that opens exactly this parcel with the same scope (`?feasible=1&parcel=lac-ain:<AIN>&scope=…#address=…`).
 - per option: `priceBasis` (`default assumption` = no reusable local price source found, `listed asking price`, `commercial comparison`, `owner`), and `priceRange.kind`, `priceRange.source`, `priceRange.sourceUrl`. A commercial comparison has `lowCents`/`highCents` null (one price when rented) and its yearly ceiling. A 12-month lease carries `benchmark` (`kind: "area-rent"`, HUD FMR, `monthlyCents`, `label`): an area-level gross rent shown beside it and used in no figure; `priceBasis` is never `area rent` (since 2026-12-19).
 

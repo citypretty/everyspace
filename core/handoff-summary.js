@@ -4,7 +4,10 @@
 // why, the legal status, the gross and net yearly ranges, the assumptions behind them, their sources and a confidence label.
 // It carries NO personal data: no name, no e-mail, no account, no listing link, no guest or host data. Pure: no I/O, no clock.
 
-import { cleanUnit, stripUnit, unitsMatch } from './parcel.js';
+import { addressForPart, answerFrom, partInputs, partOf } from './lot-scope.js';
+import { unitOfBuildingRecord } from './identity-profile.js';
+
+export { namesSeveralUnits } from './lot-scope.js';
 
 export const SUMMARY_SCHEMA = 'everyspace.property-summary/1';
 /** Longest summary a link may carry (characters of the encoded text). */
@@ -33,8 +36,8 @@ function priceBasisOf(a) {
  */
 /** Where the estimator lives; the summary's reopen link points here. */
 export const ESTIMATOR_URL = 'https://citypretty.github.io/everyspace/estimate/';
-/** 'whole' (the owner controls the whole property) or 'unit' (one home in it), from what the owner said they own; null when not said. */
-export const scopeOf = (/** @type {string|null} */ ownership) => (ownership === 'condo' ? 'unit' : ownership === 'house' || ownership === 'building' || ownership === 'land' ? 'whole' : null);
+/** The scope word a link carries: 'unit', 'whole', or null while it is not said. @param {import('./lot-scope.js').Part} part @param {string|null} view the view shown (null: nothing known) */
+export const scopeWord = (part, view) => (part.scope === 'unit' ? 'unit' : part.scope === 'whole_said' && view ? 'whole' : null);
 
 /** Said beside every figure worked out for a parcel with several homes before the owner has said which part is theirs. */
 export const WHOLE_LOT_LABEL = 'For the whole lot \u2014 tell us which part is yours to narrow it';
@@ -47,36 +50,6 @@ export const WHOLE_LOT_LABEL = 'For the whole lot \u2014 tell us which part is y
 export function homesTotalLabel({ homes, keepsOne, wholeSaid }) {
   if (wholeSaid || !(Number(homes) >= 2)) return null;
   return keepsOne ? 'For the whole lot except one home, left out as the one you live in \u2014 tell us which part is yours to narrow it' : WHOLE_LOT_LABEL;
-}
-
-/** "Unit 1 and 2", "Apt 1 & Apt 2", "#1, 2": more than one unit typed, so no single one is the owner's answer. @param {string} text */
-export const namesSeveralUnits = (text) => /(?:\b(?:units?|apts?|apartments?|suites?|ste|no|rooms?|rm|spc|space)\b\.?\s*#?|#)\s*[a-z0-9-]*\s*(?:\band\b|\bor\b|&|\+|\/|,(?=\s*(?:unit|apt|#|\d{1,4}[a-z]?\s*(?:,|$))))\s*\S/i.test(String(text ?? ''));
-
-/**
- * The unit the owner typed and the units the lookup itself lists for the parcel. The profile keeps both under `unit_label`: tagged
- * owner-confirmed it is only the typed text (core/property-profile.js), otherwise it is the county record's own. `viewUnit` is the one that
- * makes this a single unit: a typed one does not on a parcel with 2+ homes, where nothing on record confirms it.
- * @param {any} profile @param {string} [address] what the owner typed
- * @returns {{typed:string|null, listed:string[], viewUnit:string|null}}
- */
-export function unitClaims(profile, address = '') {
-  const a = profile?.attributes?.unit_label;
-  const label = val(a) === null ? null : cleanUnit(val(a));
-  const own = a?.tag === 'owner-confirmed';
-  const typed = namesSeveralUnits(address) ? null : (own ? label : null) ?? stripUnit(String(address ?? '')).unit ?? null;
-  return { typed, listed: label && !own ? [label] : [], viewUnit: own && Number(val(profile?.attributes?.units)) >= 2 ? null : label };
-}
-
-/**
- * Whole property or one unit, on a parcel with 2+ homes: `unsaid` while nothing says which (the figures are then the whole lot's, labelled,
- * never the owner's own). A unit typed in the address answers it only when it is one the lookup lists for the parcel.
- * @param {{units:unknown, view:string|null, ownership?:string|null, wholeBuilding?:boolean, unit?:string|null, typedUnit?:string|null, listedUnits?:string[]}} p
- * @returns {{unsaid:boolean, unit:string|null}} `unit`: the typed unit to pre-select, else null
- */
-export function lotScope({ units, view, ownership = null, wholeBuilding = false, unit = null, typedUnit = null, listedUnits = [] }) {
-  const open = !ownership && !wholeBuilding && !unit && Number(units) >= 2;
-  const pick = open && typedUnit ? listedUnits.find((u) => unitsMatch(u, typedUnit)) ?? null : null;
-  return { unsaid: open && !pick && view !== 'condo', unit: pick };
 }
 
 /**
@@ -106,14 +79,14 @@ export function ownChoiceForScope(scope, profile) {
 }
 
 /**
- * Null, so nothing can be handed over, when the parcel has 2+ homes and `ownership` is not said: the totals would be the whole lot's, and
- * the reader prints them as the owner's.
+ * Null, so nothing can be handed over, while which part is the owner's is unsaid (core/lot-scope.js): the totals would be the whole lot's,
+ * and the reader prints them as the owner's. `part` is the page's own scope; without it, the same function reads it from the arguments.
  */
-export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null, unit = null, linkScope = null }) {
-  const at = profile?.attributes ?? {};
-  if (!ownership && Number(val(at.units)) >= 2) return null;
-  // the unit: what the page holds, else the label the owner typed on the property list (review #16)
-  if (ownership === 'condo' && !unit && typeof val(at.unit_label) === 'string') unit = cleanUnit(val(at.unit_label));
+export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null, unit = null, linkScope = null, part = partOf(profile, { address, answer: answerFrom(ownership, unit) }) }) {
+  if (part.scope === 'whole_unsaid') return null;
+  profile = unitOfBuildingRecord(profile, profile?.attributes, part); // the lot's shared figures are never the unit's
+  const at = profile?.attributes ?? {}, scope = scopeWord(part, ownership);
+  address = addressForPart(part, partInputs(profile).homes, address);
   const rows = new Map((ranking ?? []).map((r) => [r.id, r]));
   const byId = new Map((opps ?? []).map((o) => [o.id, o]));
   /** @type {Set<string>} */
@@ -161,11 +134,11 @@ export function buildSummary({ profile, address, residence, feasibility, ranking
     propertyKey: typeof val(at.property_key) === 'string' ? val(at.property_key) : null,
     // the local rules the estimator applied: from the assessor record's city, not the mailing city
     rulesPlace: val(at.jurisdiction) ? { city: val(at.jurisdiction).city ?? null, unincorporated: Boolean(val(at.jurisdiction).unincorporated), county: val(at.jurisdiction).county ?? null } : null,
-    ownershipScope: scopeOf(ownership),
+    ownershipScope: scope,
     // what the link that opened the estimator said the owner controls ({scope, unit}), echoed as received; null when none
     ownershipScopeFromLink: linkScope && (linkScope.scope === 'whole' || linkScope.scope === 'unit') ? { scope: linkScope.scope, unit: linkScope.unit ?? null } : null,
-    unit: ownership === 'condo' && unit ? String(unit) : null,
-    reopenLink: reopenLink({ propertyKey: typeof val(at.property_key) === 'string' ? val(at.property_key) : null, address: String(address ?? ''), scope: scopeOf(ownership), unit: ownership === 'condo' ? unit : null }),
+    unit: part.unit,
+    reopenLink: reopenLink({ propertyKey: typeof val(at.property_key) === 'string' ? val(at.property_key) : null, address: String(address ?? ''), scope, unit: part.unit }),
     property: {
       useType: fact(at.property_type), units: fact(at.units), bedrooms: fact(at.bedrooms), livingAreaSqft: fact(at.living_area_sqft), lotAreaSqft: fact(at.lot_area_sqft),
       backYardSqft: fact(at.usable_back_yard_sqft) ?? fact(at.back_yard_sqft), drivewaySqft: fact(at.driveway_area_sqft), garage: fact(at.garage_present), pool: fact(at.pool_present),

@@ -88,14 +88,8 @@ export function queryOptions(o) {
   return q;
 }
 
-/** The view for a profile: the owner's choice first, then "whole building", then "a unit chosen", then what the lookup says; null when nobody knows. */
-export function viewFor({ ownerType, wholeBuilding, unit, propertyType }) {
-  if (ownerType && VIEW_OF_TYPE[ownerType]) return { view: VIEW_OF_TYPE[ownerType], guessed: false };
-  if (wholeBuilding) return { view: 'building', guessed: false };
-  if (unit) return { view: 'condo', guessed: false };
-  if (propertyType && VIEW_OF_TYPE[propertyType]) return { view: VIEW_OF_TYPE[propertyType], guessed: true };
-  return { view: null, guessed: false };
-}
+/** The view for a kind of property ("single_family" -> "house"), or null. Which part is the owner's is decided in core/lot-scope.js. */
+export const viewOfType = (propertyType) => VIEW_OF_TYPE[propertyType] ?? null;
 
 // ---- lines and questions ---------------------------------------------------------------------------------------------
 /** The condo list, exactly these lines in this order. */

@@ -9,15 +9,17 @@ import { carriedOverrides } from '../core/handover.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
-import { parseUnit, queryOptions, viewFor, TYPE_OF_VIEW } from './unit-adapter.js';
+import { parseUnit, queryOptions, viewOfType, TYPE_OF_VIEW } from './unit-adapter.js';
 import { resolveProperty, displayAddress, parseTyped } from '../core/property-identity.js';
 import { resolveTyped } from '../core/loose-address.js';
-import { agreedRulesFrom, unitOfBuildingRecord } from '../core/identity-profile.js';
+import { agreedRulesFrom, SHARED_NOTE, unitOfBuildingRecord } from '../core/identity-profile.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { addressMismatch, directionDiffers } from '../core/parcel.js';
 import { priceInputs } from '../core/price-inputs.js';
-import { lotScope, ownChoiceForScope, unitClaims, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
+import { ownChoiceForScope, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
+import { addressForPart, answerFrom, namesSeveralUnits, partInputs, partOf, viewOfPart, whichPart } from '../core/lot-scope.js';
 import { summarize } from '../core/revenue.js';
+export { oneUnit, typedUnitOf } from '../core/lot-scope.js'; // the Host Console's panel reads typed units with these
 import { askingInputs, loadAskingLib } from '../core/asking-inputs.js';
 
 // the estimator page hands the adapter the core's unit reader at load (estimate/app.js); the same reader is used here
@@ -78,7 +80,7 @@ export async function scanProperty(address, deps = {}) {
 }
 
 /** @typedef {ReturnType<typeof createProfile> & {geometry: object|null}} ScanProfile */
-/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any>, profile: ScanProfile|null, lot?: {label: string, homes: number|null, typed: string|null, listed: string[], whole: 'house'|'building'} }} ScanResult */
+/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any>, profile: ScanProfile|null, part?: import('../core/lot-scope.js').Part, lot?: {label: string, homes: number|null, typed: string|null, several: boolean, listed: string[], whole: 'house'|'building'}, shared?: {label: string, homes: number|null} }} ScanResult */
 
 async function run(address, deps, signal) {
   const typedText = String(address ?? '').trim().slice(0, MAX_ADDRESS);
@@ -93,6 +95,7 @@ async function run(address, deps, signal) {
     const fetchFn = sessionFetch(guard(deps.fetch ?? ((u, i) => fetch(u, i)), signal));
     // what the owner said rides on the lookup's query, as on the estimator page (lookupAnswers + queryOptions)
     const typed = parseUnit(typedText);
+    if (namesSeveralUnits(typedText)) typed.unit = null; // "#1, 2" is not unit 1
     // a unit handed over by the estimator rides along only when the address names no other unit (review #3): when they differ, ask
     const handUnit = typeof deps.handUnit === 'string' && /^[A-Za-z0-9][A-Za-z0-9-]{0,9}$/.test(deps.handUnit) ? deps.handUnit : null;
     const sameUnit = (/** @type {any} */ a, /** @type {any} */ b) => String(a).replace(/^0+/, '').toUpperCase() === String(b).replace(/^0+/, '').toUpperCase();
@@ -114,10 +117,11 @@ async function run(address, deps, signal) {
     // parcel at the address, else the owner chooses, else the reason. Never another city, never a default.
     /** @type {{status:string, code:string|null, key:string|null, reason:string|null, scope:'whole'|'unit'|null, candidates:Array<{address:string, key:string|null}>}} */
     const handScope = deps.scope === 'whole' || deps.scope === 'unit' ? deps.scope : null;
+    // what the host answered: here (a kind, or a unit picked from the list), else on the estimator page (its scope and unit). Which part of
+    // the parcel is theirs is decided from it, the record and the typed address in core/lot-scope.js, below
+    const answer = answerFrom(ownerType, unit) ?? (handScope === 'whole' ? { scope: 'whole' } : handScope === 'unit' || handUnit ? { scope: 'unit', unit: handUnit } : null);
     const handParcel = typeof deps.parcel === 'string' && /^lac-ain:\d{10}$/.test(deps.parcel) ? deps.parcel : null;
-    const identity = { status: 'not_checked', code: null, key: null, reason: null, scope: ownerType === 'building' ? 'whole' : answers.unit ? 'unit' : handScope, candidates: [] };
-    // what the owner controls, from the estimator's scope when the owner said nothing here (review #1): one unit is the condo view
-    const viewType = ownerType ?? (handScope === 'unit' ? 'condo' : handScope === 'whole' ? null : null);
+    const identity = { status: 'not_checked', code: null, key: null, reason: null, scope: answer?.scope ?? null, candidates: [] };
     let resolved = null, rulesFrom = null, rulesDisagree = false;
     const at = deps.picked && Number.isFinite(deps.picked.lat) && Number.isFinite(deps.picked.lng) ? { lat: deps.picked.lat, lng: deps.picked.lng } : {};
     try {
@@ -207,12 +211,15 @@ async function run(address, deps, signal) {
     const geometry = outlines.reduce((last, part) => part?.geometry ?? last, null);
 
     progress.to(4);
-    // whole property or one unit: the estimator's rule (core/handoff-summary.js). The unit picked here is the owner's answer; a typed one
-    // only when the record lists it
-    const type = viewNow(settled, viewType, unit, typedText);
-    const claims = unitClaims(settled, typedText), homes = hasValue(settled.attributes.units) ? Number(settled.attributes.units.value) : null;
-    const { unsaid } = lotScope({ units: homes, view: type, ownership: viewType, wholeBuilding: identity.scope === 'whole', unit, typedUnit: claims.typed, listedUnits: claims.listed });
-    const lot = unsaid ? { label: WHOLE_LOT_LABEL, homes, typed: claims.typed, listed: claims.listed, whole: ownChoiceForScope('whole', settled) === 'single_family' ? 'house' : 'building' } : null;
+    // whole property or one unit: core/lot-scope.js decides, for this scan and for the estimator page alike
+    const inputs = partInputs(settled, typedText), { homes } = inputs, part = whichPart({ ...inputs, answer });
+    identity.scope = part.scope === 'unit' ? 'unit' : part.source === 'host' ? 'whole' : null;
+    const pt = settled.attributes.property_type;
+    const type = viewOfPart(part, { said: ownerType, record: hasValue(pt) ? viewOfType(pt.value) : null });
+    const lot = part.scope === 'whole_unsaid' ? { label: WHOLE_LOT_LABEL, homes, typed: inputs.typedUnit, several: inputs.several, listed: inputs.listedUnits, whole: ownChoiceForScope('whole', settled) === 'single_family' ? 'house' : 'building' } : null;
+    const shared = part.scope === 'unit' && Number(homes) >= 2 ? { label: SHARED_NOTE, homes } : null;
+    // one unit of a parcel with several homes is a condo to every rule below, as when the owner says so on the estimator page
+    if (shared && !owner.property_type) owner.property_type = { value: TYPE_OF_VIEW.condo, at: now };
     // the listed asking prices, by the same rule as the estimator page (core/asking-inputs.js): only when the caller opted in
     // (deps.listedPrices === true, from ?listed=insideairbnb) and the aggregate file is present; otherwise none, and the file is never requested
     let asking = null;
@@ -220,11 +227,11 @@ async function run(address, deps, signal) {
       try { const lib = await loadAskingLib(deps.askingSource ?? undefined, deps.centresSource ?? undefined); asking = lib ? askingInputs({ ...settled, attributes: { ...settled.attributes } }, { view: type }, lib).asking : null; } catch { asking = null; }
     }
     if (signal?.aborted) throw reasonOf(signal);
-    const findings = summarizeScanProfile({ ...settled, geometry }, { type, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '', assumptions: deps.assumptions ?? null, asking });
+    const findings = summarizeScanProfile({ ...settled, geometry }, { type, part, owner, now, residence: deps.residence ?? null, rulePlace: deps.rulePlace ?? '', assumptions: deps.assumptions ?? null, asking });
     progress.end();
     const a = findings.profile.attributes.address;
-    const addr = hasValue(a) ? String(a.value) : typedText;
-    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type, identity, ...findings, ...(lot ? { lot } : {}) };
+    const addr = addressForPart(part, homes, hasValue(a) ? String(a.value) : typedText);
+    return { ok: true, needsUnit: null, address: addr, parts: partsOf(addr), type, part, identity, ...findings, ...(lot ? { lot } : {}), ...(shared ? { shared } : {}) };
   } catch (e) {
     if (signal?.aborted) throw reasonOf(signal);
     progress.end();
@@ -236,15 +243,17 @@ async function run(address, deps, signal) {
  * Rebuild findings from a profile in memory. As in the estimator, map corrections
  * overlay the looked-up attributes while the original outlines stay available for Reset.
  * @param {ScanProfile} base
- * @param {{type?: ScanResult['type'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
+ * @param {{type?: ScanResult['type'], part?: ScanResult['part'], owner?: Record<string, {value:any, unit?:string, at?:string}>, now?: string}} [opts]
  */
-export function summarizeScanProfile(base, { type = viewNow(base, null, null), owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '', assumptions = null, asking = base?.asking ?? null } = {}) {
+export function summarizeScanProfile(base, { type = undefined, part = undefined, owner = {}, now = new Date().toISOString(), residence = null, rulePlace = '', assumptions = null, asking = base?.asking ?? null } = {}) {
+  part ??= partOf(base, { answer: answerFrom(type) }); // the scan hands its own scope over; without it the same function (core/lot-scope.js) reads it
+  if (type === undefined) { const a = base.attributes.property_type; type = viewOfPart(part, { record: hasValue(a) ? viewOfType(a.value) : null }); }
   // the estimate's "my HOA does not allow rentals" answer, handed over: only that restrictive answer travels, and only for a condo
   const hoa = assumptions?.hoaNo === true && type === 'condo' && !owner.hoa_allows_rentals ? { hoa_allows_rentals: { value: 'no', at: now } } : {};
   // the listed asking prices found by the scan ride with the profile, so a later recount (an owner edit) keeps the same prices
   const merged = mergeProfile(base, {}, { ...owner, ...hoa }, now);
-  // one unit: a whole-building record's totals are not the unit's (the estimator's rule, core/identity-profile.js; review #1)
-  const own = type === 'condo' ? unitOfBuildingRecord(merged, base.attributes) : merged;
+  // one unit: a whole-building record's totals and the shared lot are not the unit's (the estimator's rule, core/identity-profile.js; review #1)
+  const own = unitOfBuildingRecord(merged, base.attributes, part);
   const profile = { ...own, geometry: base.geometry ?? null, ...(asking ? { asking } : {}) };
   const facts = factsOf(profile);
   const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions, asking);
@@ -278,13 +287,6 @@ function guard(base, signal) {
     if (init.signal?.aborted) ctl.abort();
     return Promise.resolve().then(() => base(url, { ...init, signal: ctl.signal })).finally(() => signal.removeEventListener('abort', kill));
   };
-}
-
-/** The estimator's viewNow(): what the owner said, else a unit chosen, else what the lookup says. */
-function viewNow(profile, ownerType, unit, address = '') {
-  const a = profile.attributes.property_type;
-  const pt = hasValue(a) && !ownerType && typeof a.value === 'string' ? a.value : null;
-  return viewFor({ ownerType: ownerType ? TYPE_OF_VIEW[ownerType] : null, wholeBuilding: false, unit: unit ?? unitClaims(profile, address).viewUnit, propertyType: pt }).view;
 }
 
 /** Street, city, state and ZIP read from the address text; null for any part it does not have. */

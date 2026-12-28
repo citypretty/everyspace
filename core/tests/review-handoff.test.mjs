@@ -49,14 +49,16 @@ test('#16 "whole" on a house with its ADU keeps the house (single_family), as th
 });
 
 test('which part is yours: unsaid on a lot with several homes until something says, and a typed unit answers it only when the lookup lists it', async () => {
-  const { lotScope, WHOLE_LOT_LABEL } = await import('../handoff-summary.js');
+  const { WHOLE_LOT_LABEL } = await import('../handoff-summary.js');
+  const { whichPart } = await import('../lot-scope.js');
+  const open = { scope: 'whole_unsaid', unit: null, source: 'none' };
   assert.match(WHOLE_LOT_LABEL, /^For the whole lot/);
-  assert.deepEqual(lotScope({ units: 3, view: 'building' }), { unsaid: true, unit: null });
-  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: 'Apt 2', listedUnits: ['1', '2', '3'] }), { unsaid: false, unit: '2' });
-  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '99', listedUnits: ['1', '2', '3'] }), { unsaid: true, unit: null });
-  assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2' }), { unsaid: true, unit: null }, 'nothing lists it');
-  for (const said of [{ ownership: 'multi_family' }, { wholeBuilding: true }, { unit: '1' }, { view: 'condo' }, { units: 1 }, { units: null }]) {
-    assert.deepEqual(lotScope({ units: 3, view: 'building', typedUnit: '2', ...said }), { unsaid: false, unit: null }, JSON.stringify(said));
+  assert.deepEqual(whichPart({ homes: 3 }), open);
+  assert.deepEqual(whichPart({ homes: 3, typedUnit: 'Apt 2', listedUnits: ['1', '2', '3'] }), { scope: 'unit', unit: '2', source: 'typed' });
+  assert.deepEqual(whichPart({ homes: 3, typedUnit: '99', listedUnits: ['1', '2', '3'] }), open);
+  assert.deepEqual(whichPart({ homes: 3, typedUnit: '2' }), open, 'nothing lists it');
+  for (const said of [{ answer: { scope: 'whole' } }, { answer: { scope: 'unit', unit: '1' } }, { answer: { scope: 'unit' } }, { homes: 1 }, { homes: null }]) {
+    assert.notEqual(whichPart({ homes: 3, typedUnit: '2', ...said }).scope, 'whole_unsaid', JSON.stringify(said));
   }
 });
 
@@ -79,9 +81,10 @@ test('a monthly total over several homes says what it counts until the whole lot
 });
 
 test('"Unit 1 and 2" is not one unit', async () => {
-  const { namesSeveralUnits, unitClaims } = await import('../handoff-summary.js');
+  const { namesSeveralUnits } = await import('../handoff-summary.js');
+  const { partInputs } = await import('../lot-scope.js');
   for (const u of ['Unit 1 and 2', 'Apt 1 & 2', 'Unit 1 and Unit 2', '#1, 2', 'Unit K-3 or K-4']) assert.equal(namesSeveralUnits(`400 N Example Ave ${u}, Los Angeles, CA 90027`), true, u);
   for (const u of ['Unit 2', '#2', 'Apt K-303', '']) assert.equal(namesSeveralUnits(`400 N Example Ave ${u}, Los Angeles, CA 90027`), false, u);
   const p = { attributes: { units: A(3), unit_label: A('1', 'owner-confirmed') } };
-  assert.equal(unitClaims(p, '400 N Example Ave Unit 1 and 2, Los Angeles, CA 90027').typed, null);
+  assert.equal(partInputs(p, '400 N Example Ave Unit 1 and 2, Los Angeles, CA 90027').typedUnit, null);
 });

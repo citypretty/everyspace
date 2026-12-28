@@ -173,6 +173,10 @@ const failures = []; const check = (ok, msg) => { console.log(`${ok ? 'ok  ' : '
 // ======================================================================= end shared harness
 import { MAP_ADDRESS, PHOTO_REQUEST, mapScan, mockPhoto, tileValues, dragCorner, measuredOnPhoto, summarizeScanProfile } from './support/add-property-map.mjs';
 import { helpFor } from '../core/data/site-help.js';
+import { scanProperty } from '../estimate/quick-scan.js';
+import { apartments, typedAt, STREET } from './support/apartments-world.mjs';
+/** The unit the synthetic assessor record itself carries (null: none), for the real scan above. */
+let recordUnit = null;
 
 const now = Date.now(); const iso = (ms) => new Date(ms).toISOString();
 const empty = () => ({ profiles: [{ id: U, full_name: 'Test Host' }], properties: [], spaces: [], channel_listings: [], calendar_imports: [], calendar_feeds: [], reservations: [], booking_holds: [], booking_alerts: [], conflicts: [], earnings_ledger: [] });
@@ -201,10 +205,8 @@ const FAKE_SCAN = (mapResult) => {
     opts.onProgress?.({ key: 'address', label: 'Finding the address', done: true });
     if (/nowhere/i.test(address)) return { ok: false, needsUnit: null, address, parts: split(address), type: null, facts: [], ideas: [] };
     if (mapResult) return { ...mapResult, address, parts: split(address) };
-    // as estimate/quick-scan.js answers for "Unit 2" typed on a triplex whose record lists (410) or does not list (400) that unit
-    if (/example ave/i.test(address)) return { ok: true, needsUnit: null, address, parts: split(address), type: /410/.test(address) || opts.ownerType === 'condo' ? 'condo' : 'building',
-      facts: [{ ...fact('bedrooms', 'Bedrooms', '4'), value: 4 }], ideas: [{ ...idea('private_room', 'Private room', true, 434400, 1218000), why: 'The records show 4 bedrooms.' }],
-      ...(/410/.test(address) || opts.ownerType ? {} : { lot: { label: 'For the whole lot \u2014 tell us which part is yours to narrow it', homes: 3, typed: '2', listed: [], whole: 'building' } }) };
+    // a lot with several homes: the REAL estimate/quick-scan.js, run by the test over synthetic county records (tests/support/apartments-world.mjs)
+    if (/fixture way/i.test(address)) return window.__realScan(address, { unit: opts.unit ?? null, ownerType: opts.ownerType ?? null, residence: opts.residence ?? null, rulePlace: opts.rulePlace ?? '' });
     const evil = address.includes('<');
     return { ok: true, needsUnit: null, address, parts: split(address), type: 'house',
       facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
@@ -226,6 +228,7 @@ const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r',
 async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true, photo = false, expectedError } = {}) {
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
   if (photo) await context.route(PHOTO_REQUEST, (route) => mockPhoto(route));
+  if (fake) await context.exposeFunction('__realScan', (address, opts) => scanProperty(address, { ...opts, fetch: apartments(recordUnit) }));
   if (fake) await context.addInitScript(FAKE_SCAN, photo ? mapScan() : null);
   if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-seeded')) { localStorage.setItem('mock-sb-session', s); localStorage.setItem('mock-seeded', '1'); } } catch {} }, session); // once per context: leaving an account reloads the page, which must not sign it back in
   const page = await context.newPage(); watch(page, errors, expectedError); return { context, page };
@@ -985,6 +988,7 @@ try {
   {
     const open1 = async (address) => {
       const b = new Backend(empty()); const o = await open(b);
+      await o.context.route(PHOTO_REQUEST, (route) => mockPhoto(route)); // the real scan knows the outlines, so the panel asks for the photo
       await o.page.goto(PAGE); await o.page.waitForSelector('.tabs'); await goPlaces(o.page);
       await o.page.fill('[data-add-slot] input[name=address]', address);
       await o.page.click('.ap [data-ap=scan]'); await found(o.page);
@@ -993,35 +997,73 @@ try {
     const added = async (page, b) => { await page.click('.ap [data-ap=add]'); await toastText(page);
       const id = b.db.properties[0].id;
       return page.evaluate((i) => ({ ideas: JSON.parse(localStorage.getItem('everyspace.ideas') ?? '{}')[i] ?? [], about: JSON.parse(localStorage.getItem('everyspace.about') ?? '{}')[i] ?? null }), id); };
-    const TRIPLEX = '400 N Example Ave Unit 2, Los Angeles, CA 90027';
     const lot = (page) => page.locator('.ap [data-ap=lot]');
-    {
-      const { context, page, b } = await open1(TRIPLEX);
-      const said = await lot(page).count() ? await lot(page).innerText() : '';
-      check(/For the whole lot \u2014 tell us which part is yours/.test(said) && /You typed Unit 2\./.test(said), `"Unit 2" the record does not list: whole-lot figures, labelled, question open (${said})`);
-      check(await page.locator('.ap .ap-idea-why').count() === 0 && await page.locator('.ap [data-ap=facts]').getAttribute('aria-label') === 'About the whole lot', 'nothing about the lot is called the host\u2019s own');
+    const owner = (page) => page.evaluate(() => window.__scan.owner.at(-1));
+    const tile = (page) => page.locator('.ap [data-ap=facts]').innerText();
+    const said = (page, re) => page.waitForFunction((r) => new RegExp(r).test(document.querySelector('.ap [data-ap=live]')?.textContent ?? ''), re.source).then(() => true, () => false);
+    /** One unit of the lot: no question, no lot fact, no lot income, and the rest of the lot named as shared. */
+    const isUnit = async (page, name) => {
+      check(await lot(page).count() === 0, `${name}: the question is closed`);
+      check(!/Bedrooms|yard|Lot size|Driveway/i.test(await tile(page)), `${name}: no whole-lot bedrooms, yard or lot size (${(await tile(page)).replace(/\s+/g, ' ')})`);
+      check(await page.locator('.ap [data-idea=private_room], .ap [data-idea=backyard], .ap [data-idea=garden_plot]').count() === 0 && await page.locator('.ap .ap-idea-range').count() === 0, `${name}: no yard, garden or room idea, and no whole-lot income`);
+      check(/shared with the other homes \u2014 not counted/.test(await page.locator('.ap [data-ap=shared]').innerText()), `${name}: the shared spaces are said to be not counted`);
+    };
+    // the record carries no unit, or carries unit 2 and another one, none or two are typed: the same open question
+    for (const [label, typed, line] of [[null, 'Unit 2', /You typed Unit 2\./], ['2', 'Unit 3', /You typed Unit 3\. The county record lists Unit 2 here/], ['2', '', null], ['2', '#1, 2', /You typed more than one unit/]]) {
+      recordUnit = label;
+      const name = `record unit ${label ?? 'none'}, typed "${typed}"`;
+      const { context, page, b } = await open1(typedAt(typed));
+      const text = await lot(page).count() ? await lot(page).innerText() : '';
+      check(/For the whole lot \u2014 tell us which part is yours/.test(text) && /8 homes/.test(text) && (line ? line.test(text) : !/You typed/.test(text)), `${name}: whole-lot figures, labelled, question open (${text.replace(/\s+/g, ' ')})`);
+      check(await page.locator('.ap .ap-idea-why').count() === 0 && await page.locator('.ap [data-ap=facts]').getAttribute('aria-label') === 'About the whole lot', `${name}: nothing about the lot is called the host\u2019s own`);
+      check(await said(page, /^Found \d+ things about the whole lot\. Which part is yours\?$/), `${name}: the announcement says the whole lot too`);
       await page.locator('.ap [data-idea=private_room]').check();
       const kept = await added(page, b);
-      check(kept.ideas.length === 0 && kept.about === null, `added while unsaid: no whole-lot figure or fact is saved (${JSON.stringify(kept)})`);
+      check(kept.ideas.length === 0, `${name}: added while unsaid, no whole-lot figure is saved (${JSON.stringify(kept.ideas)})`);
+      check(JSON.stringify(kept.about) === JSON.stringify({ type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: 8 }), `${name}: the place is marked as unsaid, with no fact of the lot (${JSON.stringify(kept.about)})`);
+      check(posts(b, 'properties')[0].address === (/^Unit/.test(typed) ? `${STREET} ${typed}` : STREET), `${name}: the saved street has only a unit the host typed (${posts(b, 'properties')[0].address})`);
       await context.close();
     }
-    {
-      const { context, page, b } = await open1(TRIPLEX);
+    for (const [label, typed] of [[null, '2'], ['2', '3']]) {
+      recordUnit = label;
+      const { context, page, b } = await open1(typedAt(`Unit ${typed}`));
       await page.click('.ap [data-ap=lot-unit]'); await found(page);
-      check(await lot(page).count() === 0 && (await scans(page)).at(-1).unit === '2' && (await page.evaluate(() => window.__scan.owner.at(-1))) === 'condo', '"One unit" scans that unit and closes the question');
+      check((await scans(page)).at(-1).unit === typed && await owner(page) === 'condo', `"One unit" scans the unit typed (${typed}), not the record's`);
+      await isUnit(page, `"One unit", Unit ${typed}`);
       const kept = await added(page, b);
-      check(kept.ideas.length === 1 && posts(b, 'properties')[0].address === '400 N Example Ave Unit 2', `then its figures are kept (${JSON.stringify(kept.ideas)})`);
+      check(kept.ideas.length === 0 && kept.about === null && posts(b, 'properties')[0].address === `${STREET} Unit ${typed}`, `then nothing of the lot is kept, and the street names the unit (${JSON.stringify(kept)})`);
       await context.close();
     }
     {
-      const { context, page } = await open1(TRIPLEX);
+      recordUnit = null;
+      const { context, page, b } = await open1(typedAt('#1, 2'));
+      const before = (await scans(page)).length;
+      await page.click('.ap [data-ap=lot-unit]');
+      const box = page.locator('.ap [data-ap=unit-typed] input'); await box.waitFor();
+      check((await scans(page)).length === before, 'two units typed, then "One unit": which one is asked, unit 1 is not assumed');
+      await box.fill('1 and 2'); await box.press('Enter');
+      check((await scans(page)).length === before && /Type one unit number/.test(await page.locator('.ap [data-ap=unit-count]').innerText()), 'two units are not taken there either');
+      await box.fill('2'); await box.press('Enter'); await found(page);
+      check((await scans(page)).at(-1).unit === '2', 'the one named is scanned');
+      await isUnit(page, 'the unit named');
+      await added(page, b);
+      check(posts(b, 'properties')[0].address === `${STREET} Unit 2`, `the unit named is saved (${posts(b, 'properties')[0].address})`);
+      await context.close();
+    }
+    {
+      recordUnit = '2';
+      const { context, page, b } = await open1(typedAt('Unit 3'));
       await page.click('.ap [data-ap=lot-whole]'); await found(page);
-      check(await lot(page).count() === 0 && (await page.evaluate(() => window.__scan.owner.at(-1))) === 'building', '"The whole property" closes the question too');
+      check(await lot(page).count() === 0 && await owner(page) === 'building', '"The whole property" closes the question too');
+      check(/12/.test(await tile(page)) && await page.locator('.ap [data-ap=shared]').count() === 0, 'and the lot\u2019s own figures are theirs');
+      const kept = await added(page, b);
+      check(kept.about?.scope !== 'whole_unsaid' && posts(b, 'properties')[0].address === STREET, 'saved as the whole property, with no unit and no unsaid marker');
       await context.close();
     }
     {
-      const { context, page } = await open1('410 N Example Ave Unit 2, Los Angeles, CA 90027');
-      check(await lot(page).count() === 0 && await page.locator('.ap .ap-idea-why').count() === 1, 'a typed unit the record lists is the answer: no question');
+      recordUnit = '2';
+      const { context, page } = await open1(typedAt('Unit 2'));
+      await isUnit(page, 'a typed unit the record lists');
       await context.close();
     }
   }

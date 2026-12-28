@@ -206,6 +206,7 @@ function tickIcon() {
  * @param {{
  *   scan: (address: string, opts: {picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: string|null, onProgress?: Function, signal?: AbortSignal}) => Promise<ScanResult>,
  *   summarizeScanProfile?: typeof import('../estimate/quick-scan.js').summarizeScanProfile,
+ *   typedUnitOf?: (address: string) => string|null, oneUnit?: (text: string) => string|null,   the core's readers of a typed unit (null when several are typed)
  *   attachSuggest?: (input: HTMLInputElement, opts: {onChoose?: (text: string) => void}) => unknown,
  *   recogniseLink?: (text: string) => {kind: 'listing'|'calendar'|'profile'|'unknown', channel: string|null, url: string|null},
  *   siteNames: Record<string,string>,
@@ -326,8 +327,8 @@ export function mountAddProperty(root, deps) {
     renderAsk({ focus: true });
   }
 
-  // "12 Main St Unit 4B, City" or "12 Main St #4B" -> "4B" (null when the typed address names no unit)
-  function unitIn(text) { const m = /(?:\bunit|\bapt\.?|\bapartment|\bsuite|#)\s*([a-z0-9-]{1,8})\b/i.exec(String(text ?? '')); return m ? m[1].toUpperCase() : null; }
+  // "12 Main St Unit 4B, City" or "12 Main St #4B" -> "4B" (null when the typed address names no unit, or several)
+  function unitIn(text) { if (typeof deps.typedUnitOf === 'function') return deps.typedUnitOf(text); const m = /(?:\bunit|\bapt\.?|\bapartment|\bsuite|#)\s*([a-z0-9-]{1,8})\b/i.exec(String(text ?? '')); return m ? m[1].toUpperCase() : null; }
 
   // ---------------------------------------------------------------- moment 2a: scanning
   function stopScan() { seq++; if (ctl) { try { ctl.abort(); } catch { /* already finished */ } ctl = null; } }
@@ -340,7 +341,6 @@ export function mountAddProperty(root, deps) {
     S.result = null;
     // The unit the owner picked (or "whole building"): kept so the saved address names the unit, not only the building.
     S.unit = extra.unit ? clean(extra.unit, 20) : null;
-    S.wholeSaid = extra.ownerType === 'building' || extra.ownerType === 'house';
 
     const list = h('ol', { class: 'ap-stages', 'data-ap': 'stages' });
     const stages = []; // {key, label, done, row, textEl, stateEl, placeholder}
@@ -397,8 +397,8 @@ export function mountAddProperty(root, deps) {
       // the estimate's typed prices and settings belong to the address it sent: another address is scanned without them (review #6)
       S.handAssume = same ? deps.prefill?.assumptions ?? null : null;
       res = await deps.scan(S.typed, { picked: S.picked, unit: extra.unit ?? null, ...(handUnit && !extra.unit ? { handUnit } : {}), ownerType: extra.ownerType ?? null, residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume, onProgress, signal, ...handed });
-      // the handed-over unit, once the scan opened the property with it, names the unit in the saved street (review #5)
-      if (res?.ok === true && !res.needsUnit && !S.unit && handUnit && (res.identity?.scope ?? 'unit') === 'unit') S.unit = handUnit;
+      // a scan that does not say its scope: the handed-over unit still names the unit in the saved street (review #5)
+      if (res?.ok === true && !res.needsUnit && !res.part && !S.unit && handUnit && (res.identity?.scope ?? 'unit') === 'unit') S.unit = handUnit;
     } catch { res = null; } // nothing found is not an error here: the owner adds what they rent by hand
     settled = true;
     if (destroyed || seq !== mine) return;
@@ -458,8 +458,8 @@ export function mountAddProperty(root, deps) {
     // a list that is empty or cut short still lets the owner say which home is theirs
     const typedUnit = units.length === 0 || total > units.length ? h('form', { class: 'ap-entry', novalidate: true, 'data-ap': 'unit-typed', onsubmit: (e) => {
       e.preventDefault();
-      const v = clean(e.currentTarget.querySelector('input').value, 20);
-      if (v) runScan({ unit: v }); else e.currentTarget.querySelector('input').focus();
+      const raw = clean(e.currentTarget.querySelector('input').value, 20), v = typeof deps.oneUnit === 'function' ? deps.oneUnit(raw) : raw;
+      if (v) runScan({ unit: v }); else { count.textContent = 'Type one unit number.'; e.currentTarget.querySelector('input').focus(); }
     } },
       h('div', { class: 'ap-field' }, h('label', { for: `${id}-unit-typed` }, units.length ? 'Not in the list? Type your unit number' : 'Your unit number'),
         h('input', { type: 'text', id: `${id}-unit-typed`, autocomplete: 'off', maxlength: '20' })),
@@ -468,7 +468,7 @@ export function mountAddProperty(root, deps) {
       total > 1 ? h('p', { class: 'ap-muted', 'data-ap': 'unit-intro' }, `This address has ${total.toLocaleString('en-US')} homes.`) : null,
       filter, count, units.length ? list : null, typedUnit,
       h('div', { class: 'ap-actions ap-actions-start' },
-        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: 'building' }) }, 'I own the whole building'),
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: ask.whole === 'house' ? 'house' : 'building' }) }, ask.whole === 'house' ? 'I own the whole property' : 'I own the whole building'),
         deps.onCancel ? cancelButton() : null));
     focusOn(head);
     say('Which one is yours?');
@@ -478,14 +478,16 @@ export function mountAddProperty(root, deps) {
   function lotAsk(lot) {
     const typed = clean(lot.typed, 20), listed = (Array.isArray(lot.listed) ? lot.listed : []).map((u) => clean(u, 20)).filter(Boolean);
     const homes = Number(lot.homes) || 0;
-    const asTyped = typed && !listed.length; // the record names no units, so the one typed is the one meant by "One unit"
+    // "One unit" means the one typed; when several were typed none of them is, so which one is asked
+    const pickUnit = () => (lot.several ? renderUnits({ units: [], unitCount: homes, whole: lot.whole }) : runScan({ ownerType: 'condo', ...(typed ? { unit: typed } : {}) }));
     return h('div', { class: 'ap-part', role: 'group', 'data-ap': 'lot', 'aria-labelledby': `${id}-lot-h` },
       h('p', { class: 'ap-warn ap-warn-amber', id: `${id}-lot-h` }, h('strong', {}, `${clean(lot.label, 120)}.`)),
-      typed ? h('p', { class: 'ap-muted' }, `You typed Unit ${typed}. ${listed.length ? `The county record lists Unit ${listed.join(', ')} here` : 'The county record does not list the units here'}, so these figures are still for the whole lot.`) : null,
+      typed ? h('p', { class: 'ap-muted' }, `You typed Unit ${typed}. ${listed.length ? `The county record lists Unit ${listed.join(', ')} here` : 'The county record does not list the units here'}, so these figures are still for the whole lot.`)
+        : lot.several ? h('p', { class: 'ap-muted' }, 'You typed more than one unit, so these figures are still for the whole lot.') : null,
       h('p', { class: 'ap-muted' }, `The county record shows ${homes} homes on this parcel. Do you own or control the whole property, or one unit?`),
       h('div', { class: 'ap-actions ap-actions-start' },
         h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'lot-whole', onclick: () => runScan({ ownerType: lot.whole === 'house' ? 'house' : 'building' }) }, 'The whole property'),
-        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'lot-unit', onclick: () => runScan({ ownerType: 'condo', ...(asTyped ? { unit: typed } : {}) }) }, asTyped ? `One unit (Unit ${typed}, as you typed)` : 'One unit')));
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'lot-unit', onclick: pickUnit }, typed ? `One unit (Unit ${typed}, as you typed)` : 'One unit')));
   }
 
   // ---------------------------------------------------------------- moments 2c and 3: what we found, and where it is rented
@@ -547,15 +549,17 @@ export function mountAddProperty(root, deps) {
     }
     street = street || S.typed;
     // One home in a building: the street must carry the unit, or two units at one address would be saved as the same place.
-    const unit = S.unit || (S.wholeSaid ? null : unitIn(S.typed));
+    // Which unit, and whether any of this is theirs, is the scan's own scope (core/lot-scope.js); only without one is the typed text read here.
+    const part = S.result?.part ?? null, unsaid = part?.scope === 'whole_unsaid';
+    const unit = part?.scope === 'whole_said' ? null : part?.unit || S.unit || unitIn(S.typed);
     if (unit && !new RegExp(`(?:\\bunit|#|\\bapt\\.?|\\bsuite)\\s*${unit.replace(/[^a-z0-9]/gi, '')}\\b`, 'i').test(street)) street = `${street} Unit ${unit}`;
     // What the scan learned about the home itself (kind, bedrooms, where it is), so the page can compare it with similar listings.
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-    // While which part is theirs is unsaid, what the scan says is the whole lot's: none of it is saved as this host's.
-    const unsaid = Boolean(S.result?.lot);
+    // While which part is theirs is unsaid, what the scan says is the whole lot's: none of it is saved as this host's,
+    // and the place is marked so that no later screen takes it for one home.
     const beds = S.result ? (Array.isArray(S.result.facts) ? S.result.facts : []).find((f) => f?.key === 'bedrooms')?.value : null;
     const at = S.result?.profile?.attributes?.location?.value;
-    const about = S.result ? { type: !unsaid && typeof S.result.type === 'string' ? S.result.type : null, bedrooms: unsaid ? null : num(beds), lat: num(at?.lat), lng: num(at?.lng) } : null;
+    const about = S.result ? { type: !unsaid && typeof S.result.type === 'string' ? S.result.type : null, bedrooms: unsaid ? null : num(beds), lat: num(at?.lat), lng: num(at?.lng), ...(unsaid ? { scope: 'whole_unsaid', homes: num(S.result.lot?.homes) } : {}) } : null;
     return {
       place: { address: street || null, city: city || null, state: state || null, zip: zip || null, title: street },
       about,
@@ -575,7 +579,7 @@ export function mountAddProperty(root, deps) {
   function recompute({ keepOrder = false } = {}) {
     const scan = S.result;
     if (!scan?.profile || typeof deps.summarizeScanProfile !== 'function') return false;
-    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume ?? null });
+    const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, part: scan.part, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume ?? null });
     const { facts, ideas, income } = readFindings(next);
     S.facts = facts; S.income = income; S.profileNow = next.profile;
     if (keepOrder) { // the photo: keep the order of the ideas already on screen as their ranges change
@@ -647,7 +651,7 @@ export function mountAddProperty(root, deps) {
     }
 
     const tiles = new Map(), ideas = new Map();
-    const lot = S.result?.lot ?? null;
+    const lot = S.result?.lot ?? null, shared = S.result?.shared ?? null;
     const factsList = h('ul', { class: 'ap-facts', 'data-ap': 'facts', 'aria-label': lot ? 'About the whole lot' : 'About your property', hidden: true });
     const groups = h('div', { class: 'ap-idea-groups' });
     const easyList = h('div', { class: 'ap-ideas' });
@@ -851,7 +855,8 @@ export function mountAddProperty(root, deps) {
     const photoSlot = canShowPhoto ? h('div', { 'data-ap': 'photo', hidden: true }) : null;
     const idText = identityText(S.identity, found);
     const idLine = idText ? h('p', { class: 'ap-muted', 'data-ap': 'identity', 'data-identity': S.identity?.status ?? '' }, idText) : null;
-    const parts = [whereLine(), head, idLine, lot ? lotAsk(lot) : null, found ? factsList : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
+    const parts = [whereLine(), head, idLine, lot ? lotAsk(lot) : null, found ? factsList : null,
+      shared ? h('p', { class: 'ap-muted', 'data-ap': 'shared' }, `Yard, driveway, garage and the rest of the lot: ${clean(shared.label, 80).replace(/^S/, 's')}.`) : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
 
     if (!found) {
       const field = (name, label, attrs) => {
@@ -927,8 +932,8 @@ export function mountAddProperty(root, deps) {
     if (photoSlot) mountPhoto(photoSlot, () => { syncFindings(); sync(); });
     focusOn(head);
     if (!found) say('Add what you rent here.');
-    else if (S.facts.length) say(`Found ${plural(S.facts.length, 'thing')} about your property.`);
-    else say(`Found ${plural(S.ideas.length, 'idea')} for your property.`);
+    else if (S.facts.length) say(`Found ${plural(S.facts.length, 'thing')} about ${lot ? 'the whole lot. Which part is yours?' : 'your property.'}`);
+    else say(`Found ${plural(S.ideas.length, 'idea')} for ${lot ? 'the whole lot. Which part is yours?' : 'your property.'}`);
   }
 
   function mountPhoto(slot, refreshFindings) {

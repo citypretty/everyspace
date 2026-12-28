@@ -678,10 +678,13 @@ function ideasNow() {
 // with similar listings. A place added by hand, or before this was kept, has none, and then nothing is compared.
 const ABOUT_KEY = 'everyspace.about';
 function readAbout() { try { const o = JSON.parse(localStorage.getItem(ABOUT_KEY) ?? '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } }
+// A lot with several homes added before the host said which part is theirs keeps only that marker: no kind, size or position, so nothing
+// below can compare or price it as if it were one home.
 function saveAbout(placeId, about) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const a = about && typeof about === 'object' ? { type: ['house', 'condo'].includes(about.type) ? about.type : null, bedrooms: n(about.bedrooms), lat: n(about.lat), lng: n(about.lng) } : null;
-  try { const o = readAbout(); if (a && a.type && a.bedrooms != null) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+  const open = about?.scope === 'whole_unsaid' ? { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: n(about.homes) } : null;
+  try { const o = readAbout(); if (open) o[placeId] = open; else if (a && a.type && a.bedrooms != null) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
 }
 // What comparable listings ask for amenities this place does not have yet (core/value-cards.js). Only for a place whose kind,
 // bedrooms and position the scan found, and only inside the area the figures cover. What the photos show, and a pool or backyard
@@ -1892,6 +1895,7 @@ function referenceFor(s, unit) {
   if (!A || !T || !G || !F) return '';
   const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
   const about = readAbout()[s.property_id];
+  if (about?.scope === 'whole_unsaid') return none('this lot has several homes, and which part is yours was not said when the place was added.');
   if (!about || typeof about.lat !== 'number') return none('Everyspace does not have this place\'s position and size. They come from the address scan when a place is added with “Add listing”.');
   const monthly = unit === 'month';
   const a = A.askingFor({ categoryKey: key, bedrooms: about.bedrooms, lat: about.lat, lng: about.lng, stay: monthly ? 'monthly' : 'short' }, monthly ? T.ASKING_PRICES_LA_MONTHLY : T.ASKING_PRICES_LA, F.neighbourhoods, G.distanceM);
@@ -2047,7 +2051,7 @@ function mountAdd(root, { pending = null, onCancel = null } = {}) {
   const m = ADD.mods;
   const handle = m.panel.mountAddProperty(root, {
     scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, { ...opts, listedPrices: LISTED_PRICES }),
-    summarizeScanProfile: m.scan?.summarizeScanProfile,
+    summarizeScanProfile: m.scan?.summarizeScanProfile, typedUnitOf: m.scan?.typedUnitOf, oneUnit: m.scan?.oneUnit,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : null,

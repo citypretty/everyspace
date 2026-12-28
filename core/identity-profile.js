@@ -106,28 +106,39 @@ export function withIdentity(profile, property, now) {
   return p;
 }
 
+/** Facts of the lot or the building as a whole: on a parcel with 2+ homes they are shared, never one unit's. */
+export const SHARED_LOT_KEYS = Object.freeze(['lot_area_sqft', 'front_yard_sqft', 'back_yard_sqft', 'side_yard_sqft', 'yard_area_sqft', 'usable_yard_sqft', 'usable_front_yard_sqft', 'usable_back_yard_sqft', 'green_area_sqft', 'paved_area_sqft',
+  'pool_area_sqft', 'tree_cover_sqft', 'roof_area_sqft', 'building_footprint_sqft', 'pool_present', 'garage_present', 'garage_area_sqft', 'driveway_area_sqft', 'parking_spaces', 'shed_present', 'shed_area_sqft',
+  'adu_present', 'adu_area_sqft', 'adu_bedrooms']);
+/** Said wherever a shared fact is left out for one unit. */
+export const SHARED_NOTE = 'Shared with the other homes \u2014 not counted';
+
 /**
  * One unit in a building whose record is the whole building (no record of its own): the record's home size, bedrooms and bathrooms are
- * the building's totals, never the unit's, so they become "not known" until the owner gives theirs (defect D6). Used by the estimator
- * page and the Host Console's quick scan alike (review of the default-feasible change, finding 1). Owner-confirmed values stay.
+ * the building's totals, never the unit's, so they become "not known" until the owner gives theirs (defect D6), and the yards, parking and
+ * other shared parts of the lot are not counted as the unit's. A record with 2+ homes on it is the whole building even when it carries a unit
+ * label. Used by the estimator page, the Host Console's quick scan and the hand-off summary alike. Owner-confirmed values stay.
  * Pure: returns a new profile, or the same one when nothing applies.
  * @param {any} profile the merged profile (owner answers on top)
  * @param {any} baseAttrs the looked-up attributes (before owner answers)
+ * @param {{scope:string}} [part] the scope (core/lot-scope.js whichPart): anything but one unit changes nothing
  */
-export function unitOfBuildingRecord(profile, baseAttrs) {
+export function unitOfBuildingRecord(profile, baseAttrs, part = { scope: 'unit' }) {
+  if (part.scope !== 'unit') return profile;
   const has = (/** @type {any} */ x) => x && x.tag !== 'unavailable' && x.value !== null && x.value !== undefined;
   const at = profile?.attributes ?? {}, bt = baseAttrs ?? {};
-  // a unit's OWN record (a condominium unit parcel: the record names the unit) holds the unit's figures: kept
-  if (has(bt.unit_label) && bt.unit_label.tag !== 'owner-confirmed') return profile;
+  const onParcel = [at.units, bt.units].some((x) => has(x) && Number(x.value) >= 2);
+  // a unit's OWN record (a condominium unit parcel: the record names the unit and holds no other home) has the unit's figures: kept
+  if (!onParcel && has(bt.unit_label) && bt.unit_label.tag !== 'owner-confirmed') return profile;
   const n = [at.units, bt.units, at.complex_unit_count].map((x) => (has(x) && x.tag !== 'owner-confirmed' ? Number(x.value) : null)).find((x) => x !== null && x >= 2) ?? null;
   const recType = has(bt.property_type) ? bt.property_type.value : null;
-  if (n === null && recType !== 'multi_family') return profile;
+  if (n === null && !onParcel && recType !== 'multi_family') return profile;
   let out = profile;
-  for (const k of ['living_area_sqft', 'bedrooms', 'bathrooms']) {
+  const drop = (/** @type {string} */ k, /** @type {(a:any)=>string} */ why) => {
     const a = out.attributes[k];
-    if (has(a) && a.tag !== 'owner-confirmed') {
-      out = { ...out, attributes: { ...out.attributes, [k]: unavailable(`The record is for the whole ${n ? `${n}-unit ` : ''}building (${Number(a.value).toLocaleString('en-US')} in all), not your unit: type your unit's own number.`, a.source) } };
-    }
-  }
+    if (has(a) && a.tag !== 'owner-confirmed') out = { ...out, attributes: { ...out.attributes, [k]: unavailable(why(a), a.source) } };
+  };
+  for (const k of ['living_area_sqft', 'bedrooms', 'bathrooms']) drop(k, (a) => `The record is for the whole ${n ? `${n}-unit ` : ''}building (${Number(a.value).toLocaleString('en-US')} in all), not your unit: type your unit's own number.`);
+  if (onParcel || recType === 'multi_family') for (const k of SHARED_LOT_KEYS) drop(k, () => `${SHARED_NOTE}.`);
   return out;
 }

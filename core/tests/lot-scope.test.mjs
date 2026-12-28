@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { whichPart, partOf, viewOfPart, addressForPart, oneUnit } from '../lot-scope.js';
 import { buildSummary } from '../handoff-summary.js';
 import { unitOfBuildingRecord, SHARED_LOT_KEYS } from '../identity-profile.js';
-import { scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js';
+import { addressWithUnit, answerScan, scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js';
 import { apartments, typedAt } from '../../tests/support/apartments-world.mjs';
 
 const NOW = '2026-11-27T12:00:00Z';
@@ -19,6 +19,14 @@ const TABLE = [
   [1, '2', '2', null, ['unit', '2', 'record']],
   [1, '2', null, ONE, ['unit', '2', 'host']],
   [1, null, null, WHOLE, ALL],
+  // a record that is one unit's own never answers for another unit, typed or answered
+  [1, '1', 'Apt 99', null, ['unit_not_found', '99', 'typed']],
+  [null, '1', 'Apt 99', null, ['unit_not_found', '99', 'typed']], // a condominium record states no number of homes
+  [1, '1', 'Apt 99', ONE, ['unit_not_found', '99', 'host']],
+  [1, '1', null, NAMED, ['unit_not_found', '5', 'host']],
+  [1, '5', 'Apt 99', NAMED, ['unit', '5', 'host']], // corrected to the unit on record
+  [1, '1', '#01', null, ['unit', '1', 'record']],
+  [1, '1', 'Apt 99', WHOLE, ALL],
   [null, null, null, null, ['whole_said', null, 'homes_unknown']],
   ...[2, 3, 8].flatMap((homes) => [
     [homes, null, null, null, OPEN],
@@ -117,6 +125,51 @@ test('blocker 2: "Unit 2" on that parcel is the unit: no beds, yard or private-r
   assert.deepEqual(r.part, { scope: 'unit', unit: '2', source: 'typed' });
   onlyTheUnit(r, 'typed');
   onlyTheUnit({ ...r, ...summarizeScanProfile(r.profile, { type: r.type, part: r.part, now: NOW }) }, 'recounted');
+});
+
+const adu = (deps = {}, unit = '') => scanProperty(typedAt(unit), { fetch: apartments(null, 'adu'), now: NOW, ...deps });
+const condo = (unit, deps = {}) => scanProperty(typedAt(unit), { fetch: apartments(null, 'condo'), now: NOW, ...deps });
+
+test('one condominium record, "Unit 1": "Apt 99" does not open it; no bed or figure of Unit 1; Unit 1 itself still opens', async () => {
+  for (const [unit, deps] of [['Apt 99', {}], ['', { unit: '99' }], ['', { scope: 'unit', handUnit: '99' }], ['Apt 99', { ownerType: 'condo' }], ['Apt 1', { unit: '99' }]]) {
+    const r = await condo(unit, deps), name = JSON.stringify([unit, deps]);
+    assert.equal(r.identity.code, 'unit_not_found', name); assert.match(r.identity.reason, /^Unit 99 was not found at this address\./, name);
+    assert.deepEqual([r.facts, r.ideas, r.profile, r.type, r.part], [[], [], null, null, undefined], name);
+    assert.deepEqual(r.needsUnit, { units: [{ unit: '1', label: 'Unit 1' }], unitCount: 1, missed: { unit: '99', address: typedAt('Unit 99') } }, name);
+  }
+  for (const [unit, deps] of [['', {}], ['Apt 1', {}], ['Apt 99', { unit: '1' }]]) {
+    const r = await condo(unit, deps);
+    assert.deepEqual([r.part.scope, r.part.unit, r.facts.find((f) => f.key === 'bedrooms').value], ['unit', '1', 2]);
+  }
+});
+
+test('one condominium record, another unit typed: no hand-off summary, and never the lot\'s or a house\'s view', () => {
+  const rec = { attributes: { unit_label: m('1'), property_type: m('condo'), bedrooms: m(2) }, history: {} }, address = typedAt('Apt 99'), part = partOf(rec, { address });
+  assert.equal(part.scope, 'unit_not_found');
+  assert.equal(viewOfPart(part, { record: 'condo' }), 'condo');
+  assert.equal(buildSummary({ profile: rec, address, residence: 'yes', feasibility: { assessments: [] }, ranking: [], opps: [], now: NOW }), null);
+});
+
+test('the open question answered from the scan already made is the same as scanning again with that answer', async () => {
+  for (const [open, again] of [[await adu(), adu], [await scan('Unit 3'), (d) => scan('Unit 3', d)]]) {
+    assert.equal(open.part.scope, 'whole_unsaid');
+    for (const [said, deps] of [['whole', { ownerType: open.lot.whole }], ['unit', { ownerType: 'condo' }]]) {
+      const a = answerScan(open, said, { now: NOW }), b = await again(deps);
+      for (const k of ['type', 'part', 'facts', 'ideas', 'shared', 'lot']) assert.deepEqual(a[k], b[k], `${said}: ${k}`);
+      assert.equal(a.identity.scope, b.identity.scope, said);
+    }
+  }
+  const one = answerScan(await adu(), 'unit', { now: NOW });
+  onlyTheUnit(one, 'one home of a house with a second home');
+  const all = answerScan(await adu(), 'whole', { now: NOW });
+  assert.equal(all.facts.find((f) => f.key === 'bedrooms').value, 5); assert.ok(all.ideas.some((i) => i.lowCents > 0));
+});
+
+test('addressWithUnit: added, kept, or put in place of another', () => {
+  assert.equal(addressWithUnit(typedAt(), '3'), typedAt('Unit 3'));
+  assert.equal(addressWithUnit(typedAt('Apt 3'), '3'), typedAt('Apt 3'));
+  assert.equal(addressWithUnit(typedAt('Apt 99'), '1'), typedAt('Unit 1'));
+  assert.equal(addressWithUnit('1 No Name Rd', '2'), '1 No Name Rd Unit 2');
 });
 
 test('quick scan: every way to say one unit gives the same unit view; whole stays whole, record label or not', async () => {

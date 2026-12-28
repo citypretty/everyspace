@@ -670,7 +670,7 @@ const coverageWord = (x) => (x?.rulesApplied === true ? 'full' : x?.rulesCoverag
 function ideasNow() {
   const o = readIdeas();
   return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => {
-    const money = x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
+    const money = partState(p.id) === 'said' && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
     return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x) };
   }));
 }
@@ -682,16 +682,34 @@ function readAbout() { try { const o = JSON.parse(localStorage.getItem(ABOUT_KEY
 // below can compare or price it as if it were one home.
 function saveAbout(placeId, about) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
-  const a = about && typeof about === 'object' ? { type: ['house', 'condo'].includes(about.type) ? about.type : null, bedrooms: n(about.bedrooms), lat: n(about.lat), lng: n(about.lng) } : null;
+  const a = about && typeof about === 'object' ? { type: ['house', 'condo'].includes(about.type) ? about.type : null, bedrooms: n(about.bedrooms), lat: n(about.lat), lng: n(about.lng),
+    ...(['unit', 'whole'].includes(about.scope) ? { scope: about.scope, homes: n(about.homes) } : {}) } : null; // once it is said which part is theirs, that is kept, with what is known
   const open = about?.scope === 'whole_unsaid' ? { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: n(about.homes) } : null;
-  try { const o = readAbout(); if (open) o[placeId] = open; else if (a && a.type && a.bedrooms != null) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+  try { const o = readAbout(); if (open) o[placeId] = open; else if (a && (a.scope || (a.type && a.bedrooms != null))) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+}
+// Whether it is known which part of the parcel a saved place is: 'said'; 'unsaid' (several homes, never answered); 'unchecked' (saved before
+// this was asked, so nothing says how many homes its record holds); null when no scan's figures were kept. Until it is 'said', what was saved
+// from the scan stays saved, and is neither shown nor compared as the host's own.
+function partState(placeId) {
+  const a = readAbout()[placeId], ideas = readIdeas()[placeId];
+  if (a?.scope === 'whole_unsaid') return 'unsaid';
+  if (['unit', 'whole'].includes(a?.scope)) return 'said';
+  return a?.type || Number.isFinite(a?.bedrooms) || Number.isFinite(a?.lat) || (Array.isArray(ideas) && ideas.some((x) => x?.fromScan === true && Number.isFinite(x.lowCents))) ? 'unchecked' : null;
+}
+const aboutSaid = (placeId) => (partState(placeId) === 'said' ? readAbout()[placeId] : null);
+function partNotice(p) {
+  const st = partState(p.id); if (st !== 'unsaid' && st !== 'unchecked') return '';
+  const homes = readAbout()[p.id]?.homes;
+  return `<div class="card flat" data-part-notice="${st}" style="margin-top:12px"><p class="small" style="margin:0 0 8px">${st === 'unsaid' ? `The county record shows ${homes >= 2 ? esc(homes) : 'several'} homes on this lot, so its bedrooms and figures are not used as yours yet.`
+    : 'This place was saved before Everyspace asked which part of a lot is yours. The bedrooms and figures saved with it are kept, but not used until you check.'}</p>
+    <button class="btn sm primary" data-act="whichpart" data-id="${p.id}">${st === 'unsaid' ? 'Tell us which part is yours' : 'Check this place again'}</button></div>`;
 }
 // What comparable listings ask for amenities this place does not have yet (core/value-cards.js). Only for a place whose kind,
 // bedrooms and position the scan found, and only inside the area the figures cover. What the photos show, and a pool or backyard
 // already added as a space, are left out. Returns null when nothing can honestly be said.
 function compareFor(placeId, spaceId = null) {
   return (photos) => {
-    const a = readAbout()[placeId], V = MODS.vc, D = MODS.fv?.FEATURE_VALUES_LA, T = MODS.tags;
+    const a = aboutSaid(placeId), V = MODS.vc, D = MODS.fv?.FEATURE_VALUES_LA, T = MODS.tags;
     if (!a || !V || !D || !T || !V.covers(a.lat, a.lng, D)) return null;
     const spaces = placeSpaces(placeId), subject = V.subjectFor(spaces, a, spaceId); // the whole home, or a guest house as a small home; nothing for a pool or a driveway
     if (!subject) return null;
@@ -1136,9 +1154,8 @@ function suggestHtml() {
 function suggestFacts() {
   const out = {};
   if (!MODS.vc || !MODS.fv) return out;
-  const about = readAbout();
   for (const p of S.properties) {
-    const a = about[p.id]; if (!a || !MODS.vc.covers(a.lat, a.lng, MODS.fv.FEATURE_VALUES_LA)) continue;
+    const a = aboutSaid(p.id); if (!a || !MODS.vc.covers(a.lat, a.lng, MODS.fv.FEATURE_VALUES_LA)) continue;
     const spaces = placeSpaces(p.id), subject = MODS.vc.subjectFor(spaces, a); if (!subject) continue;
     const kinds = new Set(spaces.map((x) => x.category));
     const seen = MODS.tags ? MODS.tags.featuresSeen(PHOTO_STORES.get(p.id)?.items ?? []) : [];
@@ -1359,6 +1376,7 @@ function placesView() {
     ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
       <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
         <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
+      ${partNotice(p)}
       ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<div class="card" style="margin-top:12px"><p class="muted small" style="margin:0">What do you rent here? Tap to add it.</p>
         <div class="quick">${QUICK_TYPES.map((k) => `<button class="btn sm" data-act="quickspace" data-id="${p.id}" data-type="${k}">${esc(SPACE_TYPES[k])}</button>`).join('')}</div></div>`}
     </section>`).join('')}`;
@@ -1895,10 +1913,12 @@ function referenceFor(s, unit) {
   if (!A || !T || !G || !F) return '';
   const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
   const about = readAbout()[s.property_id];
-  if (about?.scope === 'whole_unsaid') return none('this lot has several homes, and which part is yours was not said when the place was added.');
+  if (about?.scope === 'whole_unsaid') return none('this lot has several homes, and which part is yours was not said when the place was added. Use “Tell us which part is yours” on Listings.');
+  if (partState(s.property_id) === 'unchecked') return none('this place was saved before Everyspace asked which part of a lot is yours. Use “Check this place again” on Listings.');
   if (!about || typeof about.lat !== 'number') return none('Everyspace does not have this place\'s position and size. They come from the address scan when a place is added with “Add listing”.');
   const monthly = unit === 'month';
-  const a = A.askingFor({ categoryKey: key, bedrooms: about.bedrooms, lat: about.lat, lng: about.lng, stay: monthly ? 'monthly' : 'short' }, monthly ? T.ASKING_PRICES_LA_MONTHLY : T.ASKING_PRICES_LA, F.neighbourhoods, G.distanceM);
+  const a = A.askingFor({ categoryKey: key, bedrooms: about.type ? about.bedrooms : null, // a whole building's bedrooms are not one home's
+    lat: about.lat, lng: about.lng, stay: monthly ? 'monthly' : 'short' }, monthly ? T.ASKING_PRICES_LA_MONTHLY : T.ASKING_PRICES_LA, F.neighbourhoods, G.distanceM);
   if (!a) return none('the published data has too few similar listings near this place, or does not cover it.');
   const k = monthly ? 30 : 1, usd = (d) => `$${Math.round(d * k).toLocaleString('en-US')}`;
   return `<div class="refbox small" data-ref="sourced"><b>Listed asking price, not earnings.</b> ${a.listings.toLocaleString('en-US')} ${esc(a.group)} ${a.level === 'neighbourhood' ? `near ${esc(a.place)}` : `across ${esc(a.place)}`} ask a median of ${usd(a.median)} ${monthly ? 'a month (30 nights at their nightly asking price; monthly discounts are not taken off)' : 'a night'}; the middle half ask ${usd(a.p25)} to ${usd(a.p75)}. Confidence: low (what hosts ask, not what guests paid).
@@ -2047,20 +2067,21 @@ function handedAssumptions(m, pending) {
   } catch { return {}; }
 }
 /** @param {HTMLElement} root @param {{pending?: object|null, onCancel?: (() => void)|null}} how  `pending` = the place handed over from the estimator */
-function mountAdd(root, { pending = null, onCancel = null } = {}) {
+function mountAdd(root, { pending = null, onCancel = null, recheck = null } = {}) {
   const m = ADD.mods;
   const handle = m.panel.mountAddProperty(root, {
     scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, { ...opts, listedPrices: LISTED_PRICES }),
-    summarizeScanProfile: m.scan?.summarizeScanProfile, typedUnitOf: m.scan?.typedUnitOf, oneUnit: m.scan?.oneUnit,
+    summarizeScanProfile: m.scan?.summarizeScanProfile, answerScan: m.scan?.answerScan, typedUnitOf: m.scan?.typedUnitOf, oneUnit: m.scan?.oneUnit,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
-    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : null,
+    prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : recheck ? { address: fullAddress(recheck) } : null,
+    recheck: Boolean(recheck),
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
-    onDone: (result) => saveProperty(result, pending),
+    onDone: (result) => (recheck ? saveRecheck(recheck.id, result) : saveProperty(result, pending)),
     ...(onCancel ? { onCancel } : {}),
   });
   // An address that arrives from the estimator is scanned straight away. The panel has no option for that, so its address form is sent as if the host had pressed "Scan my property".
-  const ask = pending?.address ? root.querySelector('form[data-ap="ask"]') : null;
+  const ask = pending?.address || (recheck && fullAddress(recheck)) ? root.querySelector('form[data-ap="ask"]') : null;
   if (ask) { if (ask.requestSubmit) ask.requestSubmit(); else ask.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }
   return handle;
 }
@@ -2079,6 +2100,36 @@ function addDialog(pending = null) {
     ADD.dialog = { root, handle: mountAdd(root, { pending, onCancel: closeDialog }) };
     if (!pending) root.querySelector('input')?.focus();
   });
+}
+// A saved place whose part of the lot is not known: its address is looked up again and, only if the record leaves it open, one question is asked.
+// What was saved stays as it is until that is answered.
+function partDialog(place) {
+  openDialog('<div class="dh"><h2>Which part is yours?</h2></div><div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>');
+  const root = dlg().querySelector('[data-add-panel]');
+  loadAddMods().then((m) => {
+    if (!root.isConnected || !dlg().open) return;
+    if (!m) { closeDialog(); toast('The address lookup could not be loaded. Nothing was changed.', true); return; }
+    root.replaceChildren();
+    ADD.dialog = { root, handle: mountAdd(root, { recheck: place, onCancel: closeDialog }) };
+  });
+}
+async function saveRecheck(placeId, result) {
+  const place = S.properties.find((p) => p.id === placeId); if (!place) throw new Error('That place is no longer here.');
+  // a unit the host named now goes into the address, or two units of one building would look the same
+  const address = result.unit && place.address ? clean(ADD.mods.scan.addressWithUnit(place.address, result.unit), 200) : place.address;
+  if (address !== place.address) {
+    try { must(await sb.from('properties').update({ address }).eq('id', placeId)); }
+    catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; }
+    place.address = address;
+  }
+  const next = scanIdeas(result), keys = new Set(next.map((x) => x.key));
+  // an idea saved earlier that this answer has no figure for stays, by name only
+  const old = (readIdeas()[placeId] ?? []).filter((x) => x && !keys.has(x.key)).map((x) => ({ key: x.key, label: x.label }));
+  saveIdeas(placeId, [...next, ...old]); saveAbout(placeId, result.about);
+  if (dlg().open) closeDialog();
+  render();
+  const a = result.about;
+  toast(a?.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.' : a?.homes >= 2 ? 'Saved: the whole lot is yours.' : 'Checked and saved.', false, true);
 }
 // This panel stays connected on the Listings tab and keeps its state on other tabs.
 function wantsInline() { return Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed); }
@@ -2104,6 +2155,8 @@ function inlinePanel() {
   ADD.inline = { root, key, handle: null };
   ADD.inline.handle = mountAdd(root, { pending, onCancel: pending ? () => { clearPending(); render(); } : null }); // with nothing handed over there is nothing to go back to, so no Cancel
 }
+const scanIdeas = (result) => (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24)
+  .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x), fromScan: true }));
 // "Add property" was pressed. Saves the place, each space, and where each is already listed. Once the place itself is saved this
 // never rejects for something the host could only fix by pressing again (that would add the place twice): what could not be added is named instead.
 async function saveProperty(result, pending = null) {
@@ -2160,8 +2213,7 @@ async function saveProperty(result, pending = null) {
   // d. the scan's ideas stay with the place in this browser, for the assistant, each with whether local rules were applied to its
   // figure. When there was no scan here (nothing found), the estimate's ideas are kept by name only: never a figure from the link,
   // and never when this page's scan ran (its answer, e.g. "not permitted" after "Do you live here?", is the one that counts).
-  const ideas = (Array.isArray(result.ideas) ? result.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24)
-    .map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key, lowCents: Number.isFinite(x.lowCents) ? x.lowCents : null, highCents: Number.isFinite(x.highCents) ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x), fromScan: true }));
+  const ideas = scanIdeas(result);
   saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
   saveAbout(place.id, result.about);
   // e. show it
@@ -2747,6 +2799,7 @@ document.addEventListener('click', async (e) => {
       toast(feed.error ? `${siteName(channel)} added to this space. Create its Everyspace link under “Listings”.` : `${siteName(channel)} added to this space. Connect its calendar under “Listings”.`, Boolean(feed.error));
     });
   }
+  else if (a === 'whichpart') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) partDialog(p); }
   else if (a === 'editplace') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) placeDialog({}, p); }
   else if (a === 'editspace') { editSpaceDialog(t.dataset.id); }
   else if (a === 'droppending') { e.preventDefault(); clearPending(); render(); }

@@ -176,7 +176,7 @@ import { helpFor } from '../core/data/site-help.js';
 import { scanProperty } from '../estimate/quick-scan.js';
 import { apartments, typedAt, STREET } from './support/apartments-world.mjs';
 /** The unit the synthetic assessor record itself carries (null: none), for the real scan above. */
-let recordUnit = null;
+let recordUnit = null, parcel = 'apartments';
 
 const now = Date.now(); const iso = (ms) => new Date(ms).toISOString();
 const empty = () => ({ profiles: [{ id: U, full_name: 'Test Host' }], properties: [], spaces: [], channel_listings: [], calendar_imports: [], calendar_feeds: [], reservations: [], booking_holds: [], booking_alerts: [], conflicts: [], earnings_ledger: [] });
@@ -208,7 +208,7 @@ const FAKE_SCAN = (mapResult) => {
     // a lot with several homes: the REAL estimate/quick-scan.js, run by the test over synthetic county records (tests/support/apartments-world.mjs)
     if (/fixture way/i.test(address)) return window.__realScan(address, { unit: opts.unit ?? null, ownerType: opts.ownerType ?? null, residence: opts.residence ?? null, rulePlace: opts.rulePlace ?? '' });
     const evil = address.includes('<');
-    return { ok: true, needsUnit: null, address, parts: split(address), type: 'house',
+    return { ok: true, needsUnit: null, address, parts: split(address), type: 'house', part: { scope: 'whole_said', unit: null, source: 'one_home' }, // as the real scan says of one home on its lot
       facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
       ideas: evil ? EVIL : /cochran/i.test(address) ? COCHRAN : HOUSE,
       // as the real scan does for a found address: the bedrooms as a number, and where the home is (Woodland Hills here)
@@ -228,7 +228,7 @@ const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r',
 async function open(backend, { viewport = { width: 1280, height: 900 }, signedIn = true, fake = true, photo = false, expectedError } = {}) {
   const context = await browser.newContext({ viewport }); await wire(context, backend, seen);
   if (photo) await context.route(PHOTO_REQUEST, (route) => mockPhoto(route));
-  if (fake) await context.exposeFunction('__realScan', (address, opts) => scanProperty(address, { ...opts, fetch: apartments(recordUnit) }));
+  if (fake) await context.exposeFunction('__realScan', (address, opts) => scanProperty(address, { ...opts, fetch: apartments(recordUnit, parcel) }));
   if (fake) await context.addInitScript(FAKE_SCAN, photo ? mapScan() : null);
   if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-seeded')) { localStorage.setItem('mock-sb-session', s); localStorage.setItem('mock-seeded', '1'); } } catch {} }, session); // once per context: leaving an account reloads the page, which must not sign it back in
   const page = await context.newPage(); watch(page, errors, expectedError); return { context, page };
@@ -659,7 +659,7 @@ try {
     const b = new Backend(data); const { context, page } = await open(b);
     await context.addInitScript(() => { window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), assistantChat: true }; }); // the paid-model parts are opt-in (D12)
     // ideas from this place's estimate, as the hand-over leaves them in this browser
-    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true },
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.about', JSON.stringify({ p1: { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole', homes: 1 } })); localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'private_room', label: 'Private room', lowCents: 434400, highCents: 1218000 }, { key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true },
       // a range that came from a link (no fromScan): never shown; one worked out here with no local rule applied: shown with the warning
       { key: 'rv_parking', label: 'RV parking', lowCents: 1234500, highCents: 6789000 }, { key: 'workspace', label: 'Workspace', lowCents: 50000, highCents: 90000, fromScan: true, rulesApplied: false }] })); } catch {} });
     await page.goto(PAGE); await page.waitForSelector('#assistant .item');
@@ -673,7 +673,7 @@ try {
     check(await page.locator('#ask').count() === 1 && await page.locator('#suggest [data-act=suggest]').count() === 1, 'the question box and “Suggest next steps” are there');
     await shot(page, 'assistant');
     // partly checked (the garage idea is kept for the steps below): a use the place's verified rules do not cover says "no local rule on file", not the red "NOT applied"
-    await context.addInitScript(() => { try { localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true }, { key: 'pool', label: 'Pool', lowCents: 70000, highCents: 80000, fromScan: true, rulesApplied: false, rulesCoverage: 'no_rule_on_file' }] })); } catch {} });
+    await context.addInitScript(() => { try { localStorage.setItem('everyspace.about', JSON.stringify({ p1: { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole', homes: 1 } })); localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: [{ key: 'garage_storage', label: 'Garage storage', lowCents: 120000, highCents: 340000, fromScan: true, rulesApplied: true }, { key: 'pool', label: 'Pool', lowCents: 70000, highCents: 80000, fromScan: true, rulesApplied: false, rulesCoverage: 'no_rule_on_file' }] })); } catch {} });
     await page.goto(PAGE); await page.waitForSelector('#assistant .item');
     const advice2 = await page.locator('#assistant .item').evaluateAll((els) => els.map((e) => [e.dataset.advice, e.querySelector('b').textContent, e.querySelector('.grow').textContent]));
     check(advice2.some(([k, t, d]) => k === 'idea-not-added' && /Pool/.test(t) && /\$700 to \$800 a year; no local rule is on file for this use: check before renting/.test(d) && !/NOT applied/.test(d)), `a use the place's rules do not cover says "no local rule on file", not "NOT applied" (${JSON.stringify(advice2)})`);
@@ -994,7 +994,9 @@ try {
       await o.page.click('.ap [data-ap=scan]'); await found(o.page);
       return { ...o, b };
     };
-    const added = async (page, b) => { await page.click('.ap [data-ap=add]'); await toastText(page);
+    const answered = async (page, b, said) => { await page.click(`.ap [data-ap=part-${said}]`); return saved(page, b); };
+    const added = async (page, b) => { await page.click('.ap [data-ap=add]'); return saved(page, b); };
+    const saved = async (page, b) => { await toastText(page);
       const id = b.db.properties[0].id;
       return page.evaluate((i) => ({ ideas: JSON.parse(localStorage.getItem('everyspace.ideas') ?? '{}')[i] ?? [], about: JSON.parse(localStorage.getItem('everyspace.about') ?? '{}')[i] ?? null }), id); };
     const lot = (page) => page.locator('.ap [data-ap=lot]');
@@ -1018,10 +1020,18 @@ try {
       check(await page.locator('.ap .ap-idea-why').count() === 0 && await page.locator('.ap [data-ap=facts]').getAttribute('aria-label') === 'About the whole lot', `${name}: nothing about the lot is called the host\u2019s own`);
       check(await said(page, /^Found \d+ things about the whole lot\. Which part is yours\?$/), `${name}: the announcement says the whole lot too`);
       await page.locator('.ap [data-idea=private_room]').check();
-      const kept = await added(page, b);
-      check(kept.ideas.length === 0, `${name}: added while unsaid, no whole-lot figure is saved (${JSON.stringify(kept.ideas)})`);
-      check(JSON.stringify(kept.about) === JSON.stringify({ type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: 8 }), `${name}: the place is marked as unsaid, with no fact of the lot (${JSON.stringify(kept.about)})`);
-      check(posts(b, 'properties')[0].address === (/^Unit/.test(typed) ? `${STREET} ${typed}` : STREET), `${name}: the saved street has only a unit the host typed (${posts(b, 'properties')[0].address})`);
+      // Add without an answer: asked right there, nothing saved before the tap, and what was ticked is kept
+      await page.click('.ap [data-ap=add]');
+      await page.waitForSelector('.ap [data-ap=part-ask]');
+      check(posts(b, 'properties').length === 0 && await page.locator('.ap [data-ap=add]').isHidden(), `${name}: "Add property" asks which part is theirs and saves nothing yet`);
+      const n = (await scans(page)).length;
+      const kept = await answered(page, b, 'unit');
+      check((await scans(page)).length === n, `${name}: the answer needs no second lookup`);
+      check(kept.ideas.length === 0, `${name}: one home, no whole-lot figure is saved (${JSON.stringify(kept.ideas)})`);
+      check(kept.about && Object.keys(kept.about).join() === 'type,bedrooms,lat,lng,scope,homes' && kept.about.type === 'condo' && kept.about.bedrooms === null && Number.isFinite(kept.about.lat) && Number.isFinite(kept.about.lng) && kept.about.scope === 'unit' && kept.about.homes === 8, `${name}: the place is marked as one home, its position kept, the lot's bedrooms not (${JSON.stringify(kept.about)})`);
+      check(posts(b, 'spaces').map((x) => x.category).join() === 'private_room', `${name}: the room the host ticked is still added`);
+      check(posts(b, 'properties').length === 1 && posts(b, 'properties')[0].address === (/^Unit/.test(typed) ? `${STREET} ${typed}` : STREET), `${name}: the saved street has only a unit the host typed (${posts(b, 'properties')[0].address})`);
+      check(await page.locator('[data-part-notice]').count() === 0, `${name}: said, so nothing is asked again`);
       await context.close();
     }
     for (const [label, typed] of [[null, '2'], ['2', '3']]) {
@@ -1031,7 +1041,7 @@ try {
       check((await scans(page)).at(-1).unit === typed && await owner(page) === 'condo', `"One unit" scans the unit typed (${typed}), not the record's`);
       await isUnit(page, `"One unit", Unit ${typed}`);
       const kept = await added(page, b);
-      check(kept.ideas.length === 0 && kept.about === null && posts(b, 'properties')[0].address === `${STREET} Unit ${typed}`, `then nothing of the lot is kept, and the street names the unit (${JSON.stringify(kept)})`);
+      check(kept.ideas.length === 0 && kept.about.bedrooms === null && kept.about.scope === 'unit' && kept.about.homes === 8 && posts(b, 'properties')[0].address === `${STREET} Unit ${typed}`, `then nothing of the lot is kept, and the street names the unit (${JSON.stringify(kept)})`);
       await context.close();
     }
     {
@@ -1064,6 +1074,95 @@ try {
       recordUnit = '2';
       const { context, page } = await open1(typedAt('Unit 2'));
       await isUnit(page, 'a typed unit the record lists');
+      await context.close();
+    }
+    // a house and its second home on one parcel: 2 homes, 5 bedrooms in all
+    for (const said of ['whole', 'unit']) {
+      recordUnit = null; parcel = 'adu';
+      const { context, page, b } = await open1(typedAt());
+      await page.locator('.ap [data-idea=backyard]').check();
+      await page.click('.ap [data-ap=add]');
+      if (process.env.SHOT_DIR) await page.locator('.ap .ap-foot').screenshot({ path: `${process.env.SHOT_DIR}/ask.png` });
+      check(/2 homes on this lot/.test(await page.locator('.ap [data-ap=part-ask]').innerText()) && posts(b, 'properties').length === 0, 'house with a second home: Add asks which part, and saves nothing yet');
+      const kept = await answered(page, b, said), a = kept.about;
+      check(a.scope === said && a.homes === 2 && Number.isFinite(a.lat) && a.bedrooms === (said === 'whole' ? 5 : null), `"${said}": the answer, the position and only the bedrooms that are theirs are kept (${JSON.stringify(a)})`);
+      check(said === 'whole' ? kept.ideas.some((i) => i.key === 'backyard' && i.lowCents > 0) : kept.ideas.length === 0, `"${said}": ${said === 'whole' ? 'the lot\u2019s ideas are kept with their figures' : 'no figure of the lot is kept'}`);
+      check(posts(b, 'spaces').map((x) => x.category).join() === 'backyard', `"${said}": the backyard the host ticked is added either way`);
+      await context.close();
+    }
+    // one condominium record, Unit 1 with 2 bedrooms, and "Apt 99" typed
+    {
+      recordUnit = null; parcel = 'condo';
+      const start = async () => { const b = new Backend(empty()); const o = await open(b); await o.page.goto(PAGE); await o.page.waitForSelector('.tabs'); await goPlaces(o.page);
+        await o.page.fill('[data-add-slot] input[name=address]', typedAt('Apt 99')); await o.page.click('.ap [data-ap=scan]'); await o.page.waitForSelector('.ap [data-ap=unit-missed]'); return { ...o, b }; };
+      const one = await start();
+      check(/Unit 99 was not found at this address\. The only record here is Unit 1\./.test(await one.page.locator('.ap [data-ap=unit-missed]').innerText()) && await one.page.locator('.ap [data-ap=fact], .ap [data-ap=idea]').count() === 0, '"Apt 99": said as not found, and nothing of Unit 1 is shown');
+      await one.page.click('.ap [data-ap=unit-by-hand]'); await heading(one.page, 'Add what you rent here.');
+      check(await one.page.locator('.ap [data-ap=fact], .ap [data-ap=idea]').count() === 0, 'going on with Unit 99 fills in nothing');
+      await one.page.locator('.ap [data-kind=entire_home]').check();
+      const kept = await added(one.page, one.b), row = posts(one.b, 'properties')[0];
+      check(kept.ideas.length === 0 && kept.about.bedrooms === null && kept.about.type === null, `no bed or figure of Unit 1 is saved (${JSON.stringify(kept)})`);
+      check(row.address === `${STREET} Unit 99` && row.city === 'Los Angeles' && row.postal_code === '90097' && posts(one.b, 'spaces').length === 1, `the place is saved as Unit 99 with what the host ticked (${JSON.stringify(row)})`);
+      await one.context.close();
+      const two = await start();
+      await two.page.fill('.ap [data-ap=unit-typed] input', '1'); await two.page.click('.ap [data-ap=unit-typed] button'); await found(two.page);
+      check(/2/.test(await two.page.locator('.ap [data-fact=bedrooms]').innerText()), 'corrected to Unit 1: that unit\u2019s own record opens');
+      await added(two.page, two.b);
+      check(posts(two.b, 'properties')[0].address === `${STREET} Unit 1`, `and it is saved as Unit 1 (${posts(two.b, 'properties')[0].address})`);
+      await two.context.close();
+    }
+    // places saved before: the unsaid marker, and no marker at all
+    const savedPlace = async (about, ideas, address = STREET, extra = {}) => {
+      const db = { ...empty(), properties: [{ id: 'p1', title: 'Fixture place', address, city: 'Los Angeles', state: 'CA', postal_code: '90097', timezone: 'America/Los_Angeles', created_at: iso(now - 9e9) }],
+        spaces: [{ id: 's1', property_id: 'p1', parent_space_id: null, category: 'entire_home', title: 'Whole home', quantity: 1, created_at: iso(now - 8e9) }] };
+      const b = new Backend(db); const o = await open(b);
+      await o.context.addInitScript(([a, i]) => { try { if (!localStorage.getItem('seeded')) { localStorage.setItem('seeded', '1'); localStorage.setItem('everyspace.about', JSON.stringify({ p1: a })); localStorage.setItem('everyspace.ideas', JSON.stringify({ p1: i })); } } catch {} }, [about, ideas]);
+      await o.page.goto(PAGE + (extra.query ?? '')); await o.page.waitForSelector('.tabs'); await goPlaces(o.page); return { ...o, b };
+    };
+    const store = (page) => page.evaluate(() => ({ about: JSON.parse(localStorage.getItem('everyspace.about')).p1 ?? null, ideas: JSON.parse(localStorage.getItem('everyspace.ideas')).p1 ?? [] }));
+    const subject = (page) => page.evaluate(async () => { await loadMods(); MODS.fv ??= await import('../core/data/feature-values-la.js').catch(() => null) ?? { FEATURE_VALUES_LA: {} }; const real = MODS.vc.covers; MODS.vc = { ...MODS.vc, covers: () => true }; const out = suggestFacts(); MODS.vc = { ...MODS.vc, covers: real }; return { facts: out, ideas: ideasNow().map((x) => [x.key, x.lowCents]) }; });
+    const OLD = { type: 'condo', bedrooms: 12, lat: 34.176, lng: -118.562 }, OLD_IDEAS = [{ key: 'backyard', label: 'Backyard', lowCents: 249700, highCents: 700100, rulesApplied: false, fromScan: true }];
+    recordUnit = null; parcel = 'apartments';
+    {
+      const { context, page } = await savedPlace({ type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: 8 }, []);
+      const btn = page.locator('#place-p1 [data-act=whichpart]');
+      check(await btn.innerText() === 'Tell us which part is yours' && /8 homes/.test(await page.locator('[data-part-notice=unsaid]').innerText()), 'a place saved as unsaid shows "Tell us which part is yours"');
+      await btn.click(); await page.waitForSelector('dialog[open] [data-ap=part-ask]');
+      check((await scans(page)).length === 1, 'one tap looks the address up and asks');
+      await page.click('dialog[open] [data-ap=part-whole]'); await toastText(page); await closed(page);
+      const s = await store(page);
+      check(s.about.scope === 'whole' && s.about.homes === 8 && Number.isFinite(s.about.lat) && s.ideas.some((i) => i.lowCents > 0), `"The whole lot": the answer, position and figures are kept (${JSON.stringify(s.about)})`);
+      check(await page.locator('[data-part-notice]').count() === 0, 'and the question is gone');
+      await context.close();
+    }
+    {
+      const known = await savedPlace({ ...OLD, bedrooms: 2, scope: 'unit', homes: 1 }, OLD_IDEAS), k = await subject(known.page);
+      check(k.facts.p1?.bedrooms === 2 && k.ideas[0][1] === 249700 && await known.page.locator('[data-part-notice]').count() === 0, `a place whose part is known is compared and keeps its figures, with nothing asked (${JSON.stringify(k)})`);
+      await known.context.close();
+      const { context, page, b } = await savedPlace(OLD, OLD_IDEAS);
+      if (process.env.SHOT_DIR) await page.locator('#place-p1').screenshot({ path: `${process.env.SHOT_DIR}/notice.png` });
+      check(await page.locator('#place-p1 [data-act=whichpart]').innerText() === 'Check this place again', 'a place saved before with no marker offers one tap to check it');
+      const x = await subject(page);
+      check(JSON.stringify(x) === JSON.stringify({ facts: {}, ideas: [['backyard', null]] }), `its 12 bedrooms are compared with nothing and its figures withheld (${JSON.stringify(x)})`);
+      check(JSON.stringify(await store(page)) === JSON.stringify({ about: OLD, ideas: OLD_IDEAS }), 'what was saved is not changed');
+      await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=part-ask]');
+      await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
+      check(JSON.stringify(await store(page)) === JSON.stringify({ about: OLD, ideas: OLD_IDEAS }), 'nor by opening the question and leaving it');
+      await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=part-ask]');
+      await page.click('dialog[open] [data-ap=part-unit]'); await toastText(page); await closed(page);
+      const s = await store(page);
+      check(s.about.scope === 'unit' && s.about.bedrooms === null && JSON.stringify(s.ideas) === JSON.stringify([{ key: 'backyard', label: 'Backyard' }]), `"One home on it": no lot bedrooms, and the earlier idea stays by name (${JSON.stringify(s)})`);
+      check(!b.log.some((r) => r.method !== 'GET' && /\/rest\/v1\/(properties|spaces)/.test(r.path)), 'the saved place and its spaces are not rewritten');
+      await context.close();
+    }
+    {
+      parcel = 'condo';
+      const { context, page, b } = await savedPlace({ ...OLD, bedrooms: 2 }, [], `${STREET} Unit 99`);
+      await page.click('#place-p1 [data-act=whichpart]'); await page.waitForSelector('dialog[open] [data-ap=unit-missed]');
+      check(/Unit 99 was not found/.test(await page.locator('dialog[open] [data-ap=unit-missed]').innerText()), 'a place saved as Unit 99 with Unit 1\u2019s beds: checking it says Unit 99 was not found');
+      await page.click('dialog[open] [data-unit="1"]'); await toastText(page); await closed(page);
+      const s = await store(page);
+      check(s.about.scope === 'unit' && s.about.bedrooms === 2 && b.db.properties[0].address === `${STREET} Unit 1`, `picking Unit 1 keeps its own beds, under its own address (${b.db.properties[0].address})`);
       await context.close();
     }
   }

@@ -6,8 +6,10 @@
 import { cleanUnit, stripUnit, unitsMatch } from './parcel.js';
 
 /**
- * @typedef {{scope:'whole_unsaid'|'unit'|'whole_said', unit:string|null, source:'host'|'typed'|'record'|'one_home'|'homes_unknown'|'none'}} Part
+ * @typedef {{scope:'whole_unsaid'|'unit'|'whole_said'|'unit_not_found', unit:string|null, source:'host'|'typed'|'record'|'one_home'|'homes_unknown'|'none'}} Part
  * `whole_unsaid`: 2+ homes and nothing says which part is the host's, so every figure is the whole lot's, labelled, and none is the host's.
+ * `unit_not_found`: the record is one unit's own and the unit given is another one (`unit` is the one given). The record is not opened: none
+ * of its figures is the host's.
  * `source`: who said it. 'host' = an explicit answer; 'typed' = the typed address; 'record' = the parcel is itself one unit; 'one_home' and
  * 'homes_unknown' = there is no such question here; 'none' = still open.
  * @typedef {null|{scope:'whole'}|{scope:'unit', unit?:string|null}} Answer what the host answered, when they did
@@ -29,21 +31,30 @@ export const typedUnitOf = (address) => (namesSeveralUnits(String(address ?? '')
  * The one decision. An explicit answer wins. Without one, on a parcel with 2+ homes, only a typed unit that the record itself lists says
  * which part is the host's: the record's own unit label alone never does (it is the parcel's, and the parcel holds every home), nor does a
  * typed unit the record does not list. "One unit" without naming it takes the single unit typed, never the record's label.
+ * A record that is one unit's own answers for that unit only: another unit typed or answered is `unit_not_found`, as core/property-identity.js says.
  * @param {{homes:unknown, recordUnit?:string|null, recordIsUnit?:boolean, listedUnits?:string[], typedUnit?:string|null, answer?:Answer}} p
  * @returns {Part}
  */
 export function whichPart({ homes, recordUnit = null, recordIsUnit = false, listedUnits = [], typedUnit = null, answer = null }) {
   const several = Number(homes) >= 2, typed = oneUnit(typedUnit), own = cleanUnit(recordUnit);
   if (answer?.scope === 'whole') return { scope: 'whole_said', unit: null, source: 'host' };
-  if (answer?.scope === 'unit') return { scope: 'unit', unit: oneUnit(answer.unit) ?? typed ?? (several ? null : own), source: 'host' };
+  const other = (/** @type {string|null} */ u) => !several && own !== null && u !== null && ![own, ...listedUnits.map(cleanUnit)].some((x) => unitsMatch(x, u));
+  if (answer?.scope === 'unit') {
+    const given = oneUnit(answer.unit) ?? typed;
+    return { scope: other(given) ? 'unit_not_found' : 'unit', unit: given ?? (several ? null : own), source: 'host' };
+  }
   if (several) {
     const hit = typed ? [own, ...listedUnits.map(cleanUnit)].find((u) => unitsMatch(u, typed)) ?? null : null;
     return hit ? { scope: 'unit', unit: hit, source: 'typed' } : { scope: 'whole_unsaid', unit: null, source: 'none' };
   }
+  if (other(typed)) return { scope: 'unit_not_found', unit: typed, source: 'typed' };
   if (own || recordIsUnit) return { scope: 'unit', unit: own ?? typed, source: 'record' };
   if (typed) return { scope: 'unit', unit: typed, source: 'typed' };
   return { scope: 'whole_said', unit: null, source: Number(homes) === 1 ? 'one_home' : 'homes_unknown' };
 }
+
+/** What is said when the only record at an address is another unit's. @param {string} unit the unit given @param {string|null} onRecord the record's own */
+export const unitNotFoundText = (unit, onRecord) => `Unit ${unit} was not found at this address.${onRecord ? ` The only record here is Unit ${onRecord}, so nothing from it is shown as yours.` : ''}`;
 
 /** @param {any} a */
 const val = (a) => (a && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined ? a.value : null);
@@ -73,7 +84,7 @@ export const answerFrom = (own, unit = null) => (own === 'condo' ? { scope: 'uni
  * @returns {string|null}
  */
 export function viewOfPart(part, { said = null, record = null }) {
-  if (part.scope === 'unit') return 'condo';
+  if (part.scope === 'unit' || part.scope === 'unit_not_found') return 'condo';
   const v = part.scope === 'whole_said' ? said ?? record : record;
   return v === 'condo' || (v === null && part.scope === 'whole_unsaid') ? 'building' : v;
 }

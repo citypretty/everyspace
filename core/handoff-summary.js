@@ -83,7 +83,7 @@ export function ownChoiceForScope(scope, profile) {
  * and the reader prints them as the owner's. `part` is the page's own scope; without it, the same function reads it from the arguments.
  */
 export function buildSummary({ profile, address, residence, feasibility, ranking, opps, now, netLo = null, netHi = null, grossLo = null, grossHi = null, ownership = null, unit = null, linkScope = null, part = partOf(profile, { address, answer: answerFrom(ownership, unit) }) }) {
-  if (part.scope === 'whole_unsaid') return null;
+  if (part.scope === 'whole_unsaid' || part.scope === 'unit_not_found') return null; // the second: the record is another unit's
   profile = unitOfBuildingRecord(profile, profile?.attributes, part); // the lot's shared figures are never the unit's
   const at = profile?.attributes ?? {}, scope = scopeWord(part, ownership);
   address = addressForPart(part, partInputs(profile).homes, address);

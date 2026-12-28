@@ -230,7 +230,7 @@
 .ap-money { margin: 0 0 .5rem; padding-left: 1.125rem; display: grid; gap: .25rem; font-size: .875rem; color: var(--ink-2); }
 .ap-money-net { color: var(--ink); }
 .ap-income { padding: .75rem .875rem .875rem; border: 1px solid var(--line); border-radius: 12px; }
-.ap-income[hidden], .ap-warn[hidden], .ap-field[hidden] { display: none; }
+.ap-btn[hidden], .ap-income[hidden], .ap-warn[hidden], .ap-field[hidden] { display: none; }
 .ap-income h3 { margin: 0 0 .25rem; }
 .ap-radio { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: var(--accent); }
 .ap-warn { margin: .5rem 0 0; padding: .625rem .75rem; border: 1px solid var(--bad); border-radius: 10px; font-weight: 650; color: var(--bad); }

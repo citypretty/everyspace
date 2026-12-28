@@ -31,7 +31,7 @@ import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
 import { buildSummary, cityPrettyLink, encodeSummary, homesTotalLabel, ownChoiceForScope, scopeWord, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
-import { addressForPart, answerFrom, namesSeveralUnits, oneUnit, partInputs, viewOfPart, whichPart } from '../core/lot-scope.js';
+import { addressForPart, answerFrom, namesSeveralUnits, oneUnit, partInputs, unitNotFoundText, viewOfPart, whichPart } from '../core/lot-scope.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
 import { resolveTyped, findLoose, withSuggestions } from '../core/loose-address.js';
 import { agreedRulesFrom, SHARED_LOT_KEYS, SHARED_NOTE, unitOfBuildingRecord } from '../core/identity-profile.js';
@@ -366,7 +366,7 @@ async function lookup(extra = {}) {
       S.base = null; S.extra = {}; recompute();
       if (id.code === 'several_units' || id.code === 'unit_not_found') {
         S.result = { kind: 'unit' }; S.phase = 'unit'; S.unitCount = id.candidateCount;
-        S.unitAsk = { units: id.candidates.filter((c) => c.unit).map((c) => ({ unit: c.unit, label: `Unit ${c.unit}` })), unitCount: id.candidateCount, missed: id.code === 'unit_not_found' && queryOpts.unit ? `Unit ${queryOpts.unit}` : null };
+        S.unitAsk = { units: id.candidates.filter((c) => c.unit).map((c) => ({ unit: c.unit, label: `Unit ${c.unit}` })), unitCount: id.candidateCount, missed: id.code === 'unit_not_found' && unit ? `Unit ${unit}` : null, unit: id.code === 'unit_not_found' ? unit : null };
         S.unit = null; unitUi.q = ''; unitUi.active = -1; S.focusId = 'unit-filter';
         announce(`This address has ${id.candidateCount} homes. Which one is yours?`);
       } else if (id.status === 'needs_confirmation') {
@@ -438,7 +438,7 @@ async function lookup(extra = {}) {
   if (out.kind === 'unit') {
     // the address is a building with several homes: ask which one is the owner's (a unit typed in the address that the building does not have is said plainly)
     progress.done(); S.phase = 'unit'; S.base = null; S.extra = {}; S.unitCount = out.unitCount; recompute();
-    S.unitAsk = { units: out.units, unitCount: out.unitCount, missed: S.unit ? `Unit ${S.unit}` : typed.unit ? (typed.designator ?? `Unit ${typed.unit}`) : null };
+    S.unitAsk = { units: out.units, unitCount: out.unitCount, missed: S.unit ? `Unit ${S.unit}` : typed.unit ? (typed.designator ?? `Unit ${typed.unit}`) : null, unit: S.unit ?? typed.unit ?? null };
     S.unit = null;
     unitUi.q = ''; unitUi.active = -1; S.focusId = 'unit-filter';
     announce(`This address has ${out.unitCount} homes. Which one is yours?`);
@@ -462,8 +462,21 @@ async function lookup(extra = {}) {
   renderAll();
 }
 
+/** The record found is another unit's own (core/lot-scope.js): nothing of it is opened; the unit is asked about instead. True when it is so. */
+function askOtherUnit(out, extra) {
+  const given = partInputs(out.profile, S.address ?? '');
+  if (extra.identityParcel && !S.unit) S.unit = given.recordUnit; // the owner picked this very parcel from the list
+  const part = whichPart({ ...given, answer: answerFrom(saidView(), S.unit ?? (S.handScope === 'unit' ? S.handUnit : null)) });
+  if (part.scope !== 'unit_not_found') return false;
+  progress.done(); S.result = { kind: 'unit' }; S.phase = 'unit'; S.base = null; S.extra = {}; S.unitCount = 1; recompute();
+  S.unitAsk = { units: [{ unit: given.recordUnit, label: `Unit ${given.recordUnit}` }], unitCount: 1, missed: `Unit ${part.unit}`, unit: part.unit };
+  S.unit = null; unitUi.q = ''; unitUi.active = -1; S.focusId = 'unit-filter';
+  announce(unitNotFoundText(part.unit, given.recordUnit));
+  return true;
+}
 /** Show a found property (the lookup's ok answer). */
 function acceptOk(out, run, extra, render = true) {
+  if (askOtherUnit(out, extra)) { if (render) renderAll(); return; }
   S.result = out;
   S.phase = 'results'; S.notFound = false; S.base = out.profile; S.extra = {}; S.unitDirty = false; recompute();
   announce('Here is your property. Type over anything that is not right.');
@@ -917,15 +930,18 @@ function unitMatches() {
   return q ? all.filter((u) => norm(u.label).includes(q) || norm(u.unit).includes(q)) : all;
 }
 function unitStepHtml() {
-  const a = S.unitAsk, n = a.unitCount;
-  return `<section class="card" aria-labelledby="h-unit" id="unit-step"><h2 id="h-unit" tabindex="-1">This address has ${esc(nf.format(n))} home${n === 1 ? '' : 's'}. Which one is yours?</h2>
-    ${a.missed ? `<p class="small muted" id="unit-missed">We did not see ${esc(a.missed)} in this building. Pick yours from the list.</p>` : ''}
+  const a = S.unitAsk, n = a.unitCount, only = a.missed && a.units.length === 1 ? a.units[0].unit : null; // the one record here is another unit's
+  return `<section class="card" aria-labelledby="h-unit" id="unit-step"><h2 id="h-unit" tabindex="-1">${only ? 'Which unit is yours?' : `This address has ${esc(nf.format(n))} home${n === 1 ? '' : 's'}. Which one is yours?`}</h2>
+    ${only ? `<p class="callout warn" id="unit-missed">${esc(unitNotFoundText(a.unit, only))} Pick it if it is yours, or correct your unit below.</p>` : a.missed ? `<p class="small muted" id="unit-missed">We did not see ${esc(a.missed)} in this building. Pick yours from the list.</p>` : ''}
     <label class="f" for="unit-filter" style="margin-top:10px">Find your home</label>
     <input id="unit-filter" type="text" role="combobox" aria-expanded="true" aria-controls="unit-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Type your unit number" value="${esc(unitUi.q)}">
     <p class="tiny muted" id="unit-count" role="status" aria-live="polite"></p>
     <ul id="unit-list" class="unit-list" role="listbox" tabindex="-1" aria-label="Homes in this building"></ul>
-    <p class="unit-or small muted" aria-hidden="true">or</p>
-    <button class="btn" id="unit-whole" type="button" data-act="unit-whole">I own the whole building</button></section>`;
+    ${a.unit ? `<div class="row" style="margin-top:12px"><label class="f" for="unit-typed">Correct your unit number<input id="unit-typed" type="text" maxlength="12" autocomplete="off" spellcheck="false" value="${esc(a.unit)}"></label>
+    <button class="btn" id="unit-typed-ok" type="button" data-act="unit-typed">Look again</button></div>
+    <p style="margin-top:10px"><button class="btn" id="unit-manual" type="button" data-act="unit-manual">Continue with Unit ${esc(a.unit)}: I will enter its details</button></p>` : ''}
+    ${only ? '' : `<p class="unit-or small muted" aria-hidden="true">or</p>
+    <button class="btn" id="unit-whole" type="button" data-act="unit-whole">I own the whole building</button>`}</section>`;
 }
 /** Fill the list for the current filter without rebuilding the field the owner is typing in. */
 function paintUnitList() {
@@ -941,6 +957,14 @@ function paintUnitList() {
 function chooseUnit(unit) {
   S.unit = String(unit); S.wholeBuilding = false; S.ownerType = null; S.unitAsk = null;
   lookup({ ...(S.confirmed ? { confirmMatchedAddress: true } : {}), ...(S.parcelApn ? { parcelApn: S.parcelApn } : {}) });
+}
+/** No record for the unit given: go on with that unit and only what the owner types. Nothing of another unit's record comes along. */
+function unitByHand(unit) {
+  S.address = withUnit(parseUnit(S.address).base, `Unit ${unit}`); els.input.value = S.address;
+  S.unit = String(unit); S.unitAsk = null; S.wholeBuilding = false; S.ownerType = null; S.result = null; S.phase = 'results'; S.notFound = true; S.base = createProfile(); S.extra = {};
+  S.identity = { status: 'needs_confirmation', code: 'unit_not_found', reason: unitNotFoundText(unit, null), candidates: [], property: null };
+  recompute(); chooseOwn('condo', 'h-profile');
+  announce(`Add what you know about Unit ${unit} below.`); S.keepStatus = true;
 }
 function chooseWhole() {
   S.wholeBuilding = true; S.unit = null; S.ownerType = null; S.unitAsk = null;
@@ -1666,7 +1690,7 @@ function feasibilityHtml(view) {
 /** The copyable hand-off summary for City Pretty and other apps (docs/HANDOFF.md). No personal data. */
 function summaryHtml(view) {
   const part = partNow();
-  if (part.scope === 'whole_unsaid') { S.summaryText = ''; return ''; } // whole-lot figures are never handed over as the owner's
+  if (part.scope === 'whole_unsaid' || part.scope === 'unit_not_found') { S.summaryText = ''; return ''; } // whole-lot figures are never handed over as the owner's
   const a = S.profile.attributes.address;
   const address = String(hasValue(a) ? a.value : S.address ?? '').trim();
   const r = rangesOf(view.feas.estimates, view.feas.selected), g = rangesOf(view.estimates, view.opt.selected);
@@ -2193,6 +2217,7 @@ function changeUnit(raw, id) {
   S.dirty = true; S.unit = u; S.unitDirty = true; S.wholeBuilding = false; S.focusId = id;
   renderAll();
   if (S.path === 'county' && !S.notFound) scheduleRerun({ focusId: id });
+  else if (S.result?.profile && askOtherUnit(S.result, {})) renderAll();
 }
 /** A choice between a few words (HOA rules, roof type). The roof type also goes to the lookup, which sizes the roof from it. */
 function chooseFact(key, v, id) {
@@ -2270,6 +2295,12 @@ document.addEventListener('click', (ev) => {
   }
   if (act === 'pick') { S.parcelApn = b.dataset.apn || null; lookup({ confirmMatchedAddress: S.confirmed, parcelApn: b.dataset.apn }); return; }
   if (act === 'unit-whole') { chooseWhole(); return; }
+  if (act === 'unit-typed') {
+    const u = oneUnit(document.getElementById('unit-typed')?.value);
+    if (!u) { announce('Type one unit number.', true); document.getElementById('unit-typed')?.focus(); return; }
+    chooseUnit(u); return;
+  }
+  if (act === 'unit-manual') { if (S.unitAsk?.unit) unitByHand(S.unitAsk.unit); return; }
   if (act === 'own') { chooseOwn(b.value, b.id); return; }
   if (act === 'scope') {
     if (b.value === 'condo' && !S.unit) {

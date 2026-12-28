@@ -57,6 +57,10 @@ test('which part is yours: unsaid on a lot with several homes until something sa
   assert.deepEqual(whichPart({ homes: 3, typedUnit: 'Apt 2', listedUnits: ['1', '2', '3'] }), { scope: 'unit', unit: '2', source: 'typed' });
   assert.deepEqual(whichPart({ homes: 3, typedUnit: '99', listedUnits: ['1', '2', '3'] }), open);
   assert.deepEqual(whichPart({ homes: 3, typedUnit: '2' }), open, 'nothing lists it');
+  // a record of 3 homes that itself reads as a condominium: the record's kind is not the host's word
+  assert.deepEqual(whichPart({ homes: 3, recordIsUnit: true, typedUnit: '2' }), open);
+  const { partOf } = await import('../lot-scope.js');
+  assert.deepEqual(partOf({ attributes: { units: A(3), property_type: A('condo') } }, { address: '400 N Example Ave Unit 2, Los Angeles, CA 90027' }), open);
   for (const said of [{ answer: { scope: 'whole' } }, { answer: { scope: 'unit', unit: '1' } }, { answer: { scope: 'unit' } }, { homes: 1 }, { homes: null }]) {
     assert.notEqual(whichPart({ homes: 3, typedUnit: '2', ...said }).scope, 'whole_unsaid', JSON.stringify(said));
   }

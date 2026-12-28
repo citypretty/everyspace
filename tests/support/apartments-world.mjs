@@ -9,15 +9,22 @@ export const STREET = '8800 Fixture Way';
 /** The fixture address with whatever unit is typed after the street. */
 export const typedAt = (unit = '') => `${STREET}${unit ? ` ${unit}` : ''}, Los Angeles, CA 90097`;
 
-/** A fetch for that parcel. @param {string|null} recordUnit the unit label the assessor record itself carries, or null for none */
-export function apartments(recordUnit = null) {
+/** A house with a second home on one parcel (2 homes, 5 bedrooms, invented), or one condominium record that is Unit 1's own (2 bedrooms). */
+const RECORDS = {
+  adu: { file: 'synthetic-assessor-apartments.json', set: { UseCode: '0100', UseDescription: 'Single', Units1: 1, Bedrooms1: 3, Bathrooms1: 2, SQFTmain1: 1600, Units2: 1, Bedrooms2: 2, Bathrooms2: 1, SQFTmain2: 700, Units3: null, Bedrooms3: null, Bathrooms3: null, SQFTmain3: null } },
+  condo: { file: 'synthetic-assessor-condo-single.json', set: { SitusUnit: 'NO 1', SitusHouseNo: '8800', SitusStreet: 'FIXTURE WAY', SitusAddress: '8800 FIXTURE WAY   NO 1', SitusZIP: '90097-0001', SitusFullAddress: '8800 FIXTURE WAY NO 1 LOS ANGELES CA 90097', Bedrooms1: 2 } },
+};
+
+/** A fetch for that parcel. @param {string|null} recordUnit the unit label the assessor record itself carries, or null for none @param {'apartments'|'adu'|'condo'} [kind] */
+export function apartments(recordUnit = null, kind = 'apartments') {
   return async (url) => {
     const u = String(url), d = decodeURIComponent(u);
     // the shared identity's parcel query is not answered, so the county lookup runs (as in core/tests/quick-scan.test.mjs)
     if (d.includes('LACounty_Parcel') && /outFields=AIN,APN,SitusHouseNo/.test(d)) return json({ error: { code: 503, message: 'not answered in this test' } });
     if (d.includes('CAMS_Locator')) return json(fx('providers/synthetic-cams-apartments.json'));
     if (d.includes('LACounty_Parcel')) {
-      const r = fx('providers/synthetic-assessor-apartments.json');
+      const rec = RECORDS[kind], r = fx(`providers/${rec?.file ?? 'synthetic-assessor-apartments.json'}`);
+      if (rec) for (const f of r.features) Object.assign(f.attributes, rec.set);
       if (recordUnit) for (const f of r.features) f.attributes.SitusUnit = recordUnit;
       return json(r);
     }

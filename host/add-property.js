@@ -207,6 +207,8 @@ function tickIcon() {
  *   scan: (address: string, opts: {picked?: {lat:number,lng:number}|null, unit?: string|null, ownerType?: string|null, onProgress?: Function, signal?: AbortSignal}) => Promise<ScanResult>,
  *   summarizeScanProfile?: typeof import('../estimate/quick-scan.js').summarizeScanProfile,
  *   typedUnitOf?: (address: string) => string|null, oneUnit?: (text: string) => string|null,   the core's readers of a typed unit (null when several are typed)
+ *   answerScan?: typeof import('../estimate/quick-scan.js').answerScan,   the open question "which part is yours?" answered from the scan already made
+ *   recheck?: boolean,   // a place already saved: scan its address, ask which part is the host's when the record leaves it open, and hand back only that
  *   attachSuggest?: (input: HTMLInputElement, opts: {onChoose?: (text: string) => void}) => unknown,
  *   recogniseLink?: (text: string) => {kind: 'listing'|'calendar'|'profile'|'unknown', channel: string|null, url: string|null},
  *   siteNames: Record<string,string>,
@@ -240,6 +242,8 @@ export function mountAddProperty(root, deps) {
     residence: deps.prefill?.residence === 'yes' || deps.prefill?.residence === 'no' ? deps.prefill.residence : null, // "Do you live here?"
     rulePlace: typeof deps.prefill?.assumptions?.rulePlace === 'string' ? deps.prefill.assumptions.rulePlace : '', // the place of rules the owner chose when the lookup found none (first: the one chosen on the estimate)
     ownerEdits: Object.create(null), // values corrected on the photo
+    carried: [],                  // ideas the host ticked that the present scan does not offer: kept, without a figure
+    byHand: false,                // the host goes on with a unit that is not on file: nothing of any record is used
     openMoney: new Set(),         // idea keys whose "how this is worked out" is open
     ticked: new Set(),            // idea keys
     kinds: new Set(),             // standard kinds of space ticked by hand
@@ -248,6 +252,7 @@ export function mountAddProperty(root, deps) {
     linkChoice: new Map(),        // link id -> the space the owner pointed it at
     busy: false, done: false,
   };
+  let addNow = async () => {}; // the present screen's "Add property"
   let destroyed = false, seq = 0, ctl = null, suggestHandle = null, photo = null;
   const timers = new Set();
   const later = (fn, ms) => { const t = setTimeout(() => { timers.delete(t); if (!destroyed) fn(); }, ms); timers.add(t); };
@@ -320,10 +325,10 @@ export function mountAddProperty(root, deps) {
     const text = clean(S.result?.address, 240) || S.typed;
     return h('div', { class: 'ap-where', 'data-ap': 'where' },
       h('span', { class: 'ap-where-text' }, text),
-      h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'change', onclick: () => { if (!S.busy) changeAddress(); } }, 'Change address'));
+      deps.recheck ? null : h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'change', onclick: () => { if (!S.busy) changeAddress(); } }, 'Change address'));
   }
   function changeAddress() {
-    S.result = null; S.identity = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.linkChoice.clear(); S.done = false;
+    S.result = null; S.identity = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.carried = []; S.linkChoice.clear(); S.done = false;
     renderAsk({ focus: true });
   }
 
@@ -338,7 +343,8 @@ export function mountAddProperty(root, deps) {
     const mine = seq;
     ctl = new AbortController();
     const signal = ctl.signal;
-    S.result = null;
+    const before = tickedNow(); // the same address again with an answer: what the host ticked stays
+    S.result = null; S.byHand = false;
     // The unit the owner picked (or "whole building"): kept so the saved address names the unit, not only the building.
     S.unit = extra.unit ? clean(extra.unit, 20) : null;
 
@@ -413,15 +419,77 @@ export function mountAddProperty(root, deps) {
     S.identity = cleanIdentity(res?.identity);
     const found = facts.length > 0 || ideas.length > 0;
     S.result = found ? res : null;
-    S.facts = facts; S.ideas = ideas; S.income = income; S.ownerEdits = Object.create(null); S.openMoney.clear();
-    S.ticked = new Set(ideas.filter((i) => prefillKeys.has(i.key)).map((i) => i.key)); // only what the owner chose earlier; nothing else starts ticked
-    S.kinds = new Set();
-    if (!found) {
-      const sp = splitAddress(S.typed);
-      S.place = { city: sp.city, state: sp.state, zip: sp.zip };
-      for (const key of prefillKeys) { const t = typeOfIdea(key); if (t !== 'other' && t in spaceTypes) S.kinds.add(t); }
-    }
+    // measured on the photo: still theirs when they say the whole lot is; one unit does not have the lot's yard or driveway
+    if (!['house', 'building'].includes(extra.ownerType)) S.ownerEdits = Object.create(null);
+    S.facts = facts; S.income = income; S.openMoney.clear();
+    keepTicked(ideas, before);
+    for (const i of ideas) if (prefillKeys.has(i.key)) S.ticked.add(i.key); // only what the owner chose earlier; nothing else starts ticked
+    if (found && Object.keys(S.ownerEdits).length) recompute();
+    if (deps.recheck) { renderRecheck(); return; }
+    if (!found) startByHand();
     renderFound();
+  }
+  function startByHand() {
+    const sp = splitAddress(S.typed);
+    S.place = { city: sp.city, state: sp.state, zip: sp.zip };
+    for (const key of prefillKeys) { const t = typeOfIdea(key); if (t !== 'other' && t in spaceTypes) S.kinds.add(t); }
+  }
+  const tickedNow = () => S.ideas.filter((i) => S.ticked.has(i.key));
+  /** The scan's ideas, then what the host ticked before and this scan does not offer: still ticked and still added, with no figure. */
+  function keepTicked(ideas, ticked) {
+    const has = new Set(ideas.map((i) => i.key));
+    S.carried = ticked.filter((i) => !has.has(i.key)).map((i) => ({ ...i, easy: true, why: 'You ticked this.', lowCents: null, highCents: null, net: null, rulesApplied: false, uncheckedReason: 'not_checked', feasible: 'unknown', inNet: false, feasibleWhy: 'no figure is worked out for the part that is yours' }));
+    S.ideas = [...ideas, ...S.carried];
+    S.ticked = new Set(ticked.map((i) => i.key));
+  }
+
+  // ---------------------------------------------------------------- the open question, answered where it is asked
+  /** The host says which part is theirs: worked out from the scan already made, everything they ticked kept. */
+  function answerPart(said) {
+    const before = tickedNow(), next = deps.answerScan(S.result, said, { residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume ?? null });
+    const { facts, ideas, income } = readFindings(next);
+    S.result = next; S.identity = cleanIdentity(next.identity);
+    if (said === 'unit') S.ownerEdits = Object.create(null); // the lot's yard and driveway are shared, not this home's
+    S.facts = facts; S.income = income;
+    keepTicked(ideas, before);
+    if (Object.keys(S.ownerEdits).length) recompute();
+  }
+  const isUnsaid = () => S.result?.part?.scope === 'whole_unsaid';
+  /** One tap: the whole lot, or one home on it. `then` runs once the answer is in. */
+  function partQuestion(then) {
+    const lot = S.result?.lot ?? {}, homes = Number(lot.homes) || 0, typed = clean(lot.typed, 20);
+    const press = (said) => () => { if (S.busy) return; answerPart(said); then(); };
+    return h('div', { class: 'ap-part', role: 'group', 'data-ap': 'part-ask', 'aria-labelledby': `${id}-part-h` },
+      h('h3', { id: `${id}-part-h`, tabindex: '-1' }, 'Which part is yours?'),
+      h('p', { class: 'ap-muted' }, `The county record shows ${homes} homes on this lot. If one home is yours, the lot's bedrooms, yard and figures are not counted as yours.`),
+      h('div', { class: 'ap-actions ap-actions-start' },
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'part-whole', onclick: press('whole') }, 'The whole lot'),
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'part-unit', onclick: press('unit') }, typed ? `One home on it (Unit ${typed}, as you typed)` : 'One home on it')));
+  }
+
+  /** A saved place looked up again: asked only when the record leaves it open, then handed back. Nothing saved changes before that. */
+  function renderRecheck() {
+    const known = S.result || S.byHand;
+    if (known && !isUnsaid()) { saveRecheck(); return; }
+    const head = known ? null : heading('Not checked');
+    const again = h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-again', onclick: () => runScan() }, 'Try again');
+    const ask = known ? partQuestion(saveRecheck) : null;
+    show(whereLine(), head, ask, known ? null : h('p', { class: 'ap-muted', 'data-ap': 'recheck-none' }, `${S.identity?.reason ?? 'This address could not be looked up just now.'} Nothing you saved was changed.`),
+      h('div', { class: 'ap-actions ap-actions-start' }, known ? null : again, deps.onCancel ? cancelButton() : null));
+    focusOn(head ?? ask.querySelector('h3'));
+    say(known ? 'Which part is yours?' : 'Not checked. Nothing you saved was changed.');
+  }
+  async function saveRecheck() {
+    if (S.busy) return;
+    S.busy = true;
+    const head = heading('Saving'), error = h('p', { class: 'ap-error', role: 'alert', 'data-ap': 'error' });
+    show(whereLine(), head, error); focusOn(head);
+    try { await deps.onDone(collect()); S.done = true; }
+    catch (e) {
+      if (destroyed) return;
+      error.textContent = clean(e?.message, 300) || 'Not saved yet.';
+      error.after(h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', onclick: () => saveRecheck() }, 'Save again'), deps.onCancel ? cancelButton() : null));
+    } finally { S.busy = false; }
   }
 
   // ---------------------------------------------------------------- moment 2b: which one is yours?
@@ -456,22 +524,36 @@ export function mountAddProperty(root, deps) {
       h('input', { type: 'text', id: `${id}-unit-filter`, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', placeholder: 'Type your unit number', 'data-ap': 'unit-filter',
         oninput: (e) => draw(e.target.value) })) : null;
     // a list that is empty or cut short still lets the owner say which home is theirs
-    const typedUnit = units.length === 0 || total > units.length ? h('form', { class: 'ap-entry', novalidate: true, 'data-ap': 'unit-typed', onsubmit: (e) => {
+    // a unit that is not on file here: said, never swapped for the one that is; the host corrects it or goes on with their own facts
+    const missed = ask.missed && clean(ask.missed.unit, 20) ? { unit: clean(ask.missed.unit, 20), address: clean(ask.missed.address, 200) } : null;
+    const another = missed && units.length === 1; // the one record here is another unit's
+    const missedLine = missed ? h('p', { class: 'ap-warn ap-warn-amber', 'data-ap': 'unit-missed' }, `Unit ${missed.unit} was not found at this address. ${another ? `The only record here is Unit ${units[0].unit}. Pick it if it is yours, or correct your unit.` : 'Pick yours from the list, or correct your unit.'}`) : null;
+    const byHand = missed ? h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'unit-by-hand', onclick: () => continueByHand(missed) }, `Continue with Unit ${missed.unit}: I will add its details`) : null;
+    const typedUnit = missed || units.length === 0 || total > units.length ? h('form', { class: 'ap-entry', novalidate: true, 'data-ap': 'unit-typed', onsubmit: (e) => {
       e.preventDefault();
       const raw = clean(e.currentTarget.querySelector('input').value, 20), v = typeof deps.oneUnit === 'function' ? deps.oneUnit(raw) : raw;
       if (v) runScan({ unit: v }); else { count.textContent = 'Type one unit number.'; e.currentTarget.querySelector('input').focus(); }
     } },
-      h('div', { class: 'ap-field' }, h('label', { for: `${id}-unit-typed` }, units.length ? 'Not in the list? Type your unit number' : 'Your unit number'),
+      h('div', { class: 'ap-field' }, h('label', { for: `${id}-unit-typed` }, missed ? 'Correct your unit number' : units.length ? 'Not in the list? Type your unit number' : 'Your unit number'),
         h('input', { type: 'text', id: `${id}-unit-typed`, autocomplete: 'off', maxlength: '20' })),
       h('button', { type: 'submit', class: 'ap-btn' }, 'Use this unit')) : null;
-    show(whereLine(), head,
+    show(whereLine(), head, missedLine,
       total > 1 ? h('p', { class: 'ap-muted', 'data-ap': 'unit-intro' }, `This address has ${total.toLocaleString('en-US')} homes.`) : null,
       filter, count, units.length ? list : null, typedUnit,
-      h('div', { class: 'ap-actions ap-actions-start' },
-        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: ask.whole === 'house' ? 'house' : 'building' }) }, ask.whole === 'house' ? 'I own the whole property' : 'I own the whole building'),
+      h('div', { class: 'ap-actions ap-actions-start' }, byHand,
+        another ? null : h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'whole', onclick: () => runScan({ ownerType: ask.whole === 'house' ? 'house' : 'building' }) }, ask.whole === 'house' ? 'I own the whole property' : 'I own the whole building'),
         deps.onCancel ? cancelButton() : null));
     focusOn(head);
-    say('Which one is yours?');
+    say(missed ? `Unit ${missed.unit} was not found at this address. Which one is yours?` : 'Which one is yours?');
+  }
+  /** The unit is not on file: the place is added as that unit, with only what the host enters. */
+  function continueByHand({ unit, address }) {
+    S.typed = address || S.typed; S.unit = unit; S.byHand = true;
+    S.result = null; S.facts = []; S.income = null; S.ownerEdits = Object.create(null);
+    keepTicked([], tickedNow());
+    S.identity = { status: 'needs_confirmation', key: null, scope: 'unit', reason: `Unit ${unit} was not found on the county record, so nothing is filled in for it.` };
+    if (deps.recheck) { renderRecheck(); return; }
+    startByHand(); renderFound();
   }
 
   /** Several homes on the lot and nothing says which part is the host's: everything below is the whole lot's, and one press answers it. */
@@ -556,10 +638,11 @@ export function mountAddProperty(root, deps) {
     // What the scan learned about the home itself (kind, bedrooms, where it is), so the page can compare it with similar listings.
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
     // While which part is theirs is unsaid, what the scan says is the whole lot's: none of it is saved as this host's,
-    // and the place is marked so that no later screen takes it for one home.
+    // and the place is marked so that no later screen takes it for one home. Once it is said, what was said is kept with the place.
     const beds = S.result ? (Array.isArray(S.result.facts) ? S.result.facts : []).find((f) => f?.key === 'bedrooms')?.value : null;
     const at = S.result?.profile?.attributes?.location?.value;
-    const about = S.result ? { type: !unsaid && typeof S.result.type === 'string' ? S.result.type : null, bedrooms: unsaid ? null : num(beds), lat: num(at?.lat), lng: num(at?.lng), ...(unsaid ? { scope: 'whole_unsaid', homes: num(S.result.lot?.homes) } : {}) } : null;
+    const about = S.result ? { type: !unsaid && typeof S.result.type === 'string' ? S.result.type : null, bedrooms: unsaid ? null : num(beds), lat: num(at?.lat), lng: num(at?.lng), ...(part ? { scope: unsaid ? 'whole_unsaid' : part.scope === 'unit' ? 'unit' : 'whole', homes: num(S.result.lot?.homes) ?? num(Number(S.result.profile?.attributes?.units?.value) || null) } : {}) }
+      : S.byHand ? { type: null, bedrooms: null, lat: null, lng: null, scope: 'unit', homes: null } : null;
     return {
       place: { address: street || null, city: city || null, state: state || null, zip: zip || null, title: street },
       about,
@@ -569,6 +652,7 @@ export function mountAddProperty(root, deps) {
         .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true,
           rulesCoverage: i.rulesApplied === true ? 'full' : i.uncheckedReason === 'no_rule_on_file' ? 'no_rule_on_file' : 'none' })),
       scanned: Boolean(S.result),
+      ...(deps.recheck ? { unit: unit ?? null } : {}),
     };
   }
 
@@ -581,6 +665,8 @@ export function mountAddProperty(root, deps) {
     if (!scan?.profile || typeof deps.summarizeScanProfile !== 'function') return false;
     const next = deps.summarizeScanProfile(scan.profile, { type: scan.type, part: scan.part, owner: S.ownerEdits, residence: S.residence, rulePlace: S.rulePlace, assumptions: S.handAssume ?? null });
     const { facts, ideas, income } = readFindings(next);
+    const offered = new Set(ideas.map((i) => i.key));
+    ideas.push(...S.carried.filter((i) => !offered.has(i.key)));
     S.facts = facts; S.income = income; S.profileNow = next.profile;
     if (keepOrder) { // the photo: keep the order of the ideas already on screen as their ranges change
       const byKey = new Map(ideas.map((i) => [i.key, i]));
@@ -846,7 +932,7 @@ export function mountAddProperty(root, deps) {
       syncChildren(groups, [
         easy.length ? easySection : null,
         more.length ? moreSection : null,
-        kindKeys.length && (!S.ideas.length || S.kinds.size) ? kindsSection : null,
+        kindKeys.length && (!found || !S.ideas.length || S.kinds.size) ? kindsSection : null,
       ].filter(Boolean));
     }
 
@@ -909,8 +995,16 @@ export function mountAddProperty(root, deps) {
       h('div', { class: 'ap-field' }, h('label', { for: `${id}-links` }, 'Paste your listing links or calendar links, one per line.'), paste),
       linkList));
 
-    addBtn.addEventListener('click', async () => {
+    // several homes and not yet said which part is theirs: asked right here, then added with the answer. Nothing is saved before that.
+    const askSlot = h('div', { 'data-ap': 'part-slot' });
+    const askFirst = () => {
+      if (!askSlot.firstChild) askSlot.append(partQuestion(() => { renderFound(); addNow(); }));
+      addBtn.hidden = true;
+      askSlot.querySelector('h3').focus(); say('Which part is yours?');
+    };
+    addNow = async () => {
       if (S.busy || S.done) return;
+      if (isUnsaid() && typeof deps.answerScan === 'function') { askFirst(); return; }
       const result = collect();
       S.busy = true; addBtn.disabled = true; addBtn.textContent = 'Adding…'; error.textContent = '';
       try {
@@ -922,8 +1016,9 @@ export function mountAddProperty(root, deps) {
         error.textContent = clean(e?.message, 300) || 'Not added yet. Press “Add property” again.';
         addBtn.disabled = false; addBtn.textContent = 'Add property';
       } finally { S.busy = false; }
-    });
-    parts.push(h('div', { class: 'ap-foot' }, summary, error,
+    };
+    addBtn.addEventListener('click', () => addNow());
+    parts.push(h('div', { class: 'ap-foot' }, summary, askSlot, error,
       h('div', { class: 'ap-actions' }, deps.onCancel ? cancelButton() : null, addBtn)));
 
     syncFindings();

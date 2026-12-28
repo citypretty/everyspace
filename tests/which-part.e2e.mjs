@@ -21,8 +21,8 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 const failures = []; let passed = 0;
 
-async function scenario(name, recordUnit, typed, fn) {
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }), page = await ctx.newPage(), errors = [], world = apartments(recordUnit);
+async function scenario(name, recordUnit, typed, fn, { kind = 'apartments', earn = true, link = '' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } }), page = await ctx.newPage(), errors = [], world = apartments(recordUnit, kind);
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => errors.push(String(e)));
   await ctx.route('**/*', async (route) => {
@@ -32,8 +32,8 @@ async function scenario(name, recordUnit, typed, fn) {
     return route.fulfill({ status: r.status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: await r.text() });
   });
   try {
-    await page.goto(`${ORIGIN}/estimate/#address=${encodeURIComponent(typedAt(typed))}`);
-    await settled(page); await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); await settled(page);
+    await page.goto(`${ORIGIN}/estimate/#address=${encodeURIComponent(typedAt(typed))}${link}`);
+    if (earn) await settled(page); if (earn) await page.click('#next-earn'); if (earn) { await page.waitForSelector('#earn-headline'); await settled(page); }
     await fn(page);
     assert.deepEqual(errors, []);
     passed++; console.log(`  ok   ${name}`);
@@ -82,6 +82,30 @@ await scenario('"#1, 2" then "One unit": which one is asked, unit 1 is not assum
   await page.fill('#scope-which', '2'); await page.click('#scope-which-ok');
   await isUnit(page, '2');
 });
+
+// one condominium record that is Unit 1's own (2 bedrooms), and another unit given
+const missed = async (page) => {
+  await page.waitForSelector('#unit-missed');
+  assert.match(await page.locator('#unit-missed').innerText(), /^Unit 99 was not found at this address\. The only record here is Unit 1/);
+  assert.equal(await page.locator('#facts, #f-bedrooms').count(), 0, 'nothing of Unit 1 is shown');
+};
+for (const [name, typed, link] of [['typed "Apt 99"', 'Apt 99', ''], ['a link that says unit 99', '', '&scope=unit&unit=99']]) {
+  await scenario(`one record, Unit 1; ${name}: not found; going on by hand keeps Unit 99 and only what the host enters`, null, typed, async (page) => {
+    await missed(page);
+    await page.click('#unit-manual'); await page.waitForSelector('#f-bedrooms');
+    assert.deepEqual([await page.locator('#f-bedrooms').inputValue(), await page.locator('#f-living_area_sqft').inputValue()], ['', ''], 'no figure of Unit 1');
+    assert.match(await page.locator('#address').inputValue(), /Unit 99/);
+    await page.fill('#f-bedrooms', '3'); await page.press('#f-bedrooms', 'Enter');
+    await page.click('#next-earn'); await page.waitForSelector('#feas-summary-json', { state: 'attached' });
+    const s = await summary(page);
+    assert.deepEqual([s.ownershipScope, s.unit, s.property.bedrooms.value, s.property.livingAreaSqft], ['unit', '99', 3, null]);
+  }, { kind: 'condo', earn: false, link });
+}
+await scenario('one record, Unit 1; "Apt 99" corrected to 1 opens Unit 1', null, 'Apt 99', async (page) => {
+  await missed(page);
+  await page.fill('#unit-typed', '1'); await page.click('#unit-typed-ok'); await settled(page);
+  assert.equal(await page.locator('#f-bedrooms').inputValue(), '2');
+}, { kind: 'condo', earn: false });
 
 await browser.close(); server.close();
 if (failures.length) { console.error(`\n${failures.length} failure(s)\n${failures.join('\n')}`); process.exit(1); }

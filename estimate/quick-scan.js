@@ -9,16 +9,17 @@ import { carriedOverrides } from '../core/handover.js';
 import * as CORE_PARCEL from '../core/parcel.js';
 import * as PP from '../core/property-profile.js';
 import * as UA from './unit-adapter.js';
-import { parseUnit, queryOptions, viewOfType, TYPE_OF_VIEW } from './unit-adapter.js';
+import { parseUnit, queryOptions, viewOfType, withUnit, TYPE_OF_VIEW } from './unit-adapter.js';
 import { resolveProperty, displayAddress, parseTyped } from '../core/property-identity.js';
 import { resolveTyped } from '../core/loose-address.js';
 import { agreedRulesFrom, SHARED_NOTE, unitOfBuildingRecord } from '../core/identity-profile.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
-import { addressMismatch, directionDiffers } from '../core/parcel.js';
+import { addressMismatch, directionDiffers, unitsMatch } from '../core/parcel.js';
 import { priceInputs } from '../core/price-inputs.js';
 import { ownChoiceForScope, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
-import { addressForPart, answerFrom, namesSeveralUnits, partInputs, partOf, viewOfPart, whichPart } from '../core/lot-scope.js';
+import { addressForPart, answerFrom, namesSeveralUnits, partInputs, partOf, unitNotFoundText, viewOfPart, whichPart } from '../core/lot-scope.js';
 import { summarize } from '../core/revenue.js';
+import { unavailable } from '../core/provenance.js';
 export { oneUnit, typedUnitOf } from '../core/lot-scope.js'; // the Host Console's panel reads typed units with these
 import { askingInputs, loadAskingLib } from '../core/asking-inputs.js';
 
@@ -80,7 +81,7 @@ export async function scanProperty(address, deps = {}) {
 }
 
 /** @typedef {ReturnType<typeof createProfile> & {geometry: object|null}} ScanProfile */
-/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any>, profile: ScanProfile|null, part?: import('../core/lot-scope.js').Part, lot?: {label: string, homes: number|null, typed: string|null, several: boolean, listed: string[], whole: 'house'|'building'}, shared?: {label: string, homes: number|null} }} ScanResult */
+/** @typedef {{ ok: boolean, needsUnit: null | { units: Array<{unit: string, label: string}>, unitCount: number, missed?: {unit: string, address: string} }, address: string, parts: { street: string|null, city: string|null, state: string|null, zip: string|null }, type: 'house'|'condo'|'building'|'land'|null, facts: Array<any>, ideas: Array<any>, profile: ScanProfile|null, part?: import('../core/lot-scope.js').Part, lot?: {label: string, homes: number|null, typed: string|null, several: boolean, listed: string[], whole: 'house'|'building'}, shared?: {label: string, homes: number|null} }} ScanResult */
 
 async function run(address, deps, signal) {
   const typedText = String(address ?? '').trim().slice(0, MAX_ADDRESS);
@@ -121,6 +122,8 @@ async function run(address, deps, signal) {
     // the parcel is theirs is decided from it, the record and the typed address in core/lot-scope.js, below
     const answer = answerFrom(ownerType, unit) ?? (handScope === 'whole' ? { scope: 'whole' } : handScope === 'unit' || handUnit ? { scope: 'unit', unit: handUnit } : null);
     const handParcel = typeof deps.parcel === 'string' && /^lac-ain:\d{10}$/.test(deps.parcel) ? deps.parcel : null;
+    // a unit given that is not on file here: said, with the address as given so the host can go on with facts they enter themselves
+    const missedUnit = (/** @type {string} */ u) => ({ missed: { unit: u, address: withUnit(typed.base, `Unit ${u}`) } });
     const identity = { status: 'not_checked', code: null, key: null, reason: null, scope: answer?.scope ?? null, candidates: [] };
     let resolved = null, rulesFrom = null, rulesDisagree = false;
     const at = deps.picked && Number.isFinite(deps.picked.lat) && Number.isFinite(deps.picked.lng) ? { lat: deps.picked.lat, lng: deps.picked.lng } : {};
@@ -137,7 +140,7 @@ async function run(address, deps, signal) {
       else if (units && !answers.ownsWholeBuilding && handScope !== 'whole') {
         progress.to(1); progress.end();
         const us = (id.candidates ?? []).filter((c) => c.unit).map((c) => ({ unit: String(c.unit), label: `Unit ${c.unit}` }));
-        return { ...empty(), ok: true, identity, needsUnit: { units: us, unitCount: id.candidateCount } };
+        return { ...empty(), ok: true, identity, needsUnit: { units: us, unitCount: id.candidateCount, ...(id.code === 'unit_not_found' && answers.unit ? missedUnit(String(answers.unit)) : {}) } };
       } else if (units) {
         // the whole complex (the owner said so here, or the estimator's scope said so): the county lookup reads it as a whole building
         if (!answers.ownsWholeBuilding) { answers.ownsWholeBuilding = true; queryOpts = queryOptions(answers); }
@@ -196,6 +199,15 @@ async function run(address, deps, signal) {
       const c = matched ? cityConflict(typed.base, matched, { countyFips: fips, sameStreet: !addressMismatch(typed.base, matched) }) : null;
       if (!c && matched && directionDiffers(typed.base, matched)) { progress.end(); return { ...empty(), identity: { ...identity, status: 'not_checked', reason: `We found ${matched}: the direction (N, S, E or W) is not as typed, so nothing was opened. Type it that way if it is yours.` } }; }
       if (c) { progress.end(); return { ...empty(), identity: { ...identity, status: 'not_checked', reason: outsideAreaText(c, /** @type {string} */ (matched)) } }; }
+    }
+
+    // the record found is another unit's own (the parcel check did not answer, so it was not caught there): never opened, never its figures
+    const given = partInputs(out.profile, typedText), found = whichPart({ ...given, answer });
+    if (found.scope === 'unit_not_found') {
+      progress.end();
+      const u = String(found.unit), rec = String(given.recordUnit);
+      return { ...empty(), ok: true, identity: { ...identity, status: 'needs_confirmation', code: 'unit_not_found', scope: 'unit', reason: unitNotFoundText(u, rec) },
+        needsUnit: { units: [{ unit: rec, label: `Unit ${rec}` }], unitCount: 1, ...missedUnit(u) } };
     }
 
     progress.to(2);
@@ -258,6 +270,29 @@ export function summarizeScanProfile(base, { type = undefined, part = undefined,
   const facts = factsOf(profile);
   const { ideas, income } = incomeOf(profile, type, facts, now, residence === 'yes' || residence === 'no' ? residence : null, rulePlace || '', assumptions, asking);
   return { profile, facts, ideas, income };
+}
+
+/** An address with this unit in it: unchanged when it already names it, else with it in place of any other. @param {string} address @param {string} unit */
+export function addressWithUnit(address, unit) {
+  const at = parseUnit(address);
+  return at.unit && unitsMatch(at.unit, unit) ? address : withUnit(at.base, `Unit ${unit}`);
+}
+
+/**
+ * A scan left open ("which part is yours?") with the host's answer, from what the scan already found: the same part, view and figures as
+ * scanning again with that answer, with nothing to wait for. A scan that is not open comes back as it is.
+ * @param {any} scan a ScanResult @param {'whole'|'unit'} said @param {{now?: string, residence?: any, rulePlace?: string, assumptions?: any}} [opts]
+ */
+export function answerScan(scan, said, opts = {}) {
+  const { lot, ...rest } = scan ?? {};
+  if (!lot || !scan.profile) return scan;
+  const part = whichPart({ homes: lot.homes, typedUnit: lot.typed, answer: said === 'whole' ? { scope: 'whole' } : { scope: 'unit', unit: lot.typed } });
+  const own = said === 'whole' ? lot.whole : 'condo', type = viewOfPart(part, { said: own });
+  const owner = { property_type: { value: TYPE_OF_VIEW[own], at: opts.now ?? new Date().toISOString() } };
+  // a building's roof is not estimated until its roof type is known (core/property-profile.js), so a house's estimate does not carry over
+  const roof = scan.profile.attributes.roof_area_sqft;
+  const base = own === 'building' && roof?.tag === 'estimated' ? { ...scan.profile, attributes: { ...scan.profile.attributes, roof_area_sqft: unavailable('a building\'s roof area needs its roof type', roof.source) } } : scan.profile;
+  return { ...rest, type, part, identity: { ...scan.identity, scope: said }, ...summarizeScanProfile(base, { ...opts, type, part, owner }), ...(said === 'unit' ? { shared: { label: SHARED_NOTE, homes: lot.homes } } : {}) };
 }
 
 /** Steps in order: each one started (done:false) and ended (done:true) once; moving on ends the open one first. */

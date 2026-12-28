@@ -10,10 +10,18 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchBrowser } from './support/browser.mjs';
+import { apartments, typedAt } from './support/apartments-world.mjs';
+import { buildPropertyProfile, SHARED_WHY } from '../core/property-profile.js';
+import { createDefaultRegistry } from '../core/providers/registry.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // ---- the lookup double: synthetic records (no raw service response is stored) ------------------------------------------------
+// What the real core does with a parcel's record once the owner says they own one unit: the fields it withholds as shared. Read from the
+// real core run on the synthetic apartment record, never typed here.
+const condoRun = await buildPropertyProfile({ address: typedAt(), ownerPropertyType: 'condo' }, { fetch: apartments(), now: '2026-12-19T00:00:00.000Z', registry: await createDefaultRegistry() });
+const CONDO_SHARED = Object.fromEntries(Object.entries(condoRun.fields).filter(([, a]) => a.value === null && a.note === SHARED_WHY));
+for (const k of ['lot_sqft', 'front_yard_sqft', 'back_yard_sqft', 'side_yard_sqft', 'driveway_area_sqft', 'building_footprint_sqft']) assert.ok(CONDO_SHARED[k], `the real core withholds ${k} from one unit`);
 const PP_STUB = `export * from './property-profile.js?real';
 const src = { source: 'Test records', confidence: 0.8, retrieved_at: '2026-12-19T00:00:00.000Z' };
 const m = (value) => ({ value, tag: 'measured', ...src });
@@ -36,6 +44,7 @@ const PLACES = [
   { match: '100 w example', address: '100 Example Ave, South Gate, CA 90280', lat: 33.95, lng: -118.21, apn: '9990005005', j: { ...LA, city: 'South Gate' },
     f: { property_type: e('single_family'), units: m(1), beds: m(2), baths: m(1), house_sqft: m(900), lot_sqft: m(5000), year_built: m(1940) } },
 ];
+const CONDO_SHARED = ${JSON.stringify(CONDO_SHARED)};
 export async function buildPropertyProfile(query, ctx) {
   const q = typeof query === 'string' ? { address: query } : query;
   (window.__psCalls ??= []).push(JSON.parse(JSON.stringify(q)));
@@ -46,7 +55,8 @@ export async function buildPropertyProfile(query, ctx) {
   const owner = q.ownerPropertyType ?? null;
   const fields = { address: m(p.address), lat: m(p.lat), lng: m(p.lng), apn: m(p.apn), ...p.f,
     // a typed unit the record does not name is kept as the owner's own words, as core/property-profile.js does
-    ...(q.unit && !p.f.unit_label ? { unit_label: { ...m(String(q.unit)), tag: 'owner-confirmed', source: 'Owner (typed with the address)' } } : {}), ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}) };
+    ...(q.unit && !p.f.unit_label ? { unit_label: { ...m(String(q.unit)), tag: 'owner-confirmed', source: 'Owner (typed with the address)' } } : {}), ...(owner ? { property_type: { value: owner, tag: 'owner-confirmed', ...src } } : {}),
+    ...((owner ?? p.f.property_type.value) === 'condo' ? { ...CONDO_SHARED, complex_lot_sqft: p.f.lot_sqft } : {}) };
   const out = { fields, details: { parcel_boundary: rect(p.lng - 0.0003, p.lat - 0.0002), jurisdiction: p.j, buildings: [], parcel: { apn: p.apn, situs: p.address.toUpperCase().replace(/,/g, ''), raw: { AIN: p.apn, TaxRateCity: p.j.city.toUpperCase() } } } }; // raw: the record's tax-rate city, as core/providers/la-assessor.js keeps it
   try { ctx.onPartial?.(out, { stage: 'address' }); ctx.onPartial?.(out, { stage: 'final' }); } catch {}
   return out;

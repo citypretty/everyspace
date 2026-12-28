@@ -670,7 +670,7 @@ const coverageWord = (x) => (x?.rulesApplied === true ? 'full' : x?.rulesCoverag
 function ideasNow() {
   const o = readIdeas();
   return S.properties.flatMap((p) => (Array.isArray(o[p.id]) ? o[p.id] : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).map((x) => {
-    const money = !isUnsaid(p.id) && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
+    const money = aboutHolds(p.id) && x.fromScan === true && Number.isFinite(x.lowCents) && Number.isFinite(x.highCents);
     return { placeId: p.id, key: x.key, label: clean(x.label, 60) || x.key, lowCents: money ? x.lowCents : null, highCents: money ? x.highCents : null, rulesApplied: x.rulesApplied === true, rulesCoverage: coverageWord(x) };
   }));
 }
@@ -681,18 +681,31 @@ function readAbout() { try { const o = JSON.parse(localStorage.getItem(ABOUT_KEY
 // A lot with several homes added before the host said which part is theirs keeps only that marker: no kind, size or position, so nothing
 // below can compare or price it as if it were one home.
 function saveAbout(placeId, about) {
+  const kept = aboutToKeep(about);
+  try { const o = readAbout(); if (kept) o[placeId] = kept; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+}
+function aboutToKeep(about) {
   const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
   const a = about && typeof about === 'object' ? { type: ['house', 'condo'].includes(about.type) ? about.type : null, bedrooms: n(about.bedrooms), lat: n(about.lat), lng: n(about.lng),
     ...(['unit', 'whole'].includes(about.scope) ? { scope: about.scope, homes: n(about.homes) } : {}) } : null; // once it is said which part is theirs, that is kept, with what is known
   const open = about?.scope === 'whole_unsaid' ? { type: null, bedrooms: null, lat: null, lng: null, scope: 'whole_unsaid', homes: n(about.homes) } : null;
-  try { const o = readAbout(); if (open) o[placeId] = open; else if (a && (a.scope || (a.type && a.bedrooms != null))) o[placeId] = a; else delete o[placeId]; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+  return open ?? (a && (a.scope || (a.type && a.bedrooms != null)) ? a : null);
 }
 // The place was added while nothing said which part of the lot is the host's. Until they say it, what was saved from the scan stays saved,
 // and is neither shown nor compared as their own. A place saved before that was asked has no marker: it is shown as it was saved, with no
 // lookup and no question, and gets a marker only when the host has it scanned again.
 const isUnsaid = (placeId) => readAbout()[placeId]?.scope === 'whole_unsaid';
-const aboutKnown = (placeId) => (isUnsaid(placeId) ? null : readAbout()[placeId] ?? null);
+// The host changed the address since: the marker is gone, and what was saved from the old address stays saved but is not used as this one's
+// until "Check this address again" has answered.
+const addressChanged = (placeId) => readAbout()[placeId]?.addressChanged === true;
+const aboutHolds = (placeId) => !isUnsaid(placeId) && !addressChanged(placeId);
+const aboutKnown = (placeId) => (aboutHolds(placeId) ? readAbout()[placeId] ?? null : null);
+function markAddressChanged(placeId) {
+  try { const o = readAbout(), { scope, homes, ...kept } = o[placeId] ?? { type: null, bedrooms: null, lat: null, lng: null }; o[placeId] = { ...kept, addressChanged: true }; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: nothing was kept */ }
+}
 function partNotice(p) {
+  if (addressChanged(p.id)) return `<div class="card flat" data-part-notice="address" style="margin-top:12px"><p class="small" style="margin:0${p.address ? ' 0 8px' : ''}">You changed this address. Any bedrooms and figures saved from a scan of the old one are kept, but not used as yours${p.address ? ' until it is checked' : ''}.</p>
+    ${p.address ? `<button class="btn sm primary" data-act="checkplace" data-from="notice" data-id="${p.id}">Check this address again</button>` : ''}</div>`;
   if (!isUnsaid(p.id)) return '';
   const homes = readAbout()[p.id]?.homes;
   return `<div class="card flat" data-part-notice="unsaid" style="margin-top:12px"><p class="small" style="margin:0 0 8px">The county record shows ${homes >= 2 ? esc(homes) : 'several'} homes on this lot, so its bedrooms and figures are not used as yours yet.</p>
@@ -941,6 +954,9 @@ const ART = {
   reservations: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><rect class="f" x="26" y="16" width="60" height="50" rx="6"/><path d="M26 30h60M40 10v12M72 10v12"/><path class="m" d="M38 42h8M52 42h8M66 42h8M38 54h8M52 54h8"/><circle class="f" cx="84" cy="58" r="11"/><path d="m79 58 4 4 7-8"/></svg>',
   earnings: '<svg class="art" viewBox="0 0 112 78" aria-hidden="true" focusable="false"><path class="m" d="M10 66h92"/><ellipse class="f" cx="38" cy="58" rx="16" ry="6"/><path d="M22 58v-8c0 3.3 7.2 6 16 6s16-2.7 16-6v8M22 50c0-3.3 7.2-6 16-6s16 2.7 16 6"/><path class="f" d="M70 66V36h18v30z"/><path d="M79 30v-12M73 24l6-6 6 6"/></svg>',
 };
+// Don't redraw under someone who is typing: it would wipe what they've entered.
+const typing = () => [...document.querySelectorAll('#app input:not([type=radio]):not([type=checkbox])')].some((i) => i === document.activeElement || (i.type !== 'hidden' && i.value !== i.defaultValue))
+  || Boolean(document.activeElement?.matches?.('#app textarea')); // the links box of the add panel
 function render() {
   if (leaving) return;
   const app = $('#app');
@@ -1369,7 +1385,7 @@ function placesView() {
     ${guideSection() || whereHtml()}
     ${S.properties.map((p) => `<section class="place" id="place-${p.id}">
       <div class="place-head"><div><h2>${esc(p.title)}</h2><div class="small muted" data-place-address>${esc(fullAddress(p) || 'No address yet')}</div></div>
-        <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
+        <div class="place-actions"><button class="btn sm" data-act="addspace" data-id="${p.id}">Add a space</button><button class="btn sm" data-act="editplace" data-id="${p.id}">Edit</button>${p.address ? `<a class="btn sm" data-earn href="../estimate/#address=${encodeURIComponent(fullAddress(p))}">See what it could earn</a><button class="btn sm ghost" data-act="checkplace" data-id="${p.id}">Check this address again</button>` : ''}<button class="btn sm ghost danger" data-act="delplace" data-id="${p.id}">Remove</button></div></div>
       ${partNotice(p)}
       ${S.spaces.filter((s) => s.property_id === p.id).map(spaceCard).join('') || `<div class="card" style="margin-top:12px"><p class="muted small" style="margin:0">What do you rent here? Tap to add it.</p>
         <div class="quick">${QUICK_TYPES.map((k) => `<button class="btn sm" data-act="quickspace" data-id="${p.id}" data-type="${k}">${esc(SPACE_TYPES[k])}</button>`).join('')}</div></div>`}
@@ -1908,6 +1924,7 @@ function referenceFor(s, unit) {
   const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
   const about = readAbout()[s.property_id];
   if (about?.scope === 'whole_unsaid') return none('this lot has several homes, and which part is yours was not said when the place was added. Use “Tell us which part is yours” on Listings.');
+  if (about?.addressChanged) return none('this address was changed after it was scanned. Use “Check this address again” on Listings.');
   if (!about || typeof about.lat !== 'number') return none('Everyspace does not have this place\'s position and size. They come from the address scan when a place is added with “Add listing”.');
   const monthly = unit === 'month';
   const a = A.askingFor({ categoryKey: key, bedrooms: about.type ? about.bedrooms : null, // a whole building's bedrooms are not one home's
@@ -2046,8 +2063,8 @@ const ADD = { loading: null, mods: null, failed: false, inline: null, dialog: nu
 // Test seam: when window.EVERYSPACE_FLAGS.scanProperty is a function it is used instead of the real lookup.
 const scanSeam = () => (typeof window.EVERYSPACE_FLAGS?.scanProperty === 'function' ? window.EVERYSPACE_FLAGS.scanProperty : null);
 function loadAddMods() {
-  ADD.loading ??= Promise.all([import('./add-property.js'), import('../estimate/quick-scan.js').catch(() => null), import('../estimate/address-suggest.js').catch(() => null), import('../core/handover.js').catch(() => null)])
-    .then(([panel, scan, suggest, handover]) => (typeof panel?.mountAddProperty === 'function' && (typeof scan?.scanProperty === 'function' || scanSeam()) ? { panel, scan, suggest, handover } : null), () => null)
+  ADD.loading ??= Promise.all([import('./add-property.js'), import('../estimate/quick-scan.js').catch(() => null), import('../estimate/address-suggest.js').catch(() => null), import('../core/handover.js').catch(() => null), import('../core/recheck.js').catch(() => null)])
+    .then(([panel, scan, suggest, handover, recheck]) => (typeof panel?.mountAddProperty === 'function' && (typeof scan?.scanProperty === 'function' || scanSeam()) ? { panel, scan, suggest, handover, recheck } : null), () => null)
     .then((m) => { ADD.mods = m; ADD.failed = !m; return m; });
   return ADD.loading;
 }
@@ -2068,9 +2085,9 @@ function mountAdd(root, { pending = null, onCancel = null, recheck = null } = {}
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : recheck ? { address: fullAddress(recheck) } : null,
-    recheck: Boolean(recheck),
+    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), lost: (result) => recheckPlanFor(recheck.id, result).lost } : null,
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
-    onDone: (result) => (recheck ? saveRecheck(recheck.id, result) : saveProperty(result, pending)),
+    onDone: (result) => (recheck ? saveRecheck(recheck, result) : saveProperty(result, pending)),
     ...(onCancel ? { onCancel } : {}),
   });
   // An address that arrives from the estimator is scanned straight away. The panel has no option for that, so its address form is sent as if the host had pressed "Scan my property".
@@ -2094,20 +2111,26 @@ function addDialog(pending = null) {
     if (!pending) root.querySelector('input')?.focus();
   });
 }
-// A saved place whose part of the lot is not known: its address is looked up again and, only if the record leaves it open, one question is asked.
-// What was saved stays as it is until that is answered.
-function partDialog(place) {
-  openDialog('<div class="dh"><h2>Which part is yours?</h2></div><div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>');
+// A saved place looked up again, at the host's tap: the scan a new place gets, and only if the record leaves it open, one question.
+// What was saved stays as it is until that is answered, and what the answer would remove is listed first (core/recheck.js).
+function partDialog(place, title = 'Which part is yours?') {
+  openDialog(`<div class="dh"><h2>${esc(title)}</h2></div><div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>`);
   const root = dlg().querySelector('[data-add-panel]');
   loadAddMods().then((m) => {
     if (!root.isConnected || !dlg().open) return;
-    if (!m) { closeDialog(); toast('The address lookup could not be loaded. Nothing was changed.', true); return; }
+    if (!m?.recheck) { closeDialog(); toast('The address lookup could not be loaded. Nothing was changed.', true); return; }
     root.replaceChildren();
     ADD.dialog = { root, handle: mountAdd(root, { recheck: place, onCancel: closeDialog }) };
   });
 }
-async function saveRecheck(placeId, result) {
+function recheckPlanFor(placeId, result) {
+  const about = readAbout()[placeId] ?? null, { moved } = ADD.mods.recheck.recordIsPlace(about, { identity: { status: 'matched' }, profile: { attributes: { location: { value: result.about } } } });
+  return { ...ADD.mods.recheck.recheckPlan({ about, ideas: readIdeas()[placeId] ?? [] }, { about: aboutToKeep(result.about), ideas: scanIdeas(result), source: result.source }, moved), moved };
+}
+async function saveRecheck({ id: placeId, ...checked }, result) {
   const place = S.properties.find((p) => p.id === placeId); if (!place) throw new Error('That place is no longer here.');
+  if (fullAddress(place) !== fullAddress(checked)) throw new Error('This address was changed in the meantime. Nothing was changed. Close this and check it again.');
+  const plan = recheckPlanFor(placeId, result);
   // a unit the host named now goes into the address, or two units of one building would look the same
   const address = result.unit && place.address ? clean(ADD.mods.scan.addressWithUnit(place.address, result.unit), 200) : place.address;
   if (address !== place.address) {
@@ -2115,20 +2138,22 @@ async function saveRecheck(placeId, result) {
     catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; }
     place.address = address;
   }
-  if (result.about?.scope === 'whole') {
-    // The whole lot is theirs: what was saved is theirs as it is, and only the marker is added. This lookup does not have what they said when
-    // the place was added (whether they live there, what they corrected on the photo), so its figures never take the place of the saved ones.
-    try { const o = readAbout(); o[placeId] = { ...(o[placeId] ?? { type: null, bedrooms: null, lat: null, lng: null }), scope: 'whole', homes: result.about.homes ?? null }; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
-  } else {
-    const next = scanIdeas(result), keys = new Set(next.map((x) => x.key));
-    // an idea saved earlier that this answer has no figure for stays, by name only
-    const old = (readIdeas()[placeId] ?? []).filter((x) => x && !keys.has(x.key)).map((x) => ({ key: x.key, label: x.label }));
-    saveIdeas(placeId, [...next, ...old]); saveAbout(placeId, result.about);
-  }
+  // With only the marker to add, what was saved is theirs as it is. This lookup does not have what they said when the place was added
+  // (whether they live there, what they corrected on the photo), so its figures never take the place of the saved ones.
+  try { const o = readAbout(); if (plan.about) o[placeId] = plan.about; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
+  if (plan.ideas) saveIdeas(placeId, plan.ideas);
   if (dlg().open) closeDialog();
-  render();
-  const a = result.about;
-  toast(a?.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.' : a?.homes >= 2 ? 'Saved: the whole lot is yours.' : 'Checked and saved.', false, true);
+  redrawPlace(place);
+  toast(plan.about?.scope === 'whole' && plan.about.homes >= 2 ? 'Saved: the whole lot is yours.' : plan.markerOnly ? 'Checked — nothing changed'
+    : plan.about.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.' : 'Checked and saved for the new address.', false, true);
+}
+/** The page is drawn again, or only this place's own lines while something typed on the page would be wiped. */
+function redrawPlace(p) {
+  if (!typing()) { render(); return; }
+  const card = document.getElementById(`place-${p.id}`); if (!card) return;
+  card.querySelector('[data-place-address]').textContent = fullAddress(p) || 'No address yet';
+  card.querySelector('[data-part-notice]')?.remove();
+  card.querySelector('.place-head').insertAdjacentHTML('afterend', partNotice(p));
 }
 // This panel stays connected on the Listings tab and keeps its state on other tabs.
 function wantsInline() { return Boolean(S.user && S.ready && !S.recovering && !S.properties.length && !ADD.failed); }
@@ -2799,6 +2824,7 @@ document.addEventListener('click', async (e) => {
     });
   }
   else if (a === 'whichpart') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) partDialog(p); }
+  else if (a === 'checkplace') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) partDialog(p, 'Check this address again'); }
   else if (a === 'editplace') { const p = S.properties.find((x) => x.id === t.dataset.id); if (p) placeDialog({}, p); }
   else if (a === 'editspace') { editSpaceDialog(t.dataset.id); }
   else if (a === 'droppending') { e.preventDefault(); clearPending(); render(); }
@@ -2987,7 +3013,10 @@ document.addEventListener('submit', async (e) => {
       if (state && !/^[A-Z]{2}$/.test(state)) { say('Use the two-letter state, like CA.'); f.elements.state.focus(); return; }
       const row = { title: name || street.slice(0, 120), address: street || null, city: city || null, ...(state ? { state } : {}), postal_code: zip || null, timezone: validTz(fd.get('timezone')) };
       if (f.dataset.id) {
+        const was = S.properties.find((x) => x.id === f.dataset.id);
         must(await sb.from('properties').update(row).eq('id', f.dataset.id));
+        const line = (p) => fullAddress(p).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        if (was && fullAddress(was) && line(was) !== line({ ...was, ...row })) markAddressChanged(was.id); // what the old address was is not known of the new one
         if (dlg().open) closeDialog(); await loadAll(); render(); toast('Saved.');
         return;
       }
@@ -3102,9 +3131,7 @@ function start() {
   import('../core/site-counts.js').then((m) => m.noteSource()).catch(() => {});
   setInterval(() => {
     if (!S.user || S.recovering || document.hidden || dlg().open) return;
-    // Don't redraw under someone who is typing: it would wipe what they've entered.
-    if ([...document.querySelectorAll('#app input:not([type=radio]):not([type=checkbox])')].some((i) => i === document.activeElement || (i.type !== 'hidden' && i.value !== i.defaultValue))) return;
-    if (document.activeElement?.matches?.('#app textarea')) return; // the links box of the add panel
+    if (typing()) return;
     refresh();
   }, 60000);
 }

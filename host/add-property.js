@@ -73,7 +73,7 @@ function identityText(idn, found) {
 }
 function cleanIdentity(x) {
   if (!x || typeof x !== 'object') return null;
-  return { status: clean(x.status, 30), key: /^lac-ain:\d{10}$/.test(String(x.key ?? '')) ? String(x.key) : null, reason: clean(x.reason, 400) || null,
+  return { status: clean(x.status, 30), code: clean(x.code, 40), key: /^lac-ain:\d{10}$/.test(String(x.key ?? '')) ? String(x.key) : null, reason: clean(x.reason, 400) || null,
     scope: ['whole', 'unit'].includes(x.scope) ? x.scope : null };
 }
 function rangeText(idea) {
@@ -468,17 +468,34 @@ export function mountAddProperty(root, deps) {
   }
 
   /** A saved place looked up again: asked only when the record leaves it open, then handed back. Nothing saved changes before that, and nothing
-   *  is asked or marked unless the address is matched to exactly one county parcel: another parcel must never answer for this place. */
+   *  is asked or marked unless the record found is this place's (deps.recheck.check, core/recheck.js): another parcel must never answer for it. */
   function renderRecheck() {
-    const known = Boolean(S.result) && S.identity?.status === 'matched';
-    if (known && !isUnsaid()) { saveRecheck(); return; }
-    const head = known ? null : heading('Not checked');
-    const again = h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-again', onclick: () => runScan() }, 'Try again');
-    const ask = known ? partQuestion(saveRecheck) : null;
-    show(whereLine(), head, ask, known ? null : h('p', { class: 'ap-muted', 'data-ap': 'recheck-none' }, `${S.identity?.status === 'matched' ? 'The county records for this address could not be read just now.' : `This address could not be matched to one parcel${S.identity?.reason ? `: ${S.identity.reason}` : '.'}`} Nothing you saved was changed.`),
-      h('div', { class: 'ap-actions ap-actions-start' }, known ? null : again, deps.onCancel ? cancelButton() : null));
-    focusOn(head ?? ask.querySelector('h3'));
-    say(known ? 'Which part is yours?' : 'Not checked. Nothing you saved was changed.');
+    const verdict = S.result ? deps.recheck.check({ identity: S.identity, profile: S.result.profile }) : { ok: false, reason: S.identity?.reason ?? null };
+    if (verdict.ok && !isUnsaid()) { confirmRecheck(); return; }
+    if (verdict.ok) {
+      const ask = partQuestion(confirmRecheck);
+      show(whereLine(), ask, h('div', { class: 'ap-actions ap-actions-start' }, cancelButton()));
+      focusOn(ask.querySelector('h3')); say('Which part is yours?');
+      return;
+    }
+    // no answer at all is not the same as no match: the first is worth trying again as it is
+    const failed = !S.result && (!S.identity || ['', 'service_error', 'records_unread'].includes(S.identity.code));
+    const text = failed ? 'This address could not be looked up just now — nothing was changed' : 'Could not match this address to one parcel — nothing was changed';
+    const head = heading('Not checked');
+    show(whereLine(), head, h('p', { 'data-ap': 'recheck-none' }, text), verdict.reason ? h('p', { class: 'ap-muted', 'data-ap': 'recheck-why' }, verdict.reason) : null,
+      h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-again', onclick: () => runScan() }, 'Retry'), cancelButton()));
+    focusOn(head); say(text);
+  }
+  /** What saving would take away is listed first, and goes only when the host says so. */
+  function confirmRecheck() {
+    const lost = deps.recheck.lost(collect());
+    if (!lost.length) { saveRecheck(); return; }
+    const text = (v) => (Array.isArray(v) ? `${dollars(v[0])} to ${dollars(v[1])} a year` : String(v));
+    const head = heading('This will be removed');
+    show(whereLine(), head, h('p', { class: 'ap-muted' }, 'These were saved with this place and are not known to be true of the part that is yours. Your spaces, sites and bookings stay as they are.'),
+      h('ul', { 'data-ap': 'recheck-lost' }, lost.map((x) => h('li', {}, `${clean(x.label, 80)}: ${text(x.was)}${x.now !== null ? `, becomes ${text(x.now)}` : Array.isArray(x.was) ? ' (the idea stays, without a figure)' : ''}`))),
+      h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-remove', onclick: () => saveRecheck() }, 'Remove and save'), cancelButton()));
+    focusOn(head); say('This will be removed. Nothing is changed yet.');
   }
   async function saveRecheck() {
     if (S.busy) return;
@@ -653,7 +670,7 @@ export function mountAddProperty(root, deps) {
         .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true,
           rulesCoverage: i.rulesApplied === true ? 'full' : i.uncheckedReason === 'no_rule_on_file' ? 'no_rule_on_file' : 'none' })),
       scanned: Boolean(S.result),
-      ...(deps.recheck ? { unit: unit ?? null } : {}),
+      ...(deps.recheck ? { unit: unit ?? null, source: part?.source ?? null } : {}),
     };
   }
 

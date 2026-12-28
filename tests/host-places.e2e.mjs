@@ -1266,7 +1266,7 @@ try {
       const { context, page, b } = await savedPlace(LOT12, PICKED);
       await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-unit]'); await page.waitForSelector('dialog[open] [data-ap=recheck-lost]'); await shot(page, 'recheck-lost');
       const lost = await page.locator('dialog[open] [data-ap=recheck-lost] li').allInnerTexts();
-      check(JSON.stringify(lost) === JSON.stringify(['Bedrooms: 12', 'Backyard: $2,497 to $7,001 a year (the idea stays, without a figure)']), `"One home on it": what would go is listed (${JSON.stringify(lost)})`);
+      check(JSON.stringify(lost) === JSON.stringify(['Kind of home: House, becomes Condo', 'Bedrooms: 12', 'Backyard: $2,497 to $7,001 a year (the idea stays, without a figure)']), `"One home on it": what would go is listed (${JSON.stringify(lost)})`);
       await page.click('dialog[open] [data-ap=cancel]'); await closed(page);
       check(await same(page, LOT12, PICKED), 'Cancel at the list: untouched');
       await again(page, '[data-ap=part-ask]'); await page.click('dialog[open] [data-ap=part-unit]'); await page.click('dialog[open] [data-ap=recheck-remove]'); await toastText(page); await closed(page);
@@ -1304,24 +1304,85 @@ try {
       const edit = async (fill) => { await noToast(page); await page.click('#place-p1 [data-act=editplace]'); await page.waitForSelector('dialog[open] #place-address'); await fill(); await page.click('dialog[open] button[type=submit]'); await toastText(page); await closed(page); };
       await edit(() => page.fill('dialog[open] input[name=title]', 'New name'));
       check(await same(page, marked, PICKED) && await page.locator('[data-part-notice]').count() === 0, 'an edit that leaves the address alone keeps the marker');
+      for (const [what, box, text] of [['ZIP+4', 'input[name=postal_code]', '90097-0001'], ['no ZIP', 'input[name=postal_code]', ''], ['a ZIP', 'input[name=postal_code]', '90097'], ['North, Avenue', '#place-address', '400 North Example Avenue'], ['N, Ave', '#place-address', '400 N Example Ave']]) {
+        await edit(() => page.fill(`dialog[open] ${box}`, text));
+        check(await same(page, marked, PICKED) && await page.locator('[data-part-notice]').count() === 0, `${what}: the same address, the marker stays`);
+      }
+      const shown0 = await subject(page);
       const n = (await scans(page)).length;
       await edit(() => page.fill('dialog[open] #place-address', STREET));
-      check(await same(page, { ...HOUSE3, addressChanged: true }, PICKED), `a changed address clears the marker and drops nothing (${JSON.stringify(await store(page))})`);
+      const BEFORE = '400 N Example Ave, Los Angeles, CA 90097', changed = { ...HOUSE3, addressChanged: true, was: { address: BEFORE, about: marked } };
+      check(await same(page, changed, PICKED), `a changed address clears the marker and drops nothing (${JSON.stringify(await store(page))})`);
       const x = await subject(page);
-      check(JSON.stringify(x) === JSON.stringify({ facts: {}, ideas: [['backyard', null], ['pool', null]] }), `what the old address had is not used as this one's (${JSON.stringify(x)})`);
+      check(JSON.stringify(x) === JSON.stringify(shown0) && shown0.ideas[0][1] === 249700, `what the old address had is still shown (${JSON.stringify(x)})`);
+      check(await page.locator('[data-part-notice=address] p').innerText() === 'Bedrooms and figures here are from the previous address \u2014 check again.', 'with one plain line that says where it is from');
+      await page.click('button[data-tab="today"]');
+      check(/\$2,497 to \$7,001 a year.*The figure is from the previous address \u2014 check again\./.test(await page.locator('[data-advice=idea-not-added]').first().innerText()), 'and the figure itself says so where it is shown');
+      await goPlaces(page);
+      await edit(() => page.fill('dialog[open] #place-address', '400 North Example Avenue'));
+      check(await same(page, marked, PICKED) && await page.locator('[data-part-notice]').count() === 0, 'back at the earlier address, everything is as it was before');
+      await edit(() => page.fill('dialog[open] #place-address', STREET));
+      check((await store(page)).about.addressChanged === true, 'and changed again');
       check((await scans(page)).length === n && await page.locator('[data-part-notice=address] [data-act=checkplace]').count() === 1, 'the check is offered, and nothing is looked up before the tap');
       await noToast(page); await page.click('[data-part-notice=address] [data-act=checkplace]'); await toastText(page); await closed(page);
       check(await same(page, marked, PICKED) && await page.locator('[data-part-notice]').count() === 0, 'the same spot under a corrected address: everything saved is used again');
       // and to another property altogether
-      await page.evaluate(() => { const o = JSON.parse(localStorage.getItem('everyspace.about')); Object.assign(o.p1, { lat: 34.176, lng: -118.562, bedrooms: 5 }); localStorage.setItem('everyspace.about', JSON.stringify(o)); });
-      await edit(() => page.fill('dialog[open] #place-address', '8800 Fixture Way Rear'));
+      b.db.properties[0].address = '400 N Example Ave'; await page.evaluate(() => { const o = JSON.parse(localStorage.getItem('everyspace.about')); Object.assign(o.p1, { type: 'condo', lat: 34.176, lng: -118.562, bedrooms: 5 }); localStorage.setItem('everyspace.about', JSON.stringify(o)); });
+      await page.reload(); await page.waitForSelector('.tabs'); await goPlaces(page);
       await edit(() => page.fill('dialog[open] #place-address', STREET));
       await noToast(page); await again(page, '[data-ap=recheck-lost]');
       const lost = await page.locator('dialog[open] [data-ap=recheck-lost] li').allInnerTexts();
-      check(lost[0] === 'Bedrooms: 5, becomes 3' && /^Backyard: \$2,497 to \$7,001 a year/.test(lost[1]), `another property: what the old one had is listed first (${JSON.stringify(lost)})`);
+      check(lost[0] === 'Kind of home: Condo, becomes House' && lost[1] === 'Bedrooms: 5, becomes 3' && /^Backyard: \$2,497 to \$7,001 a year/.test(lost[2]) && lost.at(-1) === 'Map position: the previous address, becomes this address', `another property: what the old one had is listed first (${JSON.stringify(lost)})`);
       await page.click('dialog[open] [data-ap=recheck-remove]'); await toastText(page); await closed(page);
       const s = await store(page);
       check(s.about.bedrooms === 3 && s.about.lat === 34.06 && s.about.scope === 'whole' && !s.about.addressChanged && posts(b, 'properties').length === 0, `then the new address's record is kept (${JSON.stringify(s.about)})`);
+      check(b.db.properties[0].address === STREET, 'and the address is the text the host typed');
+      await context.close();
+    }
+    {
+      // a condominium record that is Unit 1's own: the check never writes that unit into the host's address
+      parcel = 'condo';
+      const CONDO = { type: 'condo', bedrooms: 2, lat: 34.05, lng: -118.25 };
+      const { context, page, b } = await savedPlace(CONDO, PICKED);
+      await page.click(checkBtn); const said = await toastText(page); await closed(page);
+      check(said === 'Checked \u2014 nothing changed' && b.db.properties[0].address === STREET && noWrites(b) && await page.locator('#place-p1 [data-place-address]').innerText() === typedAt(), `the record's unit is not added to the address (${b.db.properties[0].address})`);
+      check((await store(page)).about.scope === 'unit', 'the marker alone is added');
+      await context.close();
+      // the same after a change of address, through the list; and each other way out of the check
+      const far = await savedPlace({ ...CONDO, bedrooms: 5, lat: 34.176, lng: -118.562, addressChanged: true, was: { address: '400 N Example Ave, Los Angeles, CA 90097', about: { ...CONDO, scope: 'unit', homes: null } } }, PICKED);
+      await again(far.page, '[data-ap=recheck-lost]'); await far.page.click('dialog[open] [data-ap=recheck-remove]'); await toastText(far.page); await closed(far.page);
+      check((await store(far.page)).about.bedrooms === 2 && far.b.db.properties[0].address === STREET && noWrites(far.b), 'another property confirmed from the list: the address text is untouched');
+      await far.context.close();
+    }
+    for (const said of ['whole', 'unit']) {
+      parcel = 'apartments'; const typed = `  8800  Fixture Way`; // the host's own spacing too
+      const { context, page, b } = await savedPlace(LOT12, [], typed);
+      await again(page, '[data-ap=part-ask]'); await page.click(`dialog[open] [data-ap=part-${said}]`);
+      if (said === 'unit') await page.click('dialog[open] [data-ap=recheck-remove]');
+      await toastText(page); await closed(page);
+      check((await store(page)).about.scope === said && b.db.properties[0].address === typed && noWrites(b), `"${said}": the address is byte for byte the same`);
+      await context.close();
+    }
+    {
+      // a place that was never marked: an address edit touches nothing, as before the check existed
+      parcel = 'house';
+      const { context, page } = await savedPlace(HOUSE3, PICKED), shown = JSON.stringify(await subject(page));
+      for (const to of ['8800 Fixture Wy', '8800 Fixture Way', '400 N Example Ave']) {
+        await noToast(page); await page.click('#place-p1 [data-act=editplace]'); await page.fill('dialog[open] #place-address', to); await page.click('dialog[open] button[type=submit]'); await toastText(page); await closed(page);
+        check(await same(page, HOUSE3, PICKED) && JSON.stringify(await subject(page)) === shown && await page.locator('[data-part-notice]').count() === 0, `never marked, address edited to ${to}: nothing is hidden, marked or said`);
+      }
+      await context.close();
+    }
+    for (const what of ['address', 'position']) {
+      // changed in another tab while the lookup runs
+      parcel = 'house';
+      const { context, page, b } = await savedPlace(HOUSE3, PICKED), moved = { ...HOUSE3, lat: 34.0601 };
+      await page.evaluate(() => window.__scan.hold()); await again(page, '[data-ap=stages]');
+      if (what === 'address') b.db.properties[0].address = '400 N Example Ave';
+      else await page.evaluate((a) => localStorage.setItem('everyspace.about', JSON.stringify({ p1: a })), moved);
+      await page.evaluate(() => window.__scan.release()); const said = await toastText(page); await closed(page);
+      check(said === 'This place changed \u2014 check again' && await same(page, what === 'address' ? HOUSE3 : moved, PICKED) && noWrites(b), `${what} changed since the tap: nothing is applied (${said})`);
+      if (what === 'address') check(/^400 N Example Ave/.test(await page.locator('#place-p1 [data-place-address]').innerText()), 'and the page shows the place as it is now');
       await context.close();
     }
   }

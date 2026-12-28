@@ -695,16 +695,14 @@ function aboutToKeep(about) {
 // and is neither shown nor compared as their own. A place saved before that was asked has no marker: it is shown as it was saved, with no
 // lookup and no question, and gets a marker only when the host has it scanned again.
 const isUnsaid = (placeId) => readAbout()[placeId]?.scope === 'whole_unsaid';
-// The host changed the address since: the marker is gone, and what was saved from the old address stays saved but is not used as this one's
-// until "Check this address again" has answered.
+// The host changed the address of a marked place since (core/recheck.js aboutAfterEdit): the marker is off, and what was saved from the old
+// address is shown as that, until "Check this address again" has answered. What was withheld at the old address stays withheld.
 const addressChanged = (placeId) => readAbout()[placeId]?.addressChanged === true;
-const aboutHolds = (placeId) => !isUnsaid(placeId) && !addressChanged(placeId);
+const aboutHolds = (placeId) => !isUnsaid(placeId) && readAbout()[placeId]?.was?.about?.scope !== 'whole_unsaid';
 const aboutKnown = (placeId) => (aboutHolds(placeId) ? readAbout()[placeId] ?? null : null);
-function markAddressChanged(placeId) {
-  try { const o = readAbout(), { scope, homes, ...kept } = o[placeId] ?? { type: null, bedrooms: null, lat: null, lng: null }; o[placeId] = { ...kept, addressChanged: true }; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: nothing was kept */ }
-}
+const PREVIOUS = 'from the previous address — check again';
 function partNotice(p) {
-  if (addressChanged(p.id)) return `<div class="card flat" data-part-notice="address" style="margin-top:12px"><p class="small" style="margin:0${p.address ? ' 0 8px' : ''}">You changed this address. Any bedrooms and figures saved from a scan of the old one are kept, but not used as yours${p.address ? ' until it is checked' : ''}.</p>
+  if (addressChanged(p.id)) return `<div class="card flat" data-part-notice="address" style="margin-top:12px"><p class="small" style="margin:0${p.address ? ' 0 8px' : ''}">${aboutHolds(p.id) ? 'Bedrooms and figures here are' : 'The county record read for this place is'} ${PREVIOUS}.</p>
     ${p.address ? `<button class="btn sm primary" data-act="checkplace" data-from="notice" data-id="${p.id}">Check this address again</button>` : ''}</div>`;
   if (!isUnsaid(p.id)) return '';
   const homes = readAbout()[p.id]?.homes;
@@ -726,7 +724,7 @@ function compareFor(placeId, spaceId = null) {
     if (!r.ok || !all.ok) return null;
     // what the place already has that comparable listings ask more for: worth showing early, not worth building again
     const owned = all.cards.filter((c) => has.includes(c.key)).map((c) => ({ key: c.key, label: c.label, headline: V.cardText(all, c).headline }));
-    return { heading: V.HEADING, note: subject.note, seen: seen.map((id) => T.PHOTO_FEATURES[id]), owned, items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })),
+    return { heading: V.HEADING, note: [subject.note, addressChanged(placeId) ? `The kind, bedrooms and position used are ${PREVIOUS}.` : null].filter(Boolean).join(' ') || null, seen: seen.map((id) => T.PHOTO_FEATURES[id]), owned, items: r.cards.slice(0, 3).map((c) => ({ key: c.key, label: c.label, ...V.cardText(r, c) })),
       notClear: V.notClearText(r), caveat: V.CAVEAT, source: `${r.source.name}, ${r.source.area}, ${r.source.snapshot} (${r.source.licence})` };
   };
 }
@@ -1126,7 +1124,8 @@ const SETUP_KINDS = new Set(['sync-error', 'no-calendar', 'feed-not-read', 'no-s
 function assistantHtml() {
   if (!MODS.advisor) return '';
   let items = [];
-  try { items = MODS.advisor.advise({ now: new Date().toISOString(), properties: S.properties, spaces: S.spaces, listings: S.listings, imports: S.imports, feeds: S.feeds, reservations: S.reservations, ideas: ideasNow(), siteNames: SITES }, { maxItems: 20 }).filter((x) => !SETUP_KINDS.has(x.kind)).slice(0, 5); } catch { items = []; }
+  try { items = MODS.advisor.advise({ now: new Date().toISOString(), properties: S.properties, spaces: S.spaces, listings: S.listings, imports: S.imports, feeds: S.feeds, reservations: S.reservations, ideas: ideasNow(), siteNames: SITES }, { maxItems: 20 }).filter((x) => !SETUP_KINDS.has(x.kind)).slice(0, 5)
+    .map((x) => (x.kind === 'idea-not-added' && Number.isFinite(x.facts?.lowCents) && addressChanged(x.placeId) ? { ...x, detail: `${x.detail} The figure is ${PREVIOUS}.` } : x)); } catch { items = []; }
   S.advice = items;
   const turns = S.chat.turns.map((t) => `<p class="${t.role === 'user' ? 'me' : ''}">${esc(t.content)}</p>`).join('');
   return `<div class="section-title"><h2>Assistant</h2><span class="small muted">From your own places and calendar</span></div>
@@ -1151,7 +1150,7 @@ function proposalFigures(n) {
 }
 function suggestHtml() {
   const g = S.suggest;
-  const rows = (g.list ?? []).map((x, i) => `<div class="item" data-proposal="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.why)}${proposalFigures(x.numbers)}</div>
+  const rows = (g.list ?? []).map((x, i) => `<div class="item" data-proposal="${esc(x.kind)}"><div class="grow small"><b>${esc(x.title)}</b>${esc(x.why)}${proposalFigures(x.numbers)}${x.numbers && addressChanged(x.target?.propertyId ?? S.spaces.find((sp) => sp.id === x.target?.spaceId)?.property_id) ? `<span class="figs">The home compared is ${PREVIOUS}.</span>` : ''}</div>
       ${PROPOSAL_DO[x.kind] ? `<button class="btn sm primary" data-act="proposaldo" data-i="${i}">${esc(PROPOSAL_DO[x.kind])}</button>` : ''}<button class="btn sm ghost" data-act="proposaldismiss" data-i="${i}">${PROPOSAL_DO[x.kind] ? 'Not now' : 'Got it'}</button></div>`).join('');
   return `<div class="card suggest" id="suggest"><div class="head"><div class="small"><b>Not sure what to do next?</b></div>
       <button class="btn sm primary" data-act="suggest" ${g.busy ? 'disabled' : ''}>${g.busy ? 'Thinking…' : g.list ? 'Suggest again' : 'Suggest next steps'}</button></div>
@@ -1924,14 +1923,14 @@ function referenceFor(s, unit) {
   const none = (why) => `<p class="small muted" style="margin:10px 0 0" data-ref="none">No sourced comparison: ${why}</p>`;
   const about = readAbout()[s.property_id];
   if (about?.scope === 'whole_unsaid') return none('this lot has several homes, and which part is yours was not said when the place was added. Use “Tell us which part is yours” on Listings.');
-  if (about?.addressChanged) return none('this address was changed after it was scanned. Use “Check this address again” on Listings.');
+  if (!aboutHolds(s.property_id)) return none('this address was changed after it was scanned. Use “Check this address again” on Listings.');
   if (!about || typeof about.lat !== 'number') return none('Everyspace does not have this place\'s position and size. They come from the address scan when a place is added with “Add listing”.');
   const monthly = unit === 'month';
   const a = A.askingFor({ categoryKey: key, bedrooms: about.type ? about.bedrooms : null, // a whole building's bedrooms are not one home's
     lat: about.lat, lng: about.lng, stay: monthly ? 'monthly' : 'short' }, monthly ? T.ASKING_PRICES_LA_MONTHLY : T.ASKING_PRICES_LA, F.neighbourhoods, G.distanceM);
   if (!a) return none('the published data has too few similar listings near this place, or does not cover it.');
   const k = monthly ? 30 : 1, usd = (d) => `$${Math.round(d * k).toLocaleString('en-US')}`;
-  return `<div class="refbox small" data-ref="sourced"><b>Listed asking price, not earnings.</b> ${a.listings.toLocaleString('en-US')} ${esc(a.group)} ${a.level === 'neighbourhood' ? `near ${esc(a.place)}` : `across ${esc(a.place)}`} ask a median of ${usd(a.median)} ${monthly ? 'a month (30 nights at their nightly asking price; monthly discounts are not taken off)' : 'a night'}; the middle half ask ${usd(a.p25)} to ${usd(a.p75)}. Confidence: low (what hosts ask, not what guests paid).
+  return `<div class="refbox small" data-ref="sourced"><b>Listed asking price, not earnings.</b> ${a.listings.toLocaleString('en-US')} ${esc(a.group)} ${a.level === 'neighbourhood' ? `near ${esc(a.place)}` : `across ${esc(a.place)}`} ask a median of ${usd(a.median)} ${monthly ? 'a month (30 nights at their nightly asking price; monthly discounts are not taken off)' : 'a night'}; the middle half ask ${usd(a.p25)} to ${usd(a.p75)}. Confidence: low (what hosts ask, not what guests paid).${about.addressChanged ? ` The position and size used are ${PREVIOUS}.` : ''}
     <div class="tiny muted" style="margin-top:4px">${esc(a.attribution)} ${esc(a.caveat)}${a.aduCaveat ? ` ${esc(a.aduCaveat)}` : ''}${a.monthlyCaveat ? ` ${esc(a.monthlyCaveat)}` : ''}</div></div>`;
 }
 
@@ -2114,29 +2113,34 @@ function addDialog(pending = null) {
 // A saved place looked up again, at the host's tap: the scan a new place gets, and only if the record leaves it open, one question.
 // What was saved stays as it is until that is answered, and what the answer would remove is listed first (core/recheck.js).
 function partDialog(place, title = 'Which part is yours?') {
+  const tapped = { ...place, kept: keptWith(place.id) }; // as it is at the tap: the answer is for this, and is saved only if it is still so
   openDialog(`<div class="dh"><h2>${esc(title)}</h2></div><div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>`);
   const root = dlg().querySelector('[data-add-panel]');
   loadAddMods().then((m) => {
     if (!root.isConnected || !dlg().open) return;
     if (!m?.recheck) { closeDialog(); toast('The address lookup could not be loaded. Nothing was changed.', true); return; }
     root.replaceChildren();
-    ADD.dialog = { root, handle: mountAdd(root, { recheck: place, onCancel: closeDialog }) };
+    ADD.dialog = { root, handle: mountAdd(root, { recheck: tapped, onCancel: closeDialog }) };
   });
 }
+const keptWith = (placeId) => JSON.stringify([readAbout()[placeId] ?? null, readIdeas()[placeId] ?? []]);
 function recheckPlanFor(placeId, result) {
   const about = readAbout()[placeId] ?? null, { moved } = ADD.mods.recheck.recordIsPlace(about, { identity: { status: 'matched' }, profile: { attributes: { location: { value: result.about } } } });
   return { ...ADD.mods.recheck.recheckPlan({ about, ideas: readIdeas()[placeId] ?? [] }, { about: aboutToKeep(result.about), ideas: scanIdeas(result), source: result.source }, moved), moved };
 }
-async function saveRecheck({ id: placeId, ...checked }, result) {
-  const place = S.properties.find((p) => p.id === placeId); if (!place) throw new Error('That place is no longer here.');
-  if (fullAddress(place) !== fullAddress(checked)) throw new Error('This address was changed in the meantime. Nothing was changed. Close this and check it again.');
+async function saveRecheck(tapped, result) {
+  const placeId = tapped.id, stored = async (query) => { try { return must(await query); } catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; } };
+  // another tab or device may have changed the place since the tap: the row is read from the store, not from this page's copy
+  const row = await stored(sb.from('properties').select('id, address, city, state, postal_code').eq('id', placeId).maybeSingle());
+  const place = S.properties.find((p) => p.id === placeId); if (!row || !place) throw new Error('That place is no longer here.');
+  if (['address', 'city', 'state', 'postal_code'].some((k) => (row[k] ?? null) !== (tapped[k] ?? null)) || keptWith(placeId) !== tapped.kept) return placeChanged(placeId);
   const plan = recheckPlanFor(placeId, result);
-  // a unit the host named now goes into the address, or two units of one building would look the same
-  const address = result.unit && place.address ? clean(ADD.mods.scan.addressWithUnit(place.address, result.unit), 200) : place.address;
-  if (address !== place.address) {
-    try { must(await sb.from('properties').update({ address }).eq('id', placeId)); }
-    catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; }
-    place.address = address;
+  // The saved address is the host's own text. Only a unit they picked or typed just now goes into it, or two units of one building would look the same.
+  const named = result.unit && row.address ? ADD.mods.scan.addressWithUnit(row.address, result.unit) : row.address, renamed = named !== row.address;
+  if (renamed) {
+    const hit = await stored(sb.from('properties').update({ address: clean(named, 200) }).eq('id', placeId).eq('address', row.address).select('id'));
+    if (!hit?.length) return placeChanged(placeId);
+    place.address = clean(named, 200);
   }
   // With only the marker to add, what was saved is theirs as it is. This lookup does not have what they said when the place was added
   // (whether they live there, what they corrected on the photo), so its figures never take the place of the saved ones.
@@ -2144,8 +2148,15 @@ async function saveRecheck({ id: placeId, ...checked }, result) {
   if (plan.ideas) saveIdeas(placeId, plan.ideas);
   if (dlg().open) closeDialog();
   redrawPlace(place);
-  toast(plan.about?.scope === 'whole' && plan.about.homes >= 2 ? 'Saved: the whole lot is yours.' : plan.markerOnly ? 'Checked — nothing changed'
+  toast(plan.about?.scope === 'whole' && plan.about.homes >= 2 ? 'Saved: the whole lot is yours.' : plan.markerOnly ? (plan.lost.length || renamed ? 'Checked and saved.' : 'Checked — nothing changed')
     : plan.about.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.' : 'Checked and saved for the new address.', false, true);
+}
+/** Not the place that was checked any more: nothing of the answer is used, and the page shows the place as it is now. */
+async function placeChanged(placeId) {
+  try { await loadAll(); } catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } }
+  if (dlg().open) closeDialog();
+  const now = S.properties.find((p) => p.id === placeId); if (now) redrawPlace(now); else render();
+  toast('This place changed — check again', true);
 }
 /** The page is drawn again, or only this place's own lines while something typed on the page would be wiped. */
 function redrawPlace(p) {
@@ -3013,10 +3024,11 @@ document.addEventListener('submit', async (e) => {
       if (state && !/^[A-Z]{2}$/.test(state)) { say('Use the two-letter state, like CA.'); f.elements.state.focus(); return; }
       const row = { title: name || street.slice(0, 120), address: street || null, city: city || null, ...(state ? { state } : {}), postal_code: zip || null, timezone: validTz(fd.get('timezone')) };
       if (f.dataset.id) {
-        const was = S.properties.find((x) => x.id === f.dataset.id);
-        must(await sb.from('properties').update(row).eq('id', f.dataset.id));
-        const line = (p) => fullAddress(p).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        if (was && fullAddress(was) && line(was) !== line({ ...was, ...row })) markAddressChanged(was.id); // what the old address was is not known of the new one
+        const id = f.dataset.id, was = S.properties.find((x) => x.id === id), marked = () => { const x = readAbout()[id]; return Boolean(x?.scope || x?.addressChanged); };
+        const R = marked() ? await import('../core/recheck.js').catch(() => { throw new Error('Not saved. Check your connection and try again.'); }) : null;
+        must(await sb.from('properties').update(row).eq('id', id));
+        // only a place with a marker: another address takes it off, the earlier one brings it back
+        if (R && was && marked()) try { const o = readAbout(); o[id] = R.aboutAfterEdit(o[id], fullAddress(was), fullAddress({ ...was, ...row })); localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: nothing was kept */ }
         if (dlg().open) closeDialog(); await loadAll(); render(); toast('Saved.');
         return;
       }

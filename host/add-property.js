@@ -486,16 +486,17 @@ export function mountAddProperty(root, deps) {
       h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-again', onclick: () => runScan() }, 'Retry'), cancelButton()));
     focusOn(head); say(text);
   }
-  /** What saving would take away is listed first, and goes only when the host says so. */
+  /** What saving would remove or replace is listed first, and goes only when the host says so. */
   function confirmRecheck() {
     const lost = deps.recheck.lost(collect());
     if (!lost.length) { saveRecheck(); return; }
     const text = (v) => (Array.isArray(v) ? `${dollars(v[0])} to ${dollars(v[1])} a year` : String(v));
-    const head = heading('This will be removed');
-    show(whereLine(), head, h('p', { class: 'ap-muted' }, 'These were saved with this place and are not known to be true of the part that is yours. Your spaces, sites and bookings stay as they are.'),
+    const swaps = lost.some((x) => x.now !== null), title = swaps ? 'This will change' : 'This will be removed';
+    const head = heading(title);
+    show(whereLine(), head, h('p', { class: 'ap-muted' }, `${swaps ? 'These were saved with this place, and the record says otherwise now or does not say.' : 'These were saved with this place and are not known to be true of the part that is yours.'} Your spaces, sites and bookings stay as they are.`),
       h('ul', { 'data-ap': 'recheck-lost' }, lost.map((x) => h('li', {}, `${clean(x.label, 80)}: ${text(x.was)}${x.now !== null ? `, becomes ${text(x.now)}` : Array.isArray(x.was) ? ' (the idea stays, without a figure)' : ''}`))),
-      h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-remove', onclick: () => saveRecheck() }, 'Remove and save'), cancelButton()));
-    focusOn(head); say('This will be removed. Nothing is changed yet.');
+      h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-remove', onclick: () => saveRecheck() }, swaps ? 'Change and save' : 'Remove and save'), cancelButton()));
+    focusOn(head); say(`${title}. Nothing is changed yet.`);
   }
   async function saveRecheck() {
     if (S.busy) return;
@@ -670,7 +671,8 @@ export function mountAddProperty(root, deps) {
         .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true,
           rulesCoverage: i.rulesApplied === true ? 'full' : i.uncheckedReason === 'no_rule_on_file' ? 'no_rule_on_file' : 'none' })),
       scanned: Boolean(S.result),
-      ...(deps.recheck ? { unit: unit ?? null, source: part?.source ?? null } : {}),
+      // the unit only when the host picked or typed it here: the record's own never goes into a saved address
+      ...(deps.recheck ? { unit: part?.source === 'record' ? null : S.unit || null, source: part?.source ?? null } : {}),
     };
   }
 

@@ -51,9 +51,9 @@
 
 /* phone: the step bars get the whole width, the buttons sit together under them */
 @media (max-width: 560px) {
-  .xd-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-areas: "strip strip strip strip" "back play next full"; justify-items: center; }
+  .xd-controls { grid-template-columns: 1fr auto 1fr 1fr; grid-template-areas: "strip strip strip strip" "back play next full"; justify-items: center; }
   .xd-strip { justify-self: stretch; }
-  .xd-play { min-width: 0; width: 100%; }
+  .xd-play { min-width: 0; white-space: nowrap; }
 }
 
 /* full screen, and the large in-page view where there is no full screen */

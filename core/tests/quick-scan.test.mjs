@@ -68,12 +68,30 @@ async function direct(address, kind, queryOpts, answers = {}) {
   return { profile, geometry: outlines.geometry, L };
 }
 
-test('pool and bus stops: a map server that does not answer is "could not check", and never replaces a value', async () => {
-  const base = world('sfr'), down = async (u) => (String(u).includes('overpass') ? json({}, 429) : base(u));
+test('pool and bus stops: with the official sources and the map server all unable to answer, "could not check", and never over a value', async () => {
+  // a use code that says nothing about a pool; the Caltrans stop layer answers 404 in this world
+  const base = world('sfr'), down = async (u, i) => {
+    if (String(u).includes('overpass')) return json({}, 429);
+    const r = await base(u, i);
+    return new Response((await r.text()).replace(/("UseCode"\s*:\s*)"\w+"/g, '$1"010C"'), { status: r.status });
+  };
   const c = await runCountyPath(SFR, { fetch: down, now: NOW }), at = (await settleProfile(c)).attributes;
   for (const k of ['pool_present', 'transit_distance_m']) assert.deepEqual([at[k].value, at[k].tag, at[k].note], [null, 'unavailable', NOT_CHECKED], k);
   const kept = mergeProfile({ attributes: { pool_present: { value: true, tag: 'estimated', source: 'x' } }, history: {} }, { pool_present: at.pool_present }, {}, NOW);
   assert.equal(kept.attributes.pool_present.value, true);
+});
+
+test('pool and bus stop: the county record and the Caltrans stops answer, so the map server is not asked', async () => {
+  const base = world('sfr'), calls = [];
+  const f = async (u, i) => {
+    calls.push(String(u));
+    if (String(u).includes('CA_Transit_Stops')) return json({ features: [{ attributes: { stop_name: 'EXAMPLE STOP', agency: 'Example Transit' }, geometry: { x: Number(new URL(u).searchParams.get('geometry').split(',')[0]), y: Number(new URL(u).searchParams.get('geometry').split(',')[1]) + 0.001 } }] });
+    return base(u, i);
+  };
+  const at = (await settleProfile(await runCountyPath(SFR, { fetch: f, now: NOW }))).attributes;
+  assert.equal(at.transit_distance_m.source, 'Caltrans California Transit Stops');
+  assert.equal(at.pool_present.source, 'LA County Assessor use code');
+  assert.equal(calls.some((u) => u.includes('overpass')), false);
 });
 
 /** Every number written in a text ("2,800", "1.5"), as numbers. */

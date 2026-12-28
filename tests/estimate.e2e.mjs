@@ -57,6 +57,7 @@ function answer(urlStr, range = null) {
     if (dec.includes('-118.2455')) return { status: 200, body: urlStr.includes('distance=') ? fx('arcgis-la-buffer-spring-st-recorded.json') : fx('arcgis-empty.json') };
     return { status: 200, body: fx('arcgis-la-parcel.json') };
   }
+  if (u.hostname === 'caltrans-gis.dot.ca.gov') return { status: 503, body: {} }; // the stop then comes from the map fallback
   if (u.hostname.includes('overpass')) return { status: 200, body: dec.includes('34.0516') ? fx('overpass-no-features.json') : fx('overpass-la.json') };
   if (u.hostname === 'photon.komoot.io') return { status: 200, body: { features: [] } }; // address suggestions outside LA County: finds nothing here
   if (OTHER_SOURCES.test(u.hostname)) return { status: 404, body: {} };
@@ -663,7 +664,7 @@ await scenario('privacy and accessibility: nothing stored, labelled controls, on
   }));
   assert.deepEqual(stored, { local: 0, session: 0, cookie: '', idb: 0, caches: 0 });
   assert.deepEqual(await ctx.cookies(), []);
-  for (const u of rec.mocked) assert.ok(/^(nominatim\.openstreetmap\.org|public\.gis\.lacounty\.gov|overpass[\w.-]*)$/.test(new URL(u).hostname) || OTHER_SOURCES.test(new URL(u).hostname), u);
+  for (const u of rec.mocked) assert.ok(/^(nominatim\.openstreetmap\.org|public\.gis\.lacounty\.gov|caltrans-gis\.dot\.ca\.gov|overpass[\w.-]*)$/.test(new URL(u).hostname) || OTHER_SOURCES.test(new URL(u).hostname), u);
   assert.equal(await page.evaluate(() => performance.getEntriesByType('resource').filter((e) => /google|analytics|cdn|gtag|fonts/.test(e.name)).length), 0);
 });
 

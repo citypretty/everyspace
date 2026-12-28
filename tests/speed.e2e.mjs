@@ -172,10 +172,9 @@ await scenario('county path: screen < 2.5 s, building lines < 4 s, settled < 8 s
   await page.screenshot({ path: `${SHOTS}/property-desktop-loaded.png`, fullPage: true });
   const settled = await waitSettled(page);
   assert.ok(settled < 8000, `settled after ${Math.round(settled)} ms`);
+  assert.equal(await page.locator('.fact[data-key="pool_present"] [aria-pressed="true"]').count(), 0, 'no pool value without an answer');
   assert.equal(await page.inputValue('#f-transit_distance_m'), '', 'no transit value without an answer');
-  // the pool is on the county record (use code 0100), so only the stop is unchecked
-  assert.equal(await page.locator('.fact[data-key="pool_present"] [aria-pressed="true"]').count(), 1, 'the county record answers the pool');
-  assert.match(await page.locator('.fact[data-key="transit_distance_m"]').innerText(), /Could not check/, 'transit: said, not hidden');
+  for (const k of ['pool_present', 'transit_distance_m']) assert.match(await page.locator(`.fact[data-key="${k}"]`).innerText(), /Could not check/, `${k}: said, not hidden`);
   const t = await textBesidesSpaces(page);
   assert.doesNotMatch(t, /overpass|openstreetmap|fail|error|unavailable|not available|not found|warning/i, 'no service names or failure words');
   const pv = await page.evaluate(() => window.__pv);

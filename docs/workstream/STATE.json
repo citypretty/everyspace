@@ -1,7 +1,7 @@
 {
-  "updated": "2026-12-24",
-  "status": "PAUSED by the owner. No helper running. Nothing scheduled. Resume only when the owner writes: continue",
-  "rules": "EverySpace only. Helpers never push; the lead pushes swarm/ branches after tools/es-prepush.sh passes. Nothing on main, nothing live, no real email or calendar call. At most 5 helpers, at most 2 on background work. Stop at 80% of the 5-hour limit; check usage after every helper report.",
+  "updated": "2026-12-28",
+  "status": "STOPPED at 15:00 Paris on 2026-12-28 (owner meeting). No helper running, nothing scheduled. Resume when the owner writes: continue",
+  "rules": "EverySpace only. Helpers never push; the lead pushes swarm/ branches after tools/es-prepush.sh passes. Nothing on main, nothing live, no real email or calendar call. At most 8 helpers today. Stop at 80% of the 5-hour limit; check usage after every helper report.",
   "can_a_visitor_book_a_call_today": "no",
   "done_and_checked": {
     "Google sign-in button, switched off": "swarm/es-ac1-google",
@@ -35,17 +35,43 @@
       "not_done": "step 3 tests (Google ports honour the new limits) were half written in platform/tests/call-bookings-google.test.ts: the helper was about to break rules on purpose to prove the tests catch it, so check that file has no deliberate break left; step 4 booking-admin actions google_connect_start and google_disconnect; step 5 config.toml entries; full npm test; migration run twice + undo"
     }
   },
-  "exact_next_step": "1) In swarm/booking-server: read the WIP commit diff, finish INT-2 steps 3 to 5, run cd platform && npm test. 2) In swarm/site-integration: read the WIP commit diff, finish INT-1, run all tests. 3) One Opus review of each joined branch. 4) Wire the Calls tab to the real booking-admin contract (v1.1 to v1.5) and re-review the admin branch. 5) Only then prepare ONE tray item: put the booking button on the live site.",
-  "kept_on_the_mac_only": "workstream/ (tray, account map, reviews, security audits: SEC-1, SEC-2, ai-safety), branches es-sec2-rls and es-ai-safety (security findings), es-rescue-* and es-ad1-admin-paths (personal email in history)",
-  "need_from_owner": [
-    "Sign in to Vercel and Supabase in the Browser pane (blocks every real test of the booking path)",
-    "The design picture booking-design-reference.png (never received)",
-    "Google: follow workstream/GOOGLE-CALLS-SETUP.md, and choose External or Personal mode",
-    "Has another City Pretty project already created the Google Cloud project 'City Pretty Calls'?",
-    "Should Miles be a guest on each call? Which address receives 'New call request'?",
-    "Admin guest list: the exact addresses of the two owners",
-    "Answer permission prompts with 'always allow' so helpers stop freezing",
-    "Tray items still open: see workstream/APPROVALS.md (16 items)"
-  ],
-  "docs": "BOOKING-CONTRACT.md (v1 to v1.4), BOOKING-GO-LIVE.md, GOOGLE-CALLS-SETUP.md, REVIEW-*.md, DECISIONS.md, PROGRESS.md, APPROVALS.md, all in workstream/"
+  "exact_next_step": "1) Opus review of swarm/es-integration (FE-2 numbers vs repo data first, then FE-3, headers). 2) Admin: finish AC-3 Part A with tests, write docs/ad4-ad5-gaps.md. 3) FE-4: add the Sign in and Earnings steps. 4) Then the earlier list: INT-2 booking server join, Calls tab wiring, one tray item for the booking button.",
+  "docs": "BOOKING-CONTRACT.md (v1 to v1.4), BOOKING-GO-LIVE.md, GOOGLE-CALLS-SETUP.md, REVIEW-*.md, DECISIONS.md, PROGRESS.md, APPROVALS.md, all in workstream/",
+  "other_team_since_pause": "origin/main moved 7920f78 -> 447ece7 (27 commits: your-spaces, comparisons, Airbnb earnings import). Overlap with our joined copy: estimate/index.html, host/index.html, index.html, tests/home.e2e.mjs, tests/host-nav.e2e.mjs, tests/support/browser.mjs",
+  "parked_later": {
+    "section 7 property facts": "parked: later | swarm/es-facts pushed, one review owed",
+    "section 7 rental prices / similar properties": "parked: later | swarm/es-comparables reviewed GREEN, not merged",
+    "section 7 platform connections": "parked: later | swarm/es-platforms (954f851), review corrections owed",
+    "section 7 3D spaces": "parked: later | swarm/es-spaces3d pushed, not reviewed",
+    "section 7 AI safety doc": "parked: later | notes kept off this public repo",
+    "8.1 data kit": "parked: later | swarm/es-datakit reviewed GREEN, not merged",
+    "8.2 source health": "parked: later | swarm/es-source-health pushed, 26 sources listed",
+    "8.6 competitors": "parked: later | swarm/es-competitors pushed, not reviewed",
+    "8.7-8.9 AI assistants": "parked: later | swarm/es-ai-tools reviewed GREEN; assistant tests not started",
+    "8.11": "parked: later | not started",
+    "AD-6 photos": "parked: later | not started",
+    "AC-2 sign-up guard": "parked: later | swarm/es-ac2-signup-guard, second review owed",
+    "AC-4 waiting accounts job": "parked: later | not started",
+    "AC-5 delete and export": "parked: later | not started",
+    "SEC-2": "parked: later | notes kept off this public repo",
+    "SEC-4..7": "parked: later | SEC-4 inside es-st-fixes; SEC-6, SEC-7 notes in workstream/",
+    "public dataset downloads and scraping": "parked: later | none running",
+    "booking server join INT-2 (not in today scope)": "parked: later | swarm/es-booking-server 26b9808 WIP, steps 3-5 open, check call-bookings-google.test.ts for a deliberate break"
+  },
+  "what_happened_2026_12_28": "Resumed 13:35 Paris with 6 helpers. The app closed about 14:05 and stopped all six mid-work. The lead joined what they had committed.",
+  "today": {
+    "swarm/es-integration": "origin/main 447ece7 + st-fixes + small demo (folder renamed tour/) + booking UI + ac1-google + FE-3 first visit + FE-2 house parts + SEC-3 report-only headers. npm test 1056 pass, 0 fail. Browser tests: see e2e_result.",
+    "AD-1": "done earlier (parked: demo admin to be retired per AD-2); not rechecked today",
+    "AD-2 AD-4 AD-5": "admin repo main already has Admin v2 (headline numbers, spaces, bookings, estimator counts, feedback, sign-up source). Gap table docs/ad4-ad5-gaps.md NOT written (helper stopped). Next: write it, fix two smallest gaps.",
+    "AC-3": "half done: swarm/es-admin-work b4d01ae WIP adds api/_lib/idle.js (30-minute idle timeout), 184 old tests pass, NO test for the timeout, NOT reviewed. Lockout after 5 wrong codes and audit coverage not checked. Next: finish Part A of the card with tests, then Opus review.",
+    "AC-1": "done and reviewed, merged into swarm/es-integration, switch off",
+    "FE-1": "done (workstream/FE-1-decision.md)",
+    "FE-2": "swarm/es-fe2-home 405d4e5: lot drawing parts show name, published figure, source. Builder tests only; NOT reviewed; lead has not verified that each number equals repo data.",
+    "FE-3": "swarm/es-fe3-first-visit 330140b: 3-step first visit guide. Builder tests only; NOT reviewed.",
+    "FE-4": "small demo, 6 steps, in swarm/es-integration; the 8-step list of the resume file (Sign in, Earnings) not added",
+    "FE-5": "swarm/es-fe5-phone c008fb5 WIP: script + docs/phone-pass.md. No sideways scroll; our pieces clean; 43 findings on the other team pages (small buttons, 11px labels), listed for them. Not merged into integration.",
+    "SEC-1": "new main commits scanned by the lead: only the public anon key, the contact address as author and a test password",
+    "SEC-3": "swarm/es-sec3-headers ec2ce50: policy in report-only, rewritten at each build, checked by npm test. In integration the booking pages use the general policy and the placeholder booking address is listed as not loaded: give them their own entry when the booking server exists. NOT reviewed in this form. No Vercel preview exists for the site (the site lives on GitHub Pages; no City Pretty Vercel project for it; owner never signed in)."
+  },
+  "e2e_result": "swarm/es-integration at 14:27 Paris: pass booking, first-visit, home, host-nav, house-parts, lot-map, navigation, tour. FAIL csp.e2e.mjs (header policy in report-only reports something on the joined pages; cause not yet read; blocks no visitor). Other e2e files not run today."
 }

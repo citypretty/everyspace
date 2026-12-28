@@ -58,6 +58,22 @@ test('a published figure that is not a rent is shown as what it is and never ent
   assert.equal(by(run('house', {}), 'home').uses.find((x) => x.id === 'mid').bench, null, 'no furnished premium is made up');
 });
 
+test('boat storage and EV charging: the public price in Los Angeles County only, and it never becomes income', () => {
+  const drive = { driveway_area_sqft: { value: 400, tag: 'estimated' } }, add = (r, id) => r.additions.find((x) => x.id === id);
+  const r = run('smallHouse', {}, drive), ev = add(r, 'ev');
+  assert.deepEqual([ev.bench.low, ev.bench.high, ev.bench.per], [0.28, 0.45, 'per kWh'], 'the surcharge every driver pays is in the low end');
+  assert.match(ev.bench.sources[1].text, /so \$0\.28 to \$0\.40$/);
+  assert.match(ev.bench.what, /electricity out of it\. What a home charger earns is not known/);
+  assert.match(BENCHMARKS.boatStorage.what, /Not an RV price\. What a home space earns is not known/);
+  const rv = by(r, 'yard').uses.find((x) => x.id === 'rv');
+  assert.deepEqual([rv.bench.low, rv.monthly], [123, null]);
+  const cards = Object.keys(R).flatMap((k) => { const x = run(k, k === 'noRecord' ? HOME : {}, drive); return x.additions.filter((a) => a.bench).map((a) => ({ a, x })); });
+  assert.ok(cards.some(({ a }) => a.id === 'ev'));
+  for (const { a, x } of cards) { assert.deepEqual([a.monthly, a.addedMonthly, a.payback], [null, null, null], a.id); assert.ok(!x.withAdditions.ids.includes(a.id), a.id); }
+  const far = run('smallHouse', HOME, { ...drive, jurisdiction: { value: { city: 'Austin', state: 'TX', countyFips: '48453' }, tag: 'measured' } });
+  assert.equal(add(far, 'ev').bench, null, 'no figure outside the county');
+});
+
 test('nightly stays: the Los Angeles rule stands beside the figure, and each figure stays in its place', () => {
   const night = (r, id) => by(r, id).uses.find((x) => x.id === 'nightly'), at = (city, countyFips, state = 'CA') => ({ jurisdiction: { value: { ...(city ? { city } : {}), state, countyFips }, tag: 'measured' } });
   for (const id of ['rooms', 'home']) assert.match(night(run('house'), id).rule, /home you live in, with a city registration: up to 120 nights a year, or more with an Extended Home-Sharing registration/, id);

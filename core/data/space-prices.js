@@ -90,6 +90,9 @@ const TOT = { generalFundDollars: 33347000, generalFundRate: 0.13, nights: 73465
 /** Average price of a booked short-term rental night: the city's General Fund share of the short-term rental tax, divided by that share's rate and by the nights booked. The two years before, worked out the same way: $354 and $347. */
 export const LA_CITY_NIGHT = Math.round(TOT.generalFundDollars / TOT.generalFundRate / TOT.nights);
 const PARK_FEES = { text: 'County of Los Angeles Parks and Recreation, fee schedule from 1 August 2025', url: 'https://parks.lacounty.gov/fees' };
+/** City of Long Beach Level 2 rates as posted: lowest non-peak and highest peak, dollars per kWh, before the 15% surcharge every driver pays. */
+const LB_EV = { nonPeak: 0.2404, peak: 0.3450, surcharge: 0.15 };
+const lbEv = (/** @type {number} */ rate) => Math.round(rate * (1 + LB_EV.surcharge) * 100) / 100;
 const GSA = 'https://www.gsa.gov/travel/plan-a-trip/per-diem-rates/per-diem-files';
 const hotel = (/** @type {number} */ n, /** @type {string} */ where) => ({ low: n, high: n, per: 'a night', what: `The federal hotel rate for ${where}. Not a home rental price`, sources: [{ text: `US General Services Administration, lodging per diem for ${where}, October 2026 to September 2027: $${n} a night before tax`, url: GSA }] });
 /**
@@ -110,6 +113,13 @@ export const BENCHMARKS = Object.freeze({
     { text: 'City of South Pasadena, 2024: $120 a year', url: 'https://southpasadenaca.gov/files/assets/public/v/1/community-services/documents/administration/south-pasadena-community-garden-gardeners-agreement-march-2024.pdf' },
     { text: 'City of Torrance, read 27 December 2026: $120 for two years', url: 'https://www.torranceca.gov/Our-Community/Community-Gardens' }] },
   pool: { low: 210, high: 210, per: 'an hour', what: 'What Los Angeles County charges a group for a whole public pool, before staff and utilities. Not a home pool price', sources: [PARK_FEES] },
+  // boats only: no city or county price for storing an RV was found in Los Angeles County
+  boatStorage: { low: 123, high: 123, per: 'a month', what: 'What the City of Long Beach charges to keep a boat on its trailer in a fenced city lot, up to 25 ft in all. Not an RV price. What a home space earns is not known', sources: [
+    { text: 'City of Long Beach, Alamitos Bay Slip & Storage Rates 2026: dry boat storage, $123.00 a month up to 25 ft', url: 'https://longbeach.gov/globalassets/park/media-library/documents/marine/forms-and-permits/marina-forms/abm_rate_flyer_2026' },
+    { text: 'City of Long Beach, Dry Boat Storage: fenced stalls for vessels on trailers, open to the public, 25 ft at most with the trailer', url: 'https://www.longbeach.gov/park/marine/marinas/dry-boat-storage/' }] },
+  evCharging: { low: lbEv(LB_EV.nonPeak), high: 0.45, per: 'per kWh', what: 'What drivers pay at public chargers run by Los Angeles County and the City of Long Beach. You would pay for the electricity out of it. What a home charger earns is not known', sources: [
+    { text: 'County of Los Angeles, LACO Charging Network, read 28 December 2026: 30 cents per kWh before 4 p.m., 45 cents from 4 to 9 p.m.', url: 'https://ctep.lacounty.gov/ev-charging/laco-charging-network/' },
+    { text: `City of Long Beach, Electric Vehicle Charging, read 28 December 2026: Level 2, $0.2404 to $0.3450 per kWh plus a 15% surcharge, so $${lbEv(LB_EV.nonPeak).toFixed(2)} to $${lbEv(LB_EV.peak).toFixed(2)}`, url: 'https://www.longbeach.gov/pw/projects/energy-efficiency-infrastructure-projects/evcharging/' }] },
 });
 /** Los Angeles home-sharing rules, in short, from the city's Home-Sharing eligibility page. */
 export const HOME_SHARING = Object.freeze({

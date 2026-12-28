@@ -7,6 +7,8 @@ import { frameFor, frameProject, NAIP_BACKDROP } from './lot-map.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
+/** A published price: cents are kept when it is under $10 (a price per kWh). */
+const price = (n) => (n < 10 ? `$${n.toFixed(2)}` : usd(n));
 const kUsd = (n) => (n >= 1000 ? `$${(Math.round(n / 100) / 10).toLocaleString('en-US')}k` : usd(n));
 const has = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
 const ringsOf = (g) => (g?.type === 'Polygon' ? [g.coordinates[0]] : g?.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : []);
@@ -70,14 +72,14 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   const step = (id, label, n, min, max) => `<span class="ys-step"><span class="small">${esc(label)}</span><button type="button" id="ys-${id}-down" data-ys="${id}:${n - 1}" aria-label="Fewer: ${esc(label)}"${n <= min ? ' disabled' : ''}>−</button><output>${n}</output><button type="button" id="ys-${id}-up" data-ys="${id}:${n + 1}" aria-label="More: ${esc(label)}"${n >= max ? ' disabled' : ''}>+</button></span>`;
 
   /** A use with a published figure that is not a rent for this space: what it is, never a monthly amount. */
-  const benchHtml = (s, u) => `<li class="small" data-bench="${esc(u.id)}"><strong>${esc(u.label)}</strong>${u.bench ? `: ${u.bench.low === u.bench.high ? usd(u.bench.low) : `${usd(u.bench.low)} to ${usd(u.bench.high)}`} ${esc(u.bench.per)}` : ''}.
+  const benchHtml = (s, u) => `<li class="small" data-bench="${esc(u.id)}"><strong>${esc(u.label)}</strong>${u.bench ? `: ${u.bench.low === u.bench.high ? price(u.bench.low) : `${price(u.bench.low)} to ${price(u.bench.high)}`} ${esc(u.bench.per)}` : ''}.
     <span class="muted">${[u.bench?.what, u.rule].filter(Boolean).map((t) => `${esc(t)}.`).join(' ')} ${u.bench ? 'Not in the total.' : ''}</span>${sourceHtml(`b-${s.id}-${u.id}`, [...(u.bench?.sources ?? []), ...(u.ruleSource ? [u.ruleSource] : [])])}</li>`;
   function spaceHtml(s, r) {
     const one = s.id === 'one_home', pick = one ? null : r.best.picks[s.id], priced = s.uses.filter((u) => u.monthly > 0), off = !pick && !one;
     const shown = pick ?? priced[0] ?? null;
     const money = shown ? `<span class="ys-money">${tagHtml(s.tag)}${dateTag(shown)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) ? 'Not in the total' : s.uses.length ? NO_PRICE : 'In use'}</span>`;
     const known = s.uses.filter((u) => u.monthly === null && (u.bench || u.barred));
-    const waiting = s.uses.filter((u) => u.monthly === null && !known.includes(u)).map((u) => (/^[A-Z]{2}/.test(u.label) ? u.label : u.label.toLowerCase()));
+    const waiting = s.uses.filter((u) => u.monthly === null && !known.includes(u)).map((u) => `${/^[A-Z]{2}/.test(u.label) ? u.label : u.label.toLowerCase()}${u.why ? ` (${u.why})` : ''}`);
     const note = s.onlyIfAway ? 'If you move out. Not in the total' : off && priced.length ? 'Not in the total' : '';
     const chips = !s.onlyIfAway && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${usd(u.monthly)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
     const guest = s.canBeGuest ? `<div class="ys-chips">${chip('ys-guest', `backBuilding:${answers.backBuilding === 'guest' ? 'garage' : 'guest'}`, answers.backBuilding === 'guest', 'It is a guest house')}</div>` : '';
@@ -96,10 +98,11 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   function addHtml(a, r) {
     const rival = r.additions.find((x) => x.id === r.withAdditions.against[a.id]);
     const why = r.withAdditions.ids.includes(a.id) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not known';
-    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)}${dateTag(a)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
+    return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)}${dateTag(a)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${a.bench ? 'Not in the total' : NO_PRICE}</span>`}</div>
       <p class="small muted">${esc(a.detail)}</p>
       <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not known'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
       ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
+      ${a.bench ? `<ul class="ys-other">${benchHtml(a, { id: a.id, label: a.benchLabel, bench: a.bench })}</ul>` : ''}
       ${sourceHtml(`a-${a.id}`, [...a.sources, ...(a.cost?.sources ?? [])])}</article>`;
   }
 

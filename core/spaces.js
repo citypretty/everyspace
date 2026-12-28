@@ -30,6 +30,8 @@ export function isHomeOnRecord(at, said = null) {
   return Boolean(list && /^\d{2}[0-9A-Z]{1,2}$/.test(code) && !code.endsWith('V') && Object.hasOwn(list, code.slice(0, 2)));
 }
 export const NO_PRICE = 'Price not available yet';
+/** Why furnished stays have no figure. */
+export const NO_FURNISHED = 'no current public record of furnished rents was found';
 /** What is assumed until the owner taps something else. null = decided from the property. */
 export const ANSWERS = Object.freeze({ liveHere: null, bedrooms: null, bedroomsUsed: 1, garage: null, pool: null, driveway: null, basement: false, attic: false, backBuilding: 'garage', isHome: null, use: /** @type {Record<string,string>} */ ({}) });
 export const ASSUMED_PER_UNIT = 1; // each home of a building with no bedroom count: the low end, tagged as assumed
@@ -218,14 +220,14 @@ export function buildSpaces(input) {
   if (multi && !land) {
     const n = Math.max(0, liveHere ? units - 1 : units);
     spaces.push({ id: 'units', type: 'home', tag: bedTag, label: `${n} home${n === 1 ? '' : 's'} to rent`, detail: `${units} homes${unitsAssumed ? '' : ' on record'}, about ${avgBeds} bedroom${avgBeds === 1 ? '' : 's'} each${liveHere ? '; you keep one' : ''}`, basis: `${unitsAssumed ? 'No count of homes on record: 2 assumed' : `${units} homes: ${String(at.units?.source ?? 'the property record')}`}. ${ans.bedrooms !== null ? 'You set the bedroom count' : recBeds ? `${recBeds} bedrooms in all: ${bedSource}, averaged over the homes` : `No bedroom count on record: ${ASSUMED_PER_UNIT} each assumed`}`, where: main ? [geo.buildings[lay?.mainIndex ?? 0].polygon] : [],
-      uses: [use('lease', 'Monthly rent', times(homeRent(rents, avgBeds), n)), na('mid', 'Furnished, 1 to 12 months'), nightly('other')] });
+      uses: [use('lease', 'Monthly rent', times(homeRent(rents, avgBeds), n)), na('mid', 'Furnished, 1 to 12 months', null, { why: NO_FURNISHED }), nightly('other')] });
   } else if (!land) {
     const spare = Math.max(0, beds - Math.min(beds, ans.bedroomsUsed)), where = main ? [geo.buildings[lay?.mainIndex ?? 0].polygon] : [];
     const basis = ans.bedrooms !== null ? 'You set the bedroom count' : recBeds ? `${recBeds} bedrooms: ${bedSource}` : `No bedroom count on record: ${ASSUMED_BEDROOMS} assumed, tap to change`;
     if (liveHere) {
       if (spare > 0) spaces.push({ id: 'rooms', type: 'rooms', tag: bedTag, label: `${spare} spare bedroom${spare === 1 ? '' : 's'}`, detail: `${beds} bedrooms, you use ${beds - spare}`, basis, where, uses: [use('lease', 'Monthly room rent', times(roomRent(rents, beds), spare)), na('office', 'Home office or desk', local(BENCHMARKS.office)), nightly('main')] });
     }
-    spaces.push({ id: 'home', type: 'home', tag: bedTag, label: 'Whole home', detail: `${beds} bedroom${beds === 1 ? '' : 's'}${living ? `, ${living.toLocaleString('en-US')} sq ft` : ''}`, basis, where, onlyIfAway: liveHere, uses: [use('lease', 'Monthly rent', homeRent(rents, beds)), na('mid', 'Furnished, 1 to 12 months'), nightly(liveHere ? 'main' : 'other')] });
+    spaces.push({ id: 'home', type: 'home', tag: bedTag, label: 'Whole home', detail: `${beds} bedroom${beds === 1 ? '' : 's'}${living ? `, ${living.toLocaleString('en-US')} sq ft` : ''}`, basis, where, onlyIfAway: liveHere, uses: [use('lease', 'Monthly rent', homeRent(rents, beds)), na('mid', 'Furnished, 1 to 12 months', null, { why: NO_FURNISHED }), nightly(liveHere ? 'main' : 'other')] });
   }
   if (adu) {
     const small = !adu.sqft || adu.sqft < STUDIO_MAX_SQFT;
@@ -239,7 +241,7 @@ export function buildSpaces(input) {
   sheds.slice(0, 1).forEach((s, i) => spaces.push({ id: `shed${i || ''}`, type: 'garage', tag: 'inferred', label: 'Shed', detail: `about ${s.sqft} sq ft`, basis: 'A small building in the outlines', where: [s.polygon], uses: [use('storage', 'Storage', storageRate(s.sqft, inLa))] }));
   if (spots > 0) spaces.push({ id: 'driveway', type: 'parking', tag: ans.driveway === true ? null : 'inferred', label: freeSpots ? `${freeSpots} driveway parking spot${freeSpots === 1 ? '' : 's'}` : 'Driveway', detail: `room for ${spots} car${spots === 1 ? '' : 's'}${kept ? ', one kept for the home' : multi ? ', one kept per home' : ''}`, basis: ans.driveway === true ? 'You said there is a driveway' : dwBasis, where: dwPoly ? [dwPoly] : [], uses: freeSpots ? [use('parking', 'Monthly parking', times(park, freeSpots))] : [] });
   const yard = condo ? null : num(at, 'usable_back_yard_sqft');
-  if (yard && yard >= 200) spaces.push({ id: 'yard', type: 'yard', label: 'Backyard', detail: `about ${round10(yard).toLocaleString('en-US')} sq ft of usable ground`, basis: 'Lot outline minus buildings', where: [], uses: [na('events', 'Small events', local(BENCHMARKS.events)), na('garden', 'Garden plot', local(BENCHMARKS.garden)), ...(freeSpots || (lay?.driveway?.spots ?? 0) > 1 ? [na('rv', 'RV, boat or trailer storage')] : [])] });
+  if (yard && yard >= 200) spaces.push({ id: 'yard', type: 'yard', label: 'Backyard', detail: `about ${round10(yard).toLocaleString('en-US')} sq ft of usable ground`, basis: 'Lot outline minus buildings', where: [], uses: [na('events', 'Small events', local(BENCHMARKS.events)), na('garden', 'Garden plot', local(BENCHMARKS.garden)), ...(freeSpots || (lay?.driveway?.spots ?? 0) > 1 ? [na('rv', 'RV, boat or trailer storage', local(BENCHMARKS.boatStorage))] : [])] });
   const poolRecord = inLa && /^01.[13]$/.test(code), pool = ans.pool ?? (poolRecord || Boolean(num(at, 'pool_area_sqft')) || val(at, 'pool_present') === true);
   if (pool && !condo) spaces.push({ id: 'pool', type: 'pool', tag: ans.pool ? null : 'inferred', label: 'Pool', detail: 'by the hour', basis: ans.pool ? 'You said there is a pool' : poolRecord ? 'The county use code is one that homes with a pool carry' : 'Seen on the map or photo', where: [], uses: [na('hourly', 'Hourly pool rental', local(BENCHMARKS.pool))] });
   for (const k of ['basement', 'attic']) if (ans[k]) spaces.push({ id: k, type: 'storage', label: k === 'basement' ? 'Basement' : 'Attic', detail: 'priced as 100 sq ft', basis: 'You added it', where: [], uses: [use('storage', 'Storage', storageRate(100, inLa))] });
@@ -308,7 +310,7 @@ export function newParking(lay, now) {
 /** @param {any} c */
 function addOptions(c) {
   /** @type {any[]} */ const out = [];
-  /** group: only one of a group is ever counted. @param {any} o */
+  /** group: only one of a group is ever counted. bench: a published figure that is not this income, shown under benchLabel and never added up. @param {any} o */
   const add = (o) => {
     const cost = o.cost, a = o.monthly;
     out.push({ ...o, addedMonthly: a, payback: a > 0 && cost ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
@@ -351,8 +353,8 @@ function addOptions(c) {
     const near = c.park ? `. The nearest public garage${c.park.used > 1 ? 's charge' : ' charges'} ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car (${c.park.from}; nearest ${c.park.nearestKm.toFixed(1)} km away). What a home space earns is not known` : '';
     add({ id: 'parking', tag: 'inferred', group: 'backyard', label: cars > 1 ? `${cars} parking spaces` : 'Parking space', detail: `${from === 'alley' ? `Room for ${cars} car${cars > 1 ? 's' : ''} off the alley, if none park there today` : 'Room for 1 car beside the house, if none parks there today. May need a curb cut'}${pool}${near}`, allowed: 'check', where: polygon, sqft: null, monthly: p?.monthly ?? null, low: p?.low ?? null, high: p?.high ?? null, unconfirmed: Boolean(p?.unconfirmed), cost: null, sources: p?.sources ?? [] });
   }
-  if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'Cost is for the fence only', allowed: 'check', where: null, sqft: null, monthly: null, cost: cost('rv_pad', 0), sources: [] });
-  if (c.spots > 0) add({ id: 'ev', group: 'driveway', label: 'Driveway EV charger', detail: 'Before labor and permits', allowed: 'yes', where: null, sqft: null, monthly: null, cost: cost('ev_charger', 0), sources: [] });
+  if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'Cost is for the fence only', allowed: 'check', where: null, sqft: null, monthly: null, benchLabel: 'Boat storage', bench: c.inLa ? BENCHMARKS.boatStorage : null, cost: cost('rv_pad', 0), sources: [] });
+  if (c.spots > 0) add({ id: 'ev', group: 'driveway', label: 'Driveway EV charger', detail: 'Before labor and permits', allowed: 'yes', where: null, sqft: null, monthly: null, benchLabel: 'Public charging', bench: c.inLa ? BENCHMARKS.evCharging : null, cost: cost('ev_charger', 0), sources: [] });
   const rank = (/** @type {any} */ a) => (a.payback ? a.payback.high : a.monthly > 0 ? 500 : 1000);
   return out.sort((a, b) => rank(a) - rank(b));
 }

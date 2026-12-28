@@ -60,7 +60,7 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.match(await text(page, '[data-space="yard"]'), /Garden plot: \$60 to \$200 a year/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="nightly"]'), /\$349 a night.*average.*home you live in.*up to 120 nights a year, or more with an Extended.*Not in the total/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="office"]'), /\$300 to \$440 a month per 100 sq ft/);
-  assert.match(await text(page, '[data-space="home"]'), /Price not available yet: furnished, 1 to 12 months/);
+  assert.match(await text(page, '[data-space="home"]'), /Price not available yet: furnished, 1 to 12 months \(no current public record of furnished rents was found\)/);
   assert.match(await text(page, '[data-add="shed"]'), /Cost \$5\.8k to \$9\.8k/);
   assert.ok(await page.locator('.ys-map [data-map="garage"]').count() && await page.locator('.ys-map [data-map="adu"]').count());
   assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Pays back/);
@@ -92,9 +92,19 @@ const DRIVE = { driveway_area_sqft: { value: 400, tag: 'estimated', source: 'tes
 await scenario('a space with no price is named under each total', async (page) => {
   await open(page, FX.smallHouse.address); await ready(page);
   assert.match(await text(page, '[data-space="driveway"]'), /Price not available yet/);
-  for (const id of ['#ys-left-out', '#ys-with-left-out']) assert.match(await text(page, id), /^Not included: driveway parking, backyard — price not available yet$/, id);
+  for (const id of ['#ys-left-out', '#ys-with-left-out']) assert.match(await text(page, id), /^Not included: driveway parking — price not available yet$/, id);
+  assert.match(await text(page, '[data-space="yard"] .ys-money'), /^Not in the total$/, 'every yard use has a comparison price, as the pool does');
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'left-out.png') });
 }, undefined, { change: { ...DRIVE, ...near(34.1450, -118.0300) } });
+await scenario('an EV charger and a boat on the yard show the public price as a comparison, not income', async (page) => {
+  await open(page, FX.smallHouse.address); await ready(page);
+  assert.match(await text(page, '[data-add="ev"]'), /Driveway EV charger Not in the total .*Public charging: \$0\.28 to \$0\.45 per kWh\. What drivers pay at public chargers.*What a home charger earns is not known\./);
+  assert.match(await text(page, '[data-space="yard"] [data-bench="rv"]'), /: \$123 a month\. What the City of Long Beach charges.*Not an RV price/);
+  await page.locator('[data-ys-src="b-ev-ev"] summary').click();
+  assert.equal(await page.locator('[data-ys-src="b-ev-ev"] li a').count(), 2);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  if (SHOTS) await page.locator('[data-add="ev"]').screenshot({ path: path.join(SHOTS, 'ev.png') });
+}, { width: 390, height: 844 }, { change: DRIVE });
 await scenario('a rate whose effective date is not confirmed says so on the row', async (page) => {
   await open(page, FX.smallHouse.address); await ready(page);
   assert.match(await text(page, '[data-space="driveway"] .ys-money'), /inferred rate's effective date not confirmed \$80 \/month/);

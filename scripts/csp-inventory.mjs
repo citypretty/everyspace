@@ -59,7 +59,7 @@ export const PAGES = [
   { id: 'connected', file: 'host/connected/index.html', match: '/host/connected/(|index\\.html)', connect: () => [] },
 ];
 /** Every other address: the "not found" page (shown at any unknown address), the old everyspace.html, and plain files. */
-export const OTHER = { id: 'other', files: ['404.html', 'everyspace.html'], match: '/((?!(?:index\\.html|(?:estimate|host|host/reset|host/connected)/(?:index\\.html)?)?$).*)' };
+export const OTHER = { id: 'other', files: ['404.html', 'everyspace.html', 'booking/demo.html', 'booking/manage.html'], match: '/((?!(?:index\\.html|(?:estimate|host|host/reset|host/connected)/(?:index\\.html)?)?$).*)' };
 
 /** Addresses that appear in the pages' code but are only links, credits or keyed services the browser never calls. Anything found in the
  *  code that is neither allowed above nor listed here is reported as unknown, so a new data source cannot be forgotten. */
@@ -67,6 +67,7 @@ const NOT_LOADED = new Set(['www.w3.org', 'citypretty.github.io', 'city-pretty-p
   'geocoding.geo.census.gov', // server-side only: it does not answer browsers (BROWSER_GEOCODERS leaves it out)
   'api.rentcast.io', 'solar.googleapis.com', // server-side only: they need a key (core/providers/browser.js leaves them out)
   'www.vrbo.com', // a link the owner may open
+  'YOUR-PROJECT-REF.supabase.co', // placeholder in booking/api.js until the call booking server exists; give the booking pages their own policy entry then
   'developer.mozilla.org', // a link inside the text of the supabase-js library
 ]);
 

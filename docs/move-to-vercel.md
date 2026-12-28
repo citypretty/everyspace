@@ -18,9 +18,9 @@ In this page, `NEW` stands for the address Vercel gives you, for example `https:
 Do them in this order. Visitors notice nothing until step 5.
 
 1. **Create the project.** In the City Pretty Vercel account: Add New, Project, then pick the `everyspace` repository. Framework:
-   Other. Leave the build boxes alone, because `vercel.json` fills them in. No secrets are needed. Press Deploy.
+   Other. Leave the build boxes alone, because `vercel.json` fills them in (it runs `npm run build:headers`, which installs nothing). No secrets are needed. Press Deploy.
 2. **Look at it.** Open `NEW/`, `NEW/estimate/`, `NEW/host` (it should become `/host/`) and `NEW/no-such-page`. Run one estimate.
-   In the browser's console (View, Developer, JavaScript Console) there should be no line with "Content Security Policy".
+   In the browser's console (View, Developer, JavaScript Console) there should be no line starting with "[Report Only]". One line saying that the policy has no `report-uri` is normal.
 3. **Tell Supabase about the new address.** Authentication, URL Configuration, Redirect URLs. Add these two and keep the old ones:
 
    ```
@@ -43,6 +43,27 @@ If the `property-profile` function is in use, also add `NEW` to its `ALLOWED_ORI
 | `core/tests/auth-forward.test.mjs`, `docs/AUTH-URLS.md`, `docs/HANDOFF.md`, `README.md` | the same address |
 
 Until this is done, sign-in emails sent from `NEW` still work, because an unknown address uses itself.
+
+## The content rules only watch for now
+
+The Content-Security-Policy is the list of scripts, pictures and services each page may use. Today it is sent in "report-only" mode.
+The browser compares the page with the list and writes a line in its console for anything that is not on it. It blocks nothing, so
+a mistake in the list cannot break a page. It does not protect visitors yet either. The other security headers do work from day one.
+
+No one receives these reports. They only show in the console of the browser that has the page open.
+
+### How to start blocking later
+
+1. Use the site on `NEW` for a week or two, with the browser's console open: an estimate in Los Angeles, one in another state, sign in,
+   add a property, photos, password reset. Fix every line that starts with "[Report Only]".
+2. In `scripts/csp-inventory.mjs`, change `ENFORCE = false` to `ENFORCE = true`. Run `npm run build:headers`.
+3. In `vercel.json`, change `buildCommand` to `node scripts/csp-inventory.mjs`, and change the last test in
+   `tests/csp-policies.test.mjs` to match. That command only checks, and stops the deploy when the list is out of date. This matters
+   because we have not confirmed that Vercel reads `vercel.json` again after the build. If it does not, a list rewritten during the
+   build would arrive too late, and an outdated list that blocks can leave the Host Console blank.
+4. Run `npm test` and `node tests/run-e2e.mjs csp`, then publish to a preview address first and repeat step 1 there.
+
+To go back, set `ENFORCE = false`, restore the `buildCommand` and its test, run `npm run build:headers`, and publish.
 
 ## How old links keep working
 

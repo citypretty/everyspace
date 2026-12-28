@@ -5,7 +5,9 @@
 //   node scripts/csp-inventory.mjs --live   also open every page in a real browser (nothing leaves this computer) and list what it asked for
 //
 // Why it exists: the policy names every inline <script> and <style> by its fingerprint (sha256). Changing one character of such a block changes
-// the fingerprint, and the browser would then refuse to run it. tests/csp.e2e.mjs fails when vercel.json is out of date.
+// the fingerprint, and the browser would then report it (or, once enforced, refuse to run it). `npm test` fails when vercel.json is out of date.
+//
+// Today the policy is REPORT-ONLY: the browser notes what it would have refused and refuses nothing. To enforce it, see docs/move-to-vercel.md.
 // The way it reads vercel.json patterns is our own small version of Vercel's, enough for the patterns used here (see compile()).
 import fs from 'node:fs';
 import http from 'node:http';
@@ -20,9 +22,12 @@ const read = (f) => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
 // ------------------------------------------------------------------ the outside addresses each page may use
 const SUPABASE = 'https://hnzcwfvxpfsyjpbebevp.supabase.co';
+/** The only outside script a page may load, and only while its own HTML has the tag: once the page uses the copy in vendor/, this drops out by itself. */
 const SUPABASE_JS = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js';
 const LA_COUNTY = 'https://public.gis.lacounty.gov'; // address locator, assessor parcels, building outlines
 const PHOTON = 'https://photon.komoot.io'; // address suggestions outside LA County
+const HUD_RENTS = 'https://services.arcgis.com/VTyQ9soqVukalItT/'; // HUD fair market rents by ZIP code (estimator only)
+const LA_CITY = 'https://data.lacity.org'; // City of Los Angeles building permits (estimator only)
 const NAIP_PICTURE = 'https://imagery.nationalmap.gov'; // the aerial picture (an <img>; also fetched as a fallback)
 
 /** The county and state parcel services the estimator may ask (core/providers/parcel-registry.js skips those with a caveat).
@@ -37,7 +42,8 @@ export function parcelSources() {
 /** Everything an address scan can ask: the estimator, and "Add a property" in the Host Console. */
 const scanSources = () => [...new Set([
   LA_COUNTY, PHOTON, NAIP_PICTURE,
-  'https://nominatim.openstreetmap.org', 'https://overpass-api.de', 'https://overpass.kumi.systems', // OpenStreetMap
+  'https://nominatim.openstreetmap.org', 'https://overpass.private.coffee', // OpenStreetMap
+  'https://caltrans-gis.dot.ca.gov', // bus and train stops in California
   'https://geo.fcc.gov', 'https://tigerweb.geo.census.gov', // which county a point is in
   'https://stac.overturemaps.org', 'https://overturemaps-extras-us-west-2.s3.us-west-2.amazonaws.com', // building outlines, streets
   'https://planetarycomputer.microsoft.com', // the photo's pixels, for the yard reading
@@ -47,12 +53,13 @@ const scanSources = () => [...new Set([
 /** `match`: the vercel.json source pattern. Each address matches exactly one entry, so no page ever gets two policies. */
 export const PAGES = [
   { id: 'home', file: 'index.html', match: '/(|index\\.html)', connect: () => [LA_COUNTY, PHOTON], form: true },
-  { id: 'estimate', file: 'estimate/index.html', match: '/estimate/(|index\\.html)', connect: () => [SUPABASE, ...scanSources()], img: ['blob:', NAIP_PICTURE], form: true },
-  { id: 'host', file: 'host/index.html', match: '/host/(|index\\.html)', connect: () => [SUPABASE, ...scanSources()], img: ['blob:', NAIP_PICTURE], script: [SUPABASE_JS], form: true },
-  { id: 'reset', file: 'host/reset/index.html', match: '/host/reset/(|index\\.html)', connect: () => [SUPABASE], script: [SUPABASE_JS], form: true },
+  { id: 'estimate', file: 'estimate/index.html', match: '/estimate/(|index\\.html)', connect: () => [SUPABASE, LA_CITY, HUD_RENTS, ...scanSources()], img: ['blob:', NAIP_PICTURE], form: true },
+  { id: 'host', file: 'host/index.html', match: '/host/(|index\\.html)', connect: () => [SUPABASE, ...scanSources()], img: ['blob:', NAIP_PICTURE], form: true },
+  { id: 'reset', file: 'host/reset/index.html', match: '/host/reset/(|index\\.html)', connect: () => [SUPABASE], form: true },
+  { id: 'connected', file: 'host/connected/index.html', match: '/host/connected/(|index\\.html)', connect: () => [] },
 ];
 /** Every other address: the "not found" page (shown at any unknown address), the old everyspace.html, and plain files. */
-export const OTHER = { id: 'other', files: ['404.html', 'everyspace.html'], match: '/((?!(?:index\\.html|(?:estimate|host|host/reset)/(?:index\\.html)?)?$).*)' };
+export const OTHER = { id: 'other', files: ['404.html', 'everyspace.html'], match: '/((?!(?:index\\.html|(?:estimate|host|host/reset|host/connected)/(?:index\\.html)?)?$).*)' };
 
 /** Addresses that appear in the pages' code but are only links, credits or keyed services the browser never calls. Anything found in the
  *  code that is neither allowed above nor listed here is reported as unknown, so a new data source cannot be forgotten. */
@@ -60,6 +67,7 @@ const NOT_LOADED = new Set(['www.w3.org', 'citypretty.github.io', 'city-pretty-p
   'geocoding.geo.census.gov', // server-side only: it does not answer browsers (BROWSER_GEOCODERS leaves it out)
   'api.rentcast.io', 'solar.googleapis.com', // server-side only: they need a key (core/providers/browser.js leaves them out)
   'www.vrbo.com', // a link the owner may open
+  'developer.mozilla.org', // a link inside the text of the supabase-js library
 ]);
 
 // ------------------------------------------------------------------ reading the pages
@@ -99,11 +107,14 @@ export function reachableScripts(file) {
   return { files: [...seen].sort(), missing: [...missing].sort(), noComments };
 }
 
+/** The name an address is compared by: its host, plus the publisher's folder on the shared arcgis.com hosts. */
+const hostKey = (url) => { const m = /^https?:\/\/([^/]+)\/?([^/?]*)/.exec(url); return m[1].endsWith('.arcgis.com') ? `${m[1]}/${m[2]}` : m[1]; };
+
 /** Hosts written in a page's code (comments left out) with the service-call shape: a query endpoint or an API address. */
 export function hostsInCode(file) {
   const { files, noComments } = reachableScripts(file);
   const found = new Map();
-  const note = (text, where) => { for (const m of text.matchAll(/\bhttps?:\/\/([A-Za-z0-9.-]+\.[a-z]{2,})([^\s'"`)]*)/g)) { if (!found.has(m[1])) found.set(m[1], { where, sample: m[0] }); } };
+  const note = (text, where) => { for (const m of text.matchAll(/\bhttps?:\/\/([A-Za-z0-9.-]+\.[a-z]{2,})([^\s'"`)]*)/g)) { const k = hostKey(m[0]); if (!found.has(k)) found.set(k, { where, sample: m[0] }); } };
   for (const f of files) if (!f.startsWith('core/data/')) note(noComments(read(f)), f); // core/data holds citations; the parcel list is read as data
   for (const t of readHtml(file).scripts) note(noComments(t), file);
   return found;
@@ -112,10 +123,10 @@ const callShaped = (url) => /\/(rest|api|arcgis|geocoder|search|resource|v1|tile
 
 /** Addresses in the code that look like a service call and are not in the page's policy. */
 export function unknownHosts(p) {
-  const allowed = new Set([...p.connect(), ...(p.img ?? []), ...(p.script ?? [])].filter((s) => s.startsWith('https:')).map((s) => new URL(s).hostname));
+  const allowed = new Set([...p.connect(), ...(p.img ?? [])].filter((s) => s.startsWith('https:')).map(hostKey));
   // the home page only uses the address box; the rest of the shared code is loaded but never called there (checked in the browser test)
-  if (p.id === 'home') for (const s of scanSources()) allowed.add(new URL(s).hostname);
-  if (p.id === 'home') allowed.add(new URL(SUPABASE).hostname);
+  if (p.id === 'home') for (const s of [LA_CITY, HUD_RENTS, ...scanSources()]) allowed.add(hostKey(s));
+  if (p.id === 'home') allowed.add(hostKey(SUPABASE));
   return [...hostsInCode(p.file)].filter(([h, v]) => !allowed.has(h) && !NOT_LOADED.has(h) && callShaped(v.sample)).map(([h, v]) => `${h} (${v.where})`);
 }
 
@@ -128,7 +139,7 @@ export function policyFor(p, extraFiles = []) {
   const page = p.id !== 'other';
   return [
     "default-src 'none'",
-    `script-src ${[...(page ? ["'self'"] : []), ...(p.script ?? []), ...scripts].join(' ')}`,
+    `script-src ${[...(page ? ["'self'"] : []), ...(html.some((h) => h.external.includes(SUPABASE_JS)) ? [SUPABASE_JS] : []), ...scripts].join(' ')}`,
     "script-src-attr 'none'",
     // Three style lines. Browsers that know the -elem/-attr lines (all current ones) use those: style BLOCKS only by fingerprint, style="" allowed.
     // Older ones only read style-src, which ignores fingerprints on purpose: one fingerprint there would switch 'unsafe-inline' off.
@@ -142,17 +153,20 @@ export function policyFor(p, extraFiles = []) {
   ].join('; ');
 }
 
-const CSP = 'Content-Security-Policy';
+/** false: browsers only report what the policy would refuse. true: they refuse it. After changing this, run --write. */
+export const ENFORCE = false;
+const NAMES = ['Content-Security-Policy-Report-Only', 'Content-Security-Policy'];
+export const cspName = (enforce = ENFORCE) => NAMES[Number(enforce)];
 /** vercel.json with today's policies in it. Everything else in the file is kept as written by hand. */
-export function withPolicies(config) {
+export function withPolicies(config, enforce = ENFORCE) {
   const c = structuredClone(config);
   for (const p of [...PAGES, OTHER]) {
     let rule = c.headers.find((r) => r.source === p.match);
     if (!rule) c.headers.push(rule = { source: p.match, headers: [] });
-    rule.headers = [...rule.headers.filter((h) => h.key !== CSP), { key: CSP, value: policyFor(p) }];
+    rule.headers = [...rule.headers.filter((h) => !NAMES.includes(h.key)), { key: cspName(enforce), value: policyFor(p) }];
   }
   const known = new Set([...PAGES, OTHER].map((p) => p.match));
-  const stray = c.headers.filter((r) => !known.has(r.source) && r.headers.some((h) => h.key === CSP));
+  const stray = c.headers.filter((r) => !known.has(r.source) && r.headers.some((h) => NAMES.includes(h.key)));
   if (stray.length) throw new Error(`vercel.json has a policy this script does not know: ${stray.map((r) => r.source).join(', ')}`);
   return c;
 }
@@ -214,7 +228,7 @@ async function live() {
   const browser = await launchBrowser();
   try {
     const visits = ['/', '/estimate/', '/estimate/#address=200%20Sample%20Ave%2C%20Los%20Angeles%2C%20CA%2090066&lat=34.01&lng=-118.43&precision=rooftop&source=Photon',
-      '/estimate/#address=100%20Example%20St%2C%20Dallas%2C%20TX%2075201&lat=32.78&lng=-96.8&precision=rooftop&source=Photon', '/host/', '/host/reset/', '/no-such-page', '/everyspace.html'];
+      '/estimate/#address=100%20Example%20St%2C%20Dallas%2C%20TX%2075201&lat=32.78&lng=-96.8&precision=rooftop&source=Photon', '/host/', '/host/reset/', '/host/connected/', '/no-such-page', '/everyspace.html'];
     for (const v of visits) {
       const ctx = await browser.newContext(); const page = await ctx.newPage(); const seen = new Set();
       await ctx.route('**/*', (route) => { const r = route.request(); const url = r.url();
@@ -231,7 +245,7 @@ async function live() {
 }
 
 // ------------------------------------------------------------------ command line
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   let bad = 0;
   for (const p of [...PAGES, OTHER]) {
     for (const f of p.files ?? [p.file]) {
@@ -249,5 +263,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   else if (isCurrent()) console.log('vercel.json: up to date');
   else { bad++; console.log('vercel.json: OUT OF DATE. Run: node scripts/csp-inventory.mjs --write'); }
   if (process.argv.includes('--live')) await live();
-  process.exitCode = bad ? 1 : 0;
+  // While nothing is enforced, a build (--write) is not stopped by an address missing from the list. The plain check and `npm test` still fail.
+  process.exitCode = bad && (ENFORCE || !process.argv.includes('--write')) ? 1 : 0;
 }

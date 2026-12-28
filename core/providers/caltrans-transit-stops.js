@@ -12,6 +12,8 @@ export const URL_ = 'https://caltrans-gis.dot.ca.gov/arcgis/rest/services/CHrail
 export const SOURCE_NAME = 'Caltrans California Transit Stops';
 export const RADIUS_M = 1500;
 export const TIMEOUT_MS = 4000;
+/** The layer's page size: a list this long may have more behind it. */
+const PAGE_LIMIT = 2000;
 
 /**
  * Stops within RADIUS_M straight-line, nearest first. Never throws.
@@ -25,14 +27,16 @@ export async function nearestStateStop(point, deps) {
   const r = await fetchJson(`${URL_}?${params}`, { ...deps, timeoutMs: deps?.timeoutMs ?? TIMEOUT_MS });
   if (!r.ok) return { ok: false, reason: r.reason };
   if (r.json?.error || !Array.isArray(r.json?.features)) return { ok: false, reason: 'the service answered with an error' };
+  // a cut-off list, an unplaced stop, or stops with none in range: not an answer, so the caller's fallback runs
+  const feats = r.json.features;
+  if (r.json.exceededTransferLimit || feats.length >= PAGE_LIMIT) return { ok: false, reason: 'the list was cut off' };
   let nearest = null;
-  for (const f of r.json.features) {
+  for (const f of feats) {
     const lat = f?.geometry?.y, lng = f?.geometry?.x;
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return { ok: false, reason: 'a stop had no position' };
     const d = distanceM(point, { lat, lng });
     if (d <= RADIUS_M && (!nearest || d < nearest.distanceM)) nearest = { name: f.attributes?.stop_name ?? null, agency: f.attributes?.agency ?? null, distanceM: d };
   }
-  // a cut-off list with nothing usable in it is not an answer
-  if (!nearest && r.json.exceededTransferLimit) return { ok: false, reason: 'the list was cut off' };
+  if (!nearest && feats.length) return { ok: false, reason: 'no listed stop is within range' };
   return { ok: true, nearest, radiusM: RADIUS_M, retrievedAt: isoNow(deps?.now) };
 }

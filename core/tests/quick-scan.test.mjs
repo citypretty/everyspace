@@ -81,17 +81,19 @@ test('pool and bus stops: with the official sources and the map server all unabl
   assert.equal(kept.attributes.pool_present.value, true);
 });
 
-test('pool and bus stop: the county record and the Caltrans stops answer, so the map server is not asked', async () => {
-  const base = world('sfr'), calls = [];
+test('pool and bus stop: a pool on the county record and a Caltrans stop do not wait for a silent map server', async () => {
+  const base = world('sfr');
   const f = async (u, i) => {
-    calls.push(String(u));
-    if (String(u).includes('CA_Transit_Stops')) return json({ features: [{ attributes: { stop_name: 'EXAMPLE STOP', agency: 'Example Transit' }, geometry: { x: Number(new URL(u).searchParams.get('geometry').split(',')[0]), y: Number(new URL(u).searchParams.get('geometry').split(',')[1]) + 0.001 } }] });
-    return base(u, i);
+    if (String(u).includes('overpass')) return new Promise((_r, reject) => i.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    if (String(u).includes('CA_Transit_Stops')) { const [x, y] = new URL(u).searchParams.get('geometry').split(',').map(Number); return json({ features: [{ attributes: { stop_name: 'EXAMPLE STOP', agency: 'Example Transit' }, geometry: { x, y: y + 0.001 } }] }); }
+    const r = await base(u, i);
+    return new Response((await r.text()).replace(/("UseCode"\s*:\s*)"\w+"/g, '$1"0101"'), { status: r.status });
   };
-  const at = (await settleProfile(await runCountyPath(SFR, { fetch: f, now: NOW }))).attributes;
-  assert.equal(at.transit_distance_m.source, 'Caltrans California Transit Stops');
-  assert.equal(at.pool_present.source, 'LA County Assessor use code');
-  assert.equal(calls.some((u) => u.includes('overpass')), false);
+  const c = await runCountyPath(SFR, { fetch: f, now: NOW, extrasCapMs: 3000 }), t = Date.now();
+  const { attrs } = await c.pending.find((p) => p.part === 'extras').promise;
+  assert.ok(Date.now() - t < 1500);
+  assert.equal(attrs.transit_distance_m.source, 'Caltrans California Transit Stops');
+  assert.equal(attrs.pool_present.source, 'LA County Assessor use code');
 });
 
 /** Every number written in a text ("2,800", "1.5"), as numbers. */

@@ -142,6 +142,56 @@ await scenario('nothing visible changed, or the host made the change: no notice'
   assert.equal(await note(page).count(), 0);
 });
 
+await scenario('a new lookup drops the old notice: it states totals the page no longer shows', async (page) => {
+  await release(page, 'late-pool', POOL);
+  assert.equal(await note(page).count(), 1);
+  await page.locator('#back-property').click(); await page.waitForSelector('#facts');
+  await page.evaluate(() => { window.__release = {}; });
+  await page.locator('#own-condo').check();
+  await page.waitForFunction(() => window.__release.photo); // the lookup ran again
+  await page.click('#next-earn:enabled');
+  await page.waitForSelector('#h-earn');
+  assert.equal(await note(page).count(), 0, await noteText(page));
+});
+
+await scenario('a result landing while the host is on the property view is said on return, from the totals last seen', async (page) => {
+  const was = await total(page);
+  await page.locator('#back-property').click(); await page.waitForSelector('#facts');
+  await release(page, 'late-pool', POOL);
+  await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+  const now = await total(page), text = await noteText(page);
+  assert.notEqual(now, was);
+  assert.ok(text.includes('Pool found on the map (OpenStreetMap) — estimate updated.'), text || 'no notice');
+  assert.ok(text.includes(`was ${was}; changed to ${now}`), `${was} -> ${now}: ${text}`);
+  await page.locator('#back-property').click(); await page.waitForSelector('#facts');
+  await page.click('#next-earn'); await page.waitForSelector('#earn-headline');
+  assert.equal(await note(page).count(), 1, 'said once');
+  assert.equal((await noteText(page)).split('estimate updated').length, 2);
+});
+
+await scenario('two results in the same tick share one note with one old and one new total', async (page) => {
+  const was = await total(page);
+  await page.evaluate(([a, b]) => { window.__release.buildings(a); window.__release.photo(b); },
+    [{ garage_present: attr(true, 'LARIAC (synthetic)') }, { pool_present: attr(true, 'USDA NAIP') }]);
+  await page.waitForTimeout(250);
+  const now = await total(page), text = await noteText(page);
+  assert.ok(text.includes('Building outline loaded') && text.includes('Lot photo read (USDA NAIP)'), text);
+  assert.equal(text.split('estimate updated').length, 2, text);
+  assert.equal(text.split(`changed to ${now}`).length, 2, text);
+  assert.ok(text.includes(`was ${was}; changed to ${now}`), text);
+});
+
+await scenario("the host's own ownership change never produces a listed-prices notice", async (page, rec) => {
+  rec.releaseAsking();
+  await note(page).waitFor();
+  await page.click('#late-pool-dismiss');
+  await page.locator('#back-property').click(); await page.waitForSelector('#facts');
+  await page.locator('#own-condo').check();
+  await page.waitForTimeout(1500); // the lookup runs again
+  await page.click('#next-earn:enabled'); await page.waitForSelector('#h-earn'); await page.waitForTimeout(600);
+  assert.equal(await note(page).count(), 0, await noteText(page));
+}, { parts: false, asking: true });
+
 await scenario('a result for the previous property never shows a notice', async (page) => {
   await page.locator('#back-property').click(); await page.waitForSelector('#facts');
   await page.evaluate(() => { window.__old = window.__release; });

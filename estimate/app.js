@@ -185,7 +185,9 @@ const S = {
   page: 'property', // which of the two views is showing: 'property' | 'earn' (the same document; the History API links them)
   unit: null, wholeBuilding: false, ownerType: null, roofType: null, unitAsk: null, parcelApn: null, afterBack: null, // condo and building owners: the unit, "I own the whole building", what the owner says they own, the roof type, the open unit question
   autoNotes: [], // what automatic results changed on the earnings view (cause, old and new totals, options), until dismissed
-  hostEdit: false, askedRun: -1, // the last profile change was the host's own; the lookup the asking prices were last loaded for
+  hostEdit: false, askedRun: -1, hostRun: -1, // the last profile change was the host's own; the lookup the asking prices were last loaded for; a lookup the host caused after that
+  seen: null, away: [], awayEdit: false, // the totals as last seen on the earnings view; the automatic results (and whether the host edited) since
+  arriving: null, // automatic results that landed together on the earnings view, not yet in the notice
   dirty: false, discardOk: false, // dirty = the owner has typed a correction this session; discardOk = they were warned that searching again drops it
   feasAssume: {}, demand: null, demandFor: null, // feasibility switch: the owner's own planning assumptions; demand evidence (listed-prices switch) and the place it was read for
 };
@@ -291,6 +293,8 @@ async function lookup(extra = {}) {
   if (S.busy) return;
   const run = ++S.run;
   const t0 = Date.now();
+  dropNotes(); // the totals are about to be another question's: nothing said or remembered about the old ones still holds
+  S.hostRun = S.askedRun === -1 ? -1 : run;
   S.busy = true; els.submit.disabled = true; els.submit.classList.add('busy');
   announce('Finding your property…');
   if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit' || S.phase === 'identity') S.phase = 'address';
@@ -519,7 +523,13 @@ function follow(run, pending) {
         recompute(); S.keepStatus = S.page === 'property';
         renderAll();
         // a tick later: new outlines can make the satellite view send its own figures (lot-map.js adoptBundle), part of this same result
-        if (before && v) { const cause = causeOf(p.part, was, S.profile?.attributes); setTimeout(() => { if (run === S.run) noteAuto(cause, before); }, 0); }
+        // (parts landing together share one note, with one old and one new total)
+        if (before && v) {
+          const a = (S.arriving ??= { causes: [], before });
+          a.causes.push(causeOf(p.part, was, S.profile?.attributes));
+          clearTimeout(a.timer);
+          a.timer = setTimeout(() => { S.arriving = null; if (run === S.run) noteAuto(joinCauses(a.causes), a.before); }, 0);
+        } else if (v && S.page !== 'earn' && S.seen) S.away.push(causeOf(p.part, was, S.profile?.attributes));
       }
       nextStage();
     });
@@ -532,6 +542,17 @@ function earnShown() {
   const totals = [['earn-feasible-net', 'Realistic net'], ['earn-feasible-net-other', 'Realistic net if you do not live here'], ['earn-headline', feasibleOn() ? 'Upper estimate' : 'Total'], ['earn-headline-other', `${feasibleOn() ? 'Upper estimate' : 'Total'} if you do not live here`]]
     .map(([id, label]) => ({ id, label, text: document.getElementById(id)?.textContent.trim() })).filter((t) => t.text);
   return totals.length ? { totals, options: new Map(S.view.opps.map((o) => [o.id, o.label ?? o.name ?? o.id])) } : null;
+}
+const joinCauses = (causes) => [...new Set(causes)].join('; ');
+function dropNotes() {
+  clearTimeout(S.arriving?.timer);
+  S.arriving = null; S.autoNotes = []; S.seen = null; S.away = []; S.awayEdit = false;
+}
+/** Back on the earnings view: what arrived while the host was away, against the totals they last saw there. */
+function noteAway() {
+  if (!S.away.length || !S.seen || !earnShown()) return;
+  noteAuto(`${joinCauses(S.away)}${S.awayEdit ? ', with your own changes' : ''}`, S.seen);
+  S.away = [];
 }
 /** What an automatic result brought, in plain words, with its source. `was` and `now` are the profile's attributes around it. */
 function causeOf(part, was = {}, now = {}) {
@@ -566,7 +587,7 @@ const autoNoteHtml = () => (S.autoNotes.length ? `<div class="callout ok">${S.au
     <button class="btn sm" id="late-pool-dismiss" type="button" data-act="dismiss-auto">Dismiss</button></div>` : '');
 
 function resetSession() {
-  S.autoNotes = []; S.hostEdit = false;
+  dropNotes(); S.hostEdit = false; S.askedRun = -1; S.hostRun = -1;
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
@@ -1635,14 +1656,18 @@ async function loadDemand() {
     if (!lib) return; // the aggregate file is not in this build: no listed prices, the page keeps its own labelled planning defaults
     const { asking, demand } = ai.askingInputs(S.profile, { view }, lib);
     if (S.demandFor !== key) return;
-    // listed prices change the totals by themselves: on their first arrival, and when a later automatic result changes what is asked for
-    const before = S.askedRun !== run || !S.hostEdit ? earnShown() : null;
+    // listed prices change the totals by themselves: on their first arrival, and when a later automatic result changes what is asked for.
+    // Asked again because of the host's own change, they are part of that change
+    const own = S.askedRun !== -1 && (S.hostEdit || S.hostRun === run);
+    const before = own ? null : earnShown();
     S.askedRun = run;
     S.demand = demand;
     S.asking = asking;
     S.keepStatus = true;
     renderAll();
-    if (before) noteAuto('Listed asking prices loaded (Inside Airbnb)', before);
+    const cause = 'Listed asking prices loaded (Inside Airbnb)';
+    if (before) noteAuto(cause, before);
+    else if (!own && S.page !== 'earn' && S.seen) S.away.push(cause);
   } catch { /* no demand evidence: the table says so */ }
 }
 const viewIsMulti = () => { const u = S.profile?.attributes?.units; return hasValue(u) && Number(u.value) >= 2; };
@@ -2008,11 +2033,13 @@ function showEarn(push) {
   announce('Showing what your property could earn.');
   S.keepStatus = true; S.focusId = 'h-earn';
   renderAll();
+  noteAway();
   window.scrollTo(0, 0);
   return true;
 }
 function showProperty(fix) {
-  const was = S.page;
+  const was = S.page, shown = earnShown();
+  if (shown) { S.seen = shown; S.away = []; S.awayEdit = false; }
   S.page = 'property';
   els.earn.hidden = true; els.viewProperty.hidden = false; els.earn.innerHTML = '';
   document.title = TITLE_PROPERTY;
@@ -2068,7 +2095,7 @@ function parseFact(key, kind, raw) {
 }
 
 function setOwner(key, value) {
-  S.dirty = true; S.hostEdit = true;
+  S.dirty = true; S.hostEdit = true; S.awayEdit = true;
   S.owner = { ...S.owner, [key]: { value, at: nowIso(), unit: unitOf(key).store } };
   delete S.hints[key];
   recompute();
@@ -2431,6 +2458,6 @@ export function applyOwnerCorrections(batch) {
 export function clearOwnerCorrections(keys) {
   let changed = false;
   for (const k of keys ?? []) if (k in S.owner) { const { [k]: _g, ...rest } = S.owner; S.owner = rest; delete S.hints[k]; changed = true; }
-  if (changed) { S.hostEdit = true; recompute(); renderAll(); }
+  if (changed) { S.hostEdit = true; S.awayEdit = true; recompute(); renderAll(); }
   return changed;
 }

@@ -44,13 +44,25 @@ const YARD_LINE = 'Backyard: $2,497 to $7,001 a year (local rules not applied), 
 const texts = (p) => p.changes.map((x) => x.text);
 const plan = (about, ideas, found) => recheckPlan({ address: typedAt(), about, ideas }, { ideas: [], source: 'one_home', ...found });
 
-test('at the same address, one home or the whole lot: only the marker is added', () => {
+test('at the same address, one home or the whole lot: equal values add only the marker, different ones are listed', () => {
   const about = saved(HERE);
   for (const [scope, homes, source] of [['whole', 1, 'one_home'], ['whole', 8, 'host'], ['unit', null, 'record']]) {
-    const p = plan(about, [YARD], { about: { ...about, bedrooms: 9, scope, homes }, source });
+    const p = plan(about, [YARD], { about: { ...about, scope, homes }, ideas: [YARD], source });
     assert.deepEqual(p, { after: { address: typedAt(), about: { ...about, scope, homes }, ideas: [YARD] }, changes: [] });
+    assert.deepEqual(texts(plan(about, [YARD], { about: { ...about, bedrooms: 9, scope, homes }, ideas: [YARD], source })), ['Bedrooms: 3, becomes 9']);
   }
 });
+
+for (const [what, about] of [['never marked', saved(HERE)], ['marked, no change of address noted', saved(HERE, { scope: 'whole', homes: 1 })]]) {
+  test(`${what}, 12 Elm St edited to 14 Elm St: the other beds and figure are listed, and the saved row is untouched`, () => {
+    const at = '12 Elm St, Los Angeles, CA', to = '14 Elm St, Los Angeles, CA';
+    const before = { address: to, about: what === 'never marked' ? aboutAfterEdit(about, at, to) : about, ideas: [YARD] }, was = structuredClone(before);
+    const p = recheckPlan(before, { about: { ...saved(HERE, { bedrooms: 5 }), scope: 'whole', homes: 1 }, ideas: [NEW_YARD], source: 'one_home' });
+    assert.deepEqual(texts(p), ['Bedrooms: 3, becomes 5', YARD_LINE]);
+    assert.deepEqual([p.after.about.bedrooms, p.after.ideas], [5, [NEW_YARD]]);
+    assert.deepEqual(before, was);
+  });
+}
 
 test('12 Elm to 14 Elm, same kind and bedrooms: the other figure is listed, never kept under "nothing changed"', () => {
   const marked = saved(HERE, { scope: 'whole', homes: 1 }), about = aboutAfterEdit(marked, '12 Elm St, Los Angeles, CA', '14 Elm St, Los Angeles, CA');

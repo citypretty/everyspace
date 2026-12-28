@@ -156,9 +156,9 @@ function inWords(diff, before, after) {
 /**
  * The complete row the check would save (`after`), and every difference from the saved one in words (`changes`). Nothing else says what changes:
  * no changes means only MARKER_FIELDS are added, and any change is written only once the host has confirmed the list.
- * At the same address, with the part already said or the whole lot answered, what was saved is this home's and stays: this lookup does not have
- * what the host said when the place was added (whether they live there, what they corrected on the photo). After a change of address, for one home
- * of several, or for another part than before, what this scan knows takes its place; an idea without a figure now stays by name.
+ * Whatever the lookup found takes the saved value's place in that row, also at the same address, so that a difference is listed and never dropped;
+ * an idea without a figure now stays by name. Only a lookup that says nothing of the home leaves the saved values as they are. At the same address
+ * and part, a count of homes this record does not give takes nothing away.
  * @param {{address:string|null, about:any, ideas:any[]}} before the row as the store has it
  * @param {{address?:string|null, about:any, ideas:any[], source:string|null}} found as a new scan would save it; `address` only with a unit the host
  *   named just now; `source`: core/lot-scope.js Part
@@ -168,12 +168,10 @@ export function recheckPlan(before, found) {
   const { scope, homes = null } = found.about ?? {}, said = partSaid(before.about), ideas = before.ideas ?? [];
   const none = { type: null, bedrooms: null, lat: null, lng: null }, own = without(before.about ?? none, MARKER_FIELDS);
   const after = { address: found.address ?? before.address, about: before.about, ideas };
-  const kept = before.about?.addressChanged !== true && (!scope || ((!said || said.scope === scope) && !(scope === 'unit' && (homes >= 2 || found.source === 'host'))));
-  if (kept) {
-    const at = before.about?.at;
-    if (scope) after.about = { ...own, scope, homes: homes ?? said?.homes ?? null, ...(at ? { at } : {}) }; // a count this record does not give takes nothing away
-  } else {
-    after.about = { ...own, ...none, ...found.about };
+  const kept = !found.about;
+  if (!kept) {
+    const same = before.about?.addressChanged !== true && said && (!scope || said.scope === scope), at = before.about?.at;
+    after.about = { ...own, ...none, ...found.about, ...(same ? { scope: said.scope, homes: homes ?? said.homes } : {}), ...(at ? { at } : {}) };
     const next = new Map(found.ideas.map((x) => [x.key, x])), had = new Set(ideas.map((x) => x?.key));
     after.ideas = [...ideas.map((x) => {
       const n = next.get(x?.key);

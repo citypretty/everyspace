@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { scanProperty, summarizeScanProfile } from '../../estimate/quick-scan.js';
 import { measureFromGeometry } from '../measure.js';
-import { runCountyPath, settleProfile } from '../../estimate/county-path.js';
+import { NOT_CHECKED } from '../provenance.js';
+import { runCountyPath, settleProfile, mergeProfile } from '../../estimate/county-path.js';
 import { identifyOpportunities, defaultResourceCapacity } from '../opportunities.js';
 import { legalIncomeView } from '../legal-income.js';
 import { priceInputs } from '../price-inputs.js';
@@ -66,6 +67,34 @@ async function direct(address, kind, queryOpts, answers = {}) {
   const L = legalIncomeView(profile, { now: NOW, view, residence: answers.residence ?? null, rulePlace: answers.rulePlace ?? '', feasibility: feasOpts(profile, view, asking) });
   return { profile, geometry: outlines.geometry, L };
 }
+
+test('pool and bus stops: with the official sources and the map server all unable to answer, "could not check", and never over a value', async () => {
+  // a use code that says nothing about a pool; the Caltrans stop layer answers 404 in this world
+  const base = world('sfr'), down = async (u, i) => {
+    if (String(u).includes('overpass')) return json({}, 429);
+    const r = await base(u, i);
+    return new Response((await r.text()).replace(/("UseCode"\s*:\s*)"\w+"/g, '$1"010C"'), { status: r.status });
+  };
+  const c = await runCountyPath(SFR, { fetch: down, now: NOW }), at = (await settleProfile(c)).attributes;
+  for (const k of ['pool_present', 'transit_distance_m']) assert.deepEqual([at[k].value, at[k].tag, at[k].note], [null, 'unavailable', NOT_CHECKED], k);
+  const kept = mergeProfile({ attributes: { pool_present: { value: true, tag: 'estimated', source: 'x' } }, history: {} }, { pool_present: at.pool_present }, {}, NOW);
+  assert.equal(kept.attributes.pool_present.value, true);
+});
+
+test('pool and bus stop: a pool on the county record and a Caltrans stop do not wait for a silent map server', async () => {
+  const base = world('sfr');
+  const f = async (u, i) => {
+    if (String(u).includes('overpass')) return new Promise((_r, reject) => i.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    if (String(u).includes('CA_Transit_Stops')) { const [x, y] = new URL(u).searchParams.get('geometry').split(',').map(Number); return json({ features: [{ attributes: { stop_name: 'EXAMPLE STOP', agency: 'Example Transit' }, geometry: { x, y: y + 0.001 } }] }); }
+    const r = await base(u, i);
+    return new Response((await r.text()).replace(/("UseCode"\s*:\s*)"\w+"/g, '$1"0101"'), { status: r.status });
+  };
+  const c = await runCountyPath(SFR, { fetch: f, now: NOW, extrasCapMs: 3000 }), t = Date.now();
+  const { attrs } = await c.pending.find((p) => p.part === 'extras').promise;
+  assert.ok(Date.now() - t < 1500);
+  assert.equal(attrs.transit_distance_m.source, 'Caltrans California Transit Stops');
+  assert.equal(attrs.pool_present.source, 'LA County Assessor use code');
+});
 
 /** Every number written in a text ("2,800", "1.5"), as numbers. */
 const numbersIn = (t) => (String(t).match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((s) => Number(s.replace(/,/g, '')));

@@ -33,7 +33,9 @@ import { PARCEL_SERVICES } from './data/parcel-services.js';
 const NOT_VERIFIED = 'not verified 2026-11-24';
 const CENSUS = 'https://geocoding.geo.census.gov/geocoder';
 const NOMINATIM = 'https://nominatim.openstreetmap.org/search';
-const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+// Private.coffee (formerly overpass.kumi.systems) allows any project, commercial ones included. overpass-api.de is not used: its operator asks
+// apps and commercial projects to stay away (https://wiki.openstreetmap.org/wiki/Overpass_API, read 2026-12-27).
+export const OVERPASS = Object.freeze(['https://overpass.private.coffee/api/interpreter']);
 const OSM_LICENSE = 'ODbL 1.0';
 const OSM_ATTRIBUTION = '© OpenStreetMap contributors';
 const TRANSIT_RADIUS_M = 1500;
@@ -602,7 +604,7 @@ export function condoBasis(a) {
  * to services with useCodeScheme 'la-assessor'; other services are classified from the use-type text alone.
  * LA use codes (2026-11-27): the first two characters are the use group: 01 "Single", 02 "Two Units", 03 "Three Units (Any Combination)",
  * 04 "Four Units (Any Combination)", 05 "Five or more apartments" (all multi_family), 07 mobile homes, 08 rooming houses, 09 mobile home parks
- * (these three stay as before). A code ending in V is vacant land unless the record has a recorded building area (869 of 89,184 "010V" records do,
+ * (07 and 08 stay as before; 09 says nothing about one home, so it is unknown). A code ending in V is vacant land unless the record has a recorded building area (869 of 89,184 "010V" records do,
  * unit-numbered airspace condos). Condo detection: see condoBasis.
  * @param {{useCode?:string|null,useType?:string|null,useDescription?:string|null,livingAreaSqft?:number|null,units?:number|null,legalDescription?:string|null,unit?:string|null}} a
  * @param {{codeScheme?:string, hasSqftField?:boolean}} [opts]
@@ -616,6 +618,7 @@ export function classifyPropertyType(a, opts = {}) {
   let kind = 'unknown';
   if (opts.codeScheme === 'la-assessor') {
     if ((/V$/.test(code) && !(sqft > 0)) || /vacant/i.test(type)) kind = 'land';
+    else if (/^09/.test(code)) kind = 'unknown'; // Mobile Home Parks: many homes on rented spaces, not one house
     else if (/^0[0-9]/.test(code) || /resid/i.test(type)) {
       if (units > 4 || /^0[2-5]/.test(code) || /\b(?:two|three|four) units\b|apartment/i.test(type)) kind = 'multi_family';
       else kind = condoBasis(a) ? 'condo' : 'single_family';
@@ -623,6 +626,14 @@ export function classifyPropertyType(a, opts = {}) {
     else if (/^[12]/.test(code) || /commerc|industr|office|store|retail/i.test(type)) kind = 'commercial';
     else if (/^4/.test(code) || /agric|farm|ranch|pasture/i.test(type)) kind = 'land';
     if (kind === 'single_family' && sqft === 0 && opts.hasSqftField) kind = 'land'; // original rule: no building area = land
+  } else if (opts.codeScheme === 'san-diego-assessor') {
+    // NUCLEUS_USE_CD, as listed in the SanGIS parcel metadata. Rural, institutional and mobile-home-park codes do not say "a home here", so they stay unknown.
+    const n = /^\d{3}$/.test(code) ? Number(code) : -1;
+    if ((n >= 110 && n <= 117) || [99, 882, 887].includes(n)) kind = 'single_family';
+    else if (n >= 120 && n <= 163) kind = 'multi_family';
+    else if ((n >= 170 && n <= 174) || n === 180 || n === 182) kind = 'condo';
+    else if ([100, 200, 400, 700, 800, 900].includes(n) || (n >= 190 && n <= 193)) kind = 'land';
+    else if (n >= 209 && n <= 490) kind = 'commercial';
   } else {
     if (/vacant|\bland\b/i.test(type)) kind = 'land';
     else if (/condo/i.test(type)) kind = 'condo';

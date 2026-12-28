@@ -47,11 +47,35 @@ const withoutIntegrity = async (r) => {
 const servedWithoutIntegrity = (r) => new Proxy(r, { get: (t, k) => (k === 'continue' || k === 'fallback' ? () => withoutIntegrity(t) : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
 const noIdentity = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: IDENTITY_UNAVAILABLE });
 
+// "Your spaces" is on by default and asks two public services of its own (city permits for the parcel, HUD rents by ZIP). A suite that does
+// not test it gets "nothing on file" from both; one that does passes { spaces: true } to newContext and answers them itself.
+export function isSpacesRequest(url) {
+  try {
+    const u = new URL(url);
+    return (u.hostname === 'data.lacity.org' && u.pathname.endsWith('/pi9x-tg5x.json') && (u.searchParams.get('$select') ?? '').startsWith('permit_nbr,issue_date,status_desc,adu_changed')) || (u.hostname === 'services.arcgis.com' && u.pathname.includes('/HUD_PDR_Small_Area_Fair_Market_Rents/'));
+  } catch { return false; }
+}
+const spacesNothing = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: r.request().url().includes('data.lacity.org') ? '[]' : '{"features":[]}' });
+
+// The nearest bus or train stop is asked of Caltrans first (core/providers/caltrans-transit-stops.js). Unless a suite passes
+// { stops: true } to newContext and answers it itself, the layer answers with its own error body, so the stop comes from the map
+// fallback that the suite already mocks (nothing is logged: the HTTP status is 200).
+export function isStopsRequest(url) {
+  try {
+    const u = new URL(url);
+    return u.hostname === 'caltrans-gis.dot.ca.gov' && u.pathname.includes('/CA_Transit_Stops/');
+  } catch { return false; }
+}
+const stopsUnavailable = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"error":{"code":503,"message":"transit stops not mocked in this suite"}}' });
+
+/** The visible text of a part of the page without the "Your spaces" card, for suites about the rest of the page (the card has its own suite). */
+export const textBesidesSpaces = async (page, sel = 'main') => (await page.locator(sel).innerText()).replace(await page.evaluate(() => document.getElementById('your-spaces')?.innerText || '\u0000'), '');
+
 export const launchBrowser = async () => {
   const browser = await loadPlaywright()[browserName].launch();
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (opts = {}) => {
-    const { identity = false, realSignIn = false, ...rest } = opts ?? {};
+    const { identity = false, spaces = false, stops = false, realSignIn = false, ...rest } = opts ?? {};
     const ctx = await newContext(rest);
     const suites = []; // the suites' own context and page handlers, oldest first
     const wrap = (target) => {
@@ -61,6 +85,8 @@ export const launchBrowser = async () => {
         return route(match, (r, req) => {
           const url = r.request().url();
           if (!identity && isIdentityRequest(url)) return noIdentity(r);
+          if (!stops && isStopsRequest(url)) return stopsUnavailable(r);
+          if (!spaces && isSpacesRequest(url)) return spacesNothing(r);
           if (!realSignIn && isVendoredSignIn(url)) return handler(asCdn(r), req);
           if (!realSignIn && isSignInPage(r)) return handler(servedWithoutIntegrity(r), req);
           return handler(r, req);
@@ -73,6 +99,7 @@ export const launchBrowser = async () => {
     ctx.newPage = async () => { const page = await newPage(); wrap(page); return page; };
     // a suite that installs no route at all still must not reach the county layer
     if (!identity) await route(isIdentityRequest, noIdentity);
+    if (!stops) await route(isStopsRequest, stopsUnavailable); // nor the transit-stop service
     if (!realSignIn) {
       await route((u) => isVendoredSignIn(u.href), (r) => { const own = suites.findLast((x) => matches(x.match, CDN_SIGNIN)); return own ? own.handler(asCdn(r), r.request()) : r.continue(); });
       await route((u) => /\/host\//.test(u.pathname), (r) => (isSignInPage(r) ? withoutIntegrity(r) : r.fallback()));

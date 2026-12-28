@@ -710,7 +710,8 @@ async function expectedFull(page) {
 const smallBuildingId = (page) => page.locator('#lot-map .lm-legend select.lm-what').first().getAttribute('data-bid');
 const smallBuilding = async (page) => { const hs = await handles(page, 'bld'); const g = {}; for (const h of hs) (g[h.shape] ??= []).push(h); const area = (x) => (Math.max(...x.map((p) => p.x)) - Math.min(...x.map((p) => p.x))) * (Math.max(...x.map((p) => p.y)) - Math.min(...x.map((p) => p.y))); const grp = Object.values(g).reduce((a, x) => (area(x) < area(a) ? x : a)); return { id: grp[0].shape, cx: grp.reduce((t, h) => t + h.sx, 0) / grp.length, cy: grp.reduce((t, h) => t + h.sy, 0) / grp.length }; };
 const legendHas = async (page, re) => assert.match(await page.locator('#lot-map .lm-legend').innerText(), re);
-const earnText = async (page) => { await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); const t = await page.locator('#view-earn').innerText(); await page.click('#back-property'); await page.waitForSelector('#facts'); return t; };
+// the options found for this property; the fixed list of ten ways to earn (#asset-types) always names every kind, so it is left out
+const earnText = async (page) => { await page.click('#next-earn'); await page.waitForSelector('#earn-headline'); const t = (await page.locator('#view-earn').innerText()).replace(await page.locator('#asset-types').innerText(), ''); await page.click('#back-property'); await page.waitForSelector('#facts'); return t; };
 const driveStable = async (page) => { await frames(page); };
 
 await scenario('driveway from the lookup: drawn with its area; dragging a corner updates Driveway and the usable yard; add and remove a corner; it cannot leave the lot', async (page) => {

@@ -112,7 +112,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, col
       const [W, H] = (u.searchParams.get('size') ?? '480,480').split(',').map(Number);
       return route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: png(Math.min(W, 400), Math.min(H, 400)) });
     }
-    if (/(^|\.)(overpass-api\.de|overpass\.kumi\.systems)$/.test(u.hostname)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ elements: [] }) });
+    if (/^overpass\.private\.coffee$/.test(u.hostname)) return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify({ elements: [] }) });
     rec.external.push(url); allExternal.push(url);
     return route.abort('failed');
   });
@@ -137,7 +137,7 @@ const FORBIDDEN = /failed|error|unavailable|not available|not found|warning/i;
 /** Visible page text, minus the collapsed sources disclosure. */
 const ownerText = (page) => page.evaluate(() => {
   const main = document.querySelector('main').cloneNode(true);
-  main.querySelectorAll('details.sources').forEach((d) => d.remove());
+  main.querySelectorAll('details.sources, #your-spaces').forEach((d) => d.remove());
   document.body.append(main); main.style.position = 'absolute'; main.style.left = '-99999px';
   const t = main.innerText; main.remove(); return t;
 });

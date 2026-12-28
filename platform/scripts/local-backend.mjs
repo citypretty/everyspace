@@ -25,6 +25,9 @@ const PLATFORM = path.resolve(HERE, '..');
 const ROOT = path.resolve(PLATFORM, '..');
 const MIGRATIONS = path.join(PLATFORM, 'supabase/migrations');
 const AUTH_STUB = path.join(PLATFORM, 'tests/helpers/auth_stub.sql');
+// --schema live: the parts of the schema that are switched on for real hosts today. Payouts and expenses are; kept dates, guest
+// messages, prices and the AI manager (the later files) are not. Add a file here when its part is switched on.
+const LIVE = [/^20261116/, /^20261124010000_/, /^20261124020000_/, /^20261124030000_/, /^20261124040000_/];
 
 // ------------------------------------------------------------------ options
 export function parseArgs(argv) {
@@ -75,7 +78,7 @@ export async function openDb({ schema = 'full' } = {}) {
     create table local_auth.accounts (id uuid primary key references auth.users (id) on delete cascade, email text not null unique,
       pw_hash text not null, confirmed_at timestamptz, created_at timestamptz not null default now());
     revoke all on schema local_auth from public;`);
-  const files = fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort().filter((f) => schema === 'full' || f.startsWith('20261116'));
+  const files = fs.readdirSync(MIGRATIONS).filter((f) => f.endsWith('.sql')).sort().filter((f) => schema === 'full' || LIVE.some((re) => re.test(f)));
   for (const f of files) {
     try { await db.exec(fs.readFileSync(path.join(MIGRATIONS, f), 'utf8')); } catch (e) { e.message = `${f}: ${e.message}`; throw e; }
   }

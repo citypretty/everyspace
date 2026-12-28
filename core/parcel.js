@@ -110,7 +110,7 @@ export const text = (/** @type {any} */ v) => (typeof v === 'string' && v.trim()
 
 const DIRS = { N: 'N', NORTH: 'N', S: 'S', SOUTH: 'S', E: 'E', EAST: 'E', W: 'W', WEST: 'W' };
 const SUFFIXES = /** @type {Record<string,string>} */ ({ ST: 'ST', STREET: 'ST', AVE: 'AVE', AVENUE: 'AVE', AV: 'AVE', BLVD: 'BLVD', BOULEVARD: 'BLVD',
-  RD: 'RD', ROAD: 'RD', DR: 'DR', DRIVE: 'DR', LN: 'LN', LANE: 'LN', CT: 'CT', COURT: 'CT', PL: 'PL', PLACE: 'PL', WAY: 'WAY', WY: 'WAY',
+  RD: 'RD', ROAD: 'RD', DR: 'DR', DRIVE: 'DR', LN: 'LN', LANE: 'LN', CT: 'CT', COURT: 'CT', PL: 'PL', PLACE: 'PL', WAY: 'WAY',
   TER: 'TER', TERRACE: 'TER', HWY: 'HWY', HIGHWAY: 'HWY', PKWY: 'PKWY', PARKWAY: 'PKWY', CIR: 'CIR', CIRCLE: 'CIR', SQ: 'SQ',
   SQUARE: 'SQ', ALY: 'ALY', ALLEY: 'ALY', TRL: 'TRL', TRAIL: 'TRL', PLZ: 'PLZ', PLAZA: 'PLZ' });
 
@@ -328,7 +328,7 @@ export function parseAddress(address) {
     const c = tail.find((x, i) => !(i === tail.length - 1 && (state || zip)) && !/^\d/.test(x) && !/^[A-Za-z]{2}(\s+\d{5}(-\d{4})?)?$/.test(x));
     if (c) city = c;
   }
-  if (parts.length === 1) { const m = /\b(?:([A-Za-z]{2})\s+)?(\d{5})(?:-\d{4})?\s*$/.exec(parts[0].slice(p?.num.length ?? 0)); if (m && !zip) { zip = m[2]; if (m[1] && (!SUFFIXES[m[1].toUpperCase()] || m[1].toUpperCase() === 'WY') && !DIRS[m[1].toUpperCase()]) state = m[1].toUpperCase(); } }
+  if (parts.length === 1) { const m = /\b(?:([A-Za-z]{2})\s+)?(\d{5})(?:-\d{4})?\s*$/.exec(parts[0].slice(p?.num.length ?? 0)); if (m && !zip) { zip = m[2]; if (m[1] && !SUFFIXES[m[1].toUpperCase()] && !DIRS[m[1].toUpperCase()]) state = m[1].toUpperCase(); } }
   return { houseNumber: p?.num ?? null, direction: p?.dir ?? null, street: p && p.core.length ? [...p.core, p.suffix].filter(Boolean).join(' ') : null, unit, city, state, zip };
 }
 

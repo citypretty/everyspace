@@ -1,8 +1,9 @@
-// core/recheck.js: whether a record found again is a saved place's, and what saving the answer takes away. The records come from the real
+// core/recheck.js: whether a record found again is a saved place's, and that every value saving the answer changes is listed. The records come from the real
 // lookup (estimate/quick-scan.js) over the synthetic parcels of tests/support/apartments-world.mjs. Invented addresses only.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NEAR_M, aboutAfterEdit, recheckPlan, recordIsPlace, sameAddress } from '../recheck.js';
+import { MARKER_FIELDS, NEAR_M, aboutAfterEdit, putRow, recheckPlan, recordIsPlace, rowDiff, sameAddress } from '../recheck.js';
+import { stripUnit } from '../parcel.js';
 import { answerScan, scanProperty } from '../../estimate/quick-scan.js';
 import { apartments, typedAt } from '../../tests/support/apartments-world.mjs';
 
@@ -15,7 +16,7 @@ test('a record is the place\'s only when matched to one parcel within 30 m of wh
   assert.equal(scan.identity.status, 'matched');
   assert.deepEqual(scan.profile.attributes.location.value, HERE);
   assert.equal(NEAR_M, 30);
-  assert.deepEqual(recordIsPlace(saved(HERE), scan), { ok: true, moved: false, reason: null });
+  assert.deepEqual(recordIsPlace(saved(HERE), scan), { ok: true, reason: null });
   const north = (m) => saved({ lat: HERE.lat + m / 111195, lng: HERE.lng });
   assert.equal(recordIsPlace(north(29), scan).ok, true);
   assert.equal(recordIsPlace(north(31), scan).ok, false);
@@ -30,81 +31,157 @@ test('not matched, or no answer: never the place\'s, whatever the position', asy
   assert.equal(recordIsPlace(saved(HERE, { addressChanged: true }), other).ok, false);
 });
 
-test('after a change of address the match answers, and the old position only says whether it is another property', async () => {
+test('after a change of address the match alone answers', async () => {
   const scan = await scanOf('house');
-  assert.deepEqual(recordIsPlace(saved(HERE, { addressChanged: true }), scan), { ok: true, moved: false, reason: null });
-  assert.equal(recordIsPlace(saved({ lat: 34.176, lng: -118.562 }, { addressChanged: true }), scan).moved, true);
+  assert.deepEqual(recordIsPlace(saved(HERE, { addressChanged: true }), scan), { ok: true, reason: null });
+  assert.equal(recordIsPlace(saved({ lat: 34.176, lng: -118.562 }, { addressChanged: true }), scan).ok, true);
   assert.equal(recordIsPlace({ scope: 'whole_unsaid', lat: null, lng: null }, scan).ok, true);
 });
 
-const YARD = { key: 'backyard', label: 'Backyard', lowCents: 249700, highCents: 700100, rulesApplied: false, fromScan: true };
-test('one home, or the whole lot: only the marker is added', () => {
+const YARD = { key: 'backyard', label: 'Backyard', lowCents: 249700, highCents: 700100, rulesApplied: false, rulesCoverage: 'none', fromScan: true };
+const NEW_YARD = { ...YARD, lowCents: 100000, highCents: 200000 };
+const YARD_LINE = 'Backyard: $2,497 to $7,001 a year (local rules not applied), becomes $1,000 to $2,000 a year (local rules not applied)';
+const texts = (p) => p.changes.map((x) => x.text);
+const plan = (about, ideas, found) => recheckPlan({ address: typedAt(), about, ideas }, { ideas: [], source: 'one_home', ...found });
+
+test('at the same address, one home or the whole lot: only the marker is added', () => {
   const about = saved(HERE);
   for (const [scope, homes, source] of [['whole', 1, 'one_home'], ['whole', 8, 'host'], ['unit', null, 'record']]) {
-    const p = recheckPlan({ about, ideas: [YARD] }, { about: { ...about, bedrooms: 9, scope, homes }, ideas: [], source }, false);
-    assert.deepEqual(p, { about: { ...about, scope, homes }, ideas: null, markerOnly: true, lost: [] });
+    const p = plan(about, [YARD], { about: { ...about, bedrooms: 9, scope, homes }, source });
+    assert.deepEqual(p, { after: { address: typedAt(), about: { ...about, scope, homes }, ideas: [YARD] }, changes: [] });
   }
-  assert.equal('addressChanged' in recheckPlan({ about: { ...about, addressChanged: true }, ideas: [] }, { about: { scope: 'whole', homes: 1 }, ideas: [], source: 'one_home' }, false).about, false);
 });
 
-test('one home of several: the lot\'s beds and yard figure are listed as lost, and the idea stays by name', async () => {
+test('12 Elm to 14 Elm, same kind and bedrooms: the other figure is listed, never kept under "nothing changed"', () => {
+  const marked = saved(HERE, { scope: 'whole', homes: 1 }), about = aboutAfterEdit(marked, '12 Elm St, Los Angeles, CA', '14 Elm St, Los Angeles, CA');
+  const p = plan(about, [YARD], { about: marked, ideas: [NEW_YARD] });
+  assert.deepEqual(texts(p), [YARD_LINE]);
+  assert.deepEqual(p.after.ideas, [NEW_YARD]);
+  assert.deepEqual(p.after.about, marked);
+  assert.deepEqual(texts(plan(about, [YARD], { about: marked })), ['Backyard: $2,497 to $7,001 a year (local rules not applied), removed (the idea stays, without a figure)']);
+  assert.deepEqual(plan(about, [YARD], { about: marked, ideas: [YARD] }).changes, [], 'the same values on the new record: nothing to list');
+});
+
+test('condo Unit 1 to Unit 2, same kind and bedrooms: the other figure is listed', () => {
+  const marked = saved(HERE, { type: 'condo', scope: 'unit', homes: null }), about = aboutAfterEdit(marked, '9 Elm St Unit 1, Los Angeles, CA', '9 Elm St Unit 2, Los Angeles, CA');
+  assert.equal(about.addressChanged, true);
+  assert.deepEqual(texts(plan(about, [YARD], { about: marked, ideas: [NEW_YARD], source: 'record' })), [YARD_LINE]);
+});
+
+test('values that were not saved before are listed too: bedrooms, a figure for a named idea, a new idea, a position', () => {
+  const unit = saved(HERE, { type: 'condo', bedrooms: null, scope: 'unit', homes: 8 }), found = { ...unit, bedrooms: 2 };
+  assert.deepEqual(texts(plan(unit, [], { about: found, source: 'typed' })), ['Bedrooms: 2, added']);
+  assert.deepEqual(texts(plan(found, [{ key: 'backyard', label: 'Backyard' }], { about: found, ideas: [NEW_YARD], source: 'typed' })), ['Backyard: no figure, becomes $1,000 to $2,000 a year (local rules not applied)']);
+  assert.deepEqual(texts(plan(found, [], { about: found, ideas: [NEW_YARD], source: 'typed' })), ['Backyard: $1,000 to $2,000 a year (local rules not applied), added as an idea']);
+  assert.deepEqual(texts(plan({ ...found, lat: 34.0601 }, [], { about: found, source: 'typed' })), ['Map position: 34.0601, -118.26, becomes 34.06, -118.26']);
+  assert.deepEqual(texts(plan({ ...found, lat: null, lng: null }, [], { about: found, source: 'typed' })), ['Map position: 34.06, -118.26, added']);
+});
+
+test('one home of several: the lot\'s beds and yard figure are listed, and the idea stays by name', async () => {
   const unit = answerScan(await scanOf('apartments'), 'unit');
   const beds = unit.facts.find((f) => f.key === 'bedrooms')?.value ?? null;
-  const found = { about: { type: 'condo', bedrooms: beds, ...HERE, scope: 'unit', homes: 8 }, ideas: unit.ideas.filter((i) => i.lowCents !== null), source: unit.part.source };
-  const p = recheckPlan({ about: saved(HERE, { bedrooms: 12 }), ideas: [YARD, { key: 'pool', label: 'Pool' }] }, found, false);
-  assert.deepEqual(p.lost, [{ label: 'Kind of home', was: 'House', now: 'Condo' }, { label: 'Bedrooms', was: 12, now: null }, { label: 'Backyard', was: [249700, 700100], now: null }]);
-  assert.deepEqual(p.ideas, [{ key: 'backyard', label: 'Backyard' }, { key: 'pool', label: 'Pool' }]);
-  assert.equal(p.about.bedrooms, null);
+  const p = plan(saved(HERE, { bedrooms: 12 }), [YARD, { key: 'pool', label: 'Pool' }], { about: { type: 'condo', bedrooms: beds, ...HERE, scope: 'unit', homes: 8 }, ideas: unit.ideas.filter((i) => i.lowCents !== null), source: unit.part.source });
+  assert.deepEqual(texts(p), ['Kind of home: House, becomes Condo', 'Bedrooms: 12, removed', 'Backyard: $2,497 to $7,001 a year (local rules not applied), removed (the idea stays, without a figure)']);
+  assert.deepEqual(p.after.ideas, [{ key: 'backyard', label: 'Backyard' }, { key: 'pool', label: 'Pool' }]);
 });
 
-test('another property after a change of address: what the old one had is listed, a changed figure with its new one', () => {
-  const now = { ...YARD, lowCents: 100000, highCents: 200000 };
-  const p = recheckPlan({ about: saved(HERE, { addressChanged: true }), ideas: [YARD] }, { about: saved(HERE, { bedrooms: 2, scope: 'whole', homes: 1 }), ideas: [now], source: 'one_home' }, true);
-  assert.deepEqual(p.lost, [{ label: 'Bedrooms', was: 3, now: 2 }, { label: 'Backyard', was: [249700, 700100], now: [100000, 200000] }]);
-  assert.deepEqual(p.ideas, [now]);
-});
-
-test('another property: a condo that becomes a house is listed, and so are its bedrooms, figures, marker and position', () => {
-  const marked = { type: 'condo', bedrooms: 2, lat: 34.05, lng: -118.25, scope: 'unit', homes: 8 }, to = saved(HERE, { bedrooms: 2, scope: 'whole', homes: 1 });
-  const about = aboutAfterEdit(marked, '400 N Example Ave, Los Angeles, CA 90097', typedAt());
-  const p = recheckPlan({ about, ideas: [] }, { about: to, ideas: [], source: 'one_home' }, true);
-  assert.deepEqual(p.lost, [{ label: 'Kind of home', was: 'Condo', now: 'House' }, { label: 'Your part', was: 'One home', now: 'The whole lot' }, { label: 'Homes on the lot', was: 8, now: 1 },
-    { label: 'Map position', was: 'the previous address', now: 'this address' }]);
-  assert.deepEqual(p.about, to);
-  const ruled = recheckPlan({ about, ideas: [{ ...YARD, rulesApplied: true }] }, { about: to, ideas: [YARD], source: 'one_home' }, true);
-  assert.ok(ruled.lost.some((x) => x.label === 'Backyard, local rules' && x.was === 'applied' && x.now === 'not applied'));
-});
-
-test('a changed address near the old one with another kind or bedrooms is another property; with the same ones only the marker is added', () => {
-  const about = aboutAfterEdit(saved(HERE, { type: 'condo', scope: 'whole', homes: 1 }), '8802 Fixture Way', '8800 Fixture Way');
-  const found = (more) => ({ about: saved(HERE, { scope: 'whole', homes: 1, ...more }), ideas: [], source: 'one_home' });
-  assert.deepEqual(recheckPlan({ about, ideas: [] }, found({}), false).lost, [{ label: 'Kind of home', was: 'Condo', now: 'House' }]);
-  assert.deepEqual(recheckPlan({ about, ideas: [] }, found({ type: 'condo', bedrooms: 5 }), false).lost, [{ label: 'Bedrooms', was: 3, now: 5 }]);
-  assert.deepEqual(recheckPlan({ about, ideas: [YARD] }, found({ type: 'condo' }), false), { about: saved(HERE, { type: 'condo', scope: 'whole', homes: 1 }), ideas: null, markerOnly: true, lost: [] });
-});
-
-test('a marker that would be replaced is listed too, and a count the record does not give is kept', () => {
+test('a part or a count the host already had is listed when it is replaced; a count the record does not give is kept', () => {
   const about = saved(HERE, { scope: 'whole', homes: 8 });
-  assert.deepEqual(recheckPlan({ about, ideas: [] }, { about: { ...about, scope: 'whole', homes: 1 }, ideas: [], source: 'one_home' }, false).lost, [{ label: 'Homes on the lot', was: 8, now: 1 }]);
-  const p = recheckPlan({ about, ideas: [] }, { about: { ...about, homes: null }, ideas: [], source: 'homes_unknown' }, false);
-  assert.deepEqual([p.about, p.lost], [about, []]);
+  assert.deepEqual(texts(plan(about, [], { about: { ...about, homes: 1 } })), ['Homes on the lot: 8, becomes 1']);
+  const same = plan(about, [], { about: { ...about, homes: null }, source: 'homes_unknown' });
+  assert.deepEqual([same.after.about, same.changes], [about, []]);
+  const p = plan({ ...about, scope: 'unit' }, [YARD], { about: { ...about, bedrooms: 12 }, source: 'host' });
+  assert.deepEqual(texts(p), ['Bedrooms: 3, becomes 12', 'Your part: One home, becomes The whole lot', 'Backyard: $2,497 to $7,001 a year (local rules not applied), removed (the idea stays, without a figure)']);
+});
+
+test('local rules, a unit the host names now, and fields this file has no words for are listed as well', () => {
+  const about = { ...saved(HERE), addressChanged: true }, to = saved(HERE, { scope: 'whole', homes: 1 });
+  assert.deepEqual(texts(plan(about, [{ ...YARD, rulesApplied: true, rulesCoverage: 'full' }], { about: to, ideas: [YARD] })), ['Backyard: $2,497 to $7,001 a year (local rules applied), becomes $2,497 to $7,001 a year (local rules not applied)']);
+  assert.deepEqual(texts(plan(about, [YARD], { about: to, ideas: [{ ...YARD, rulesCoverage: 'full' }] })), ['Backyard, local rules on file: none, becomes full']);
+  assert.deepEqual(texts(plan(about, [YARD], { about: to, ideas: [{ ...YARD, lowCents: 249710 }] })), ['Backyard: $2,497.00 to $7,001.00 a year (local rules not applied), becomes $2,497.10 to $7,001.00 a year (local rules not applied)']);
+  assert.deepEqual(texts(plan(about, [], { about: { ...to, stories: 2 } })), ['about, stories: 2, added']);
+  assert.deepEqual(texts(plan(about, [], { address: typedAt('Unit 1'), about: to })), [`Address: ${typedAt()}, becomes ${typedAt('Unit 1')}`]);
+});
+
+/** Every value by its path, worked out here and not by core/recheck.js. */
+const flat = (v, path = '', out = {}) => {
+  if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) flat(x, `${path}/${Array.isArray(v) ? x?.key ?? x?.id ?? k : k}`, out);
+  else if (v !== null && v !== undefined) out[path] = v;
+  return out;
+};
+test('400 made-up places: the fields the write changes are exactly the fields listed', () => {
+  let seed = 20261228;
+  const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const pick = (...xs) => xs[Math.floor(rnd() * xs.length)];
+  const idea = (key) => { const base = { key, label: pick(key, `My ${key}`) }; if (rnd() < 0.3) return base; const low = pick(100000, 249700, 249750), rules = pick([true, 'full'], [false, 'none'], [false, 'no_rule_on_file']);
+    return { ...base, lowCents: low, highCents: low + pick(100000, 450400), rulesApplied: rules[0], rulesCoverage: rules[1], fromScan: true }; };
+  const ideas = () => ['backyard', 'pool', 'garage_storage', 'entire_home--30plus'].filter(() => rnd() < 0.5).map(idea);
+  const home = () => ({ type: pick('house', 'condo', null), bedrooms: pick(null, 0, 2, 3, 12), lat: pick(null, 34.06, 34.0601), lng: pick(null, -118.26, -118.2601) });
+  const spaces = () => ['s1', 's2'].filter(() => rnd() < 0.5).map((id) => ({ id, title: pick('Whole home', 'Yard') }));
+  const photo = () => (rnd() < 0.3 ? { photo: { yardSqft: pick(400, 900), corrected: true } } : {}), listings = () => (rnd() < 0.3 ? { listings: [{ id: 'l1', channel: pick('airbnb', 'vrbo') }] } : {});
+  let quiet = 0, listed = 0;
+  for (let n = 0; n < 400; n++) {
+    const mark = pick(null, null, { scope: 'unit', homes: pick(null, 8) }, { scope: 'whole', homes: pick(1, 8) }, { scope: 'whole_unsaid', homes: 8 });
+    let about = rnd() < 0.1 ? null : { ...home(), ...photo(), ...listings(), ...(rnd() < 0.3 ? { spaces: spaces() } : {}), ...mark };
+    if (about?.scope && rnd() < 0.5) about = aboutAfterEdit(about, '12 Elm St, Los Angeles, CA', '14 Elm St, Los Angeles, CA');
+    const before = { address: '14 Elm St', about, ideas: ideas() }, scope = pick('unit', 'whole');
+    const found = { address: pick('14 Elm St', '14 Elm St', '14 Elm St Unit 2'), about: { ...(rnd() < 0.4 && about ? { type: about.type, bedrooms: about.bedrooms, lat: about.lat, lng: about.lng } : home()), scope, homes: pick(null, 1, 8) },
+      ideas: rnd() < 0.3 ? before.ideas.filter((x) => x.fromScan) : ideas().filter((x) => x.fromScan), source: pick('host', 'typed', 'record', 'one_home') };
+    const input = JSON.stringify([before, found]), p = recheckPlan(before, found);
+    assert.equal(JSON.stringify([before, found]), input, 'the saved row is not touched by working out the plan');
+    // the write itself, into stores that hold another place too, read back as the page would
+    const other = { about: { p2: home() }, ideas: { p2: [idea('pool')] } }, stores = { about: { ...other.about, ...(about ? { p1: about } : {}) }, ideas: { ...other.ideas, ...(before.ideas.length ? { p1: before.ideas } : {}) } };
+    const wrote = JSON.parse(JSON.stringify(putRow(stores, 'p1', p.after)));
+    assert.deepEqual([wrote.about.p2, wrote.ideas.p2], [other.about.p2, other.ideas.p2]);
+    const row = { address: p.after.address, about: wrote.about.p1 ?? null, ideas: wrote.ideas.p1 ?? [] };
+    assert.deepEqual(flat(row), flat(p.after), 'what is stored is exactly `after`');
+    const a = flat(before), b = flat(row), had = about?.was?.about ?? about, said = ['unit', 'whole'].includes(had?.scope);
+    const changed = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => a[k] !== b[k] && !MARKER_FIELDS.includes(k.split('/')[2]));
+    if (said) for (const k of ['scope', 'homes']) if ((had[k] ?? null) !== (row.about?.[k] ?? null)) changed.push(`/about/${k}`);
+    const paths = p.changes.flatMap((x) => x.paths.map((q) => `/${q.join('/')}`));
+    assert.deepEqual([...paths].sort(), changed.sort(), input);
+    assert.equal(rowDiff(before, row).length, paths.length);
+    for (const x of p.changes) { assert.ok(x.text.trim() && !/undefined|NaN|\[object|null/.test(x.text), x.text); const m = /^[^:]+: (.*), becomes (.*)$/.exec(x.text); if (m) assert.notEqual(m[1], m[2], x.text); }
+    if (about?.addressChanged) for (const i of row.ideas) assert.ok(!i.lowCents || found.ideas.some((f) => f.key === i.key && f.lowCents === i.lowCents && f.highCents === i.highCents), 'no figure of the earlier address is left');
+    if (paths.length) listed++; else quiet++;
+  }
+  assert.ok(quiet > 20 && listed > 200, `both kinds are met (${quiet} with nothing to list, ${listed} with a list)`);
 });
 
 test('the same address written another way is the same address; another ZIP, unit, number or street is not', () => {
   const a = '100 North Sample Way, Los Angeles, CA';
-  for (const b of ['100 N Sample Wy, Los Angeles, CA', `${a} 90097`, `${a} 90097-0001`, '100 n. sample way,  los angeles, ca 90097']) assert.ok(sameAddress(a, b) && sameAddress(b, a), b);
+  for (const b of ['100 N Sample Way, Los Angeles, CA', `${a} 90097`, `${a} 90097-0001`, '100 n. sample way,  los angeles, ca 90097']) assert.ok(sameAddress(a, b) && sameAddress(b, a), b);
   assert.ok(sameAddress(`${a} 90097`, `${a} 90097-0001`));
   assert.ok(sameAddress('5 Sample Street, Los Angeles', '5 Sample St, Los Angeles') && sameAddress('5 Sample Avenue', '5 Sample Ave') && sameAddress('5 Sample Ave Unit 4', '5 Sample Avenue #4'));
-  for (const b of [`${a} 90098`, '102 N Sample Way, Los Angeles, CA', '100 S Sample Way, Los Angeles, CA', '100 N Sample St, Los Angeles, CA', '100 N Sample Way Unit 2, Los Angeles, CA', '']) assert.equal(sameAddress(`${a} 90097`, b), false, b);
+  for (const b of [`${a} 90098`, '100 N Sample Wy, Los Angeles, CA 90097', '102 N Sample Way, Los Angeles, CA', '100 S Sample Way, Los Angeles, CA', '100 N Sample St, Los Angeles, CA', '100 N Sample Way Unit 2, Los Angeles, CA', '']) assert.equal(sameAddress(`${a} 90097`, b), false, b);
 });
 
 test('an edited address: no marker, nothing is touched; a marker comes off for another address and is back at the earlier one', () => {
   const A = '400 N Example Ave, Los Angeles, CA 90097', B = typedAt(), plain = saved(HERE), marked = saved(HERE, { scope: 'whole', homes: 1 });
   assert.equal(aboutAfterEdit(plain, A, B), plain);
   assert.equal(aboutAfterEdit(null, A, B), null);
-  assert.equal(aboutAfterEdit(marked, A, '400 North Example Avenue, Los Angeles, CA 90097-0001'), marked);
+  assert.deepEqual(aboutAfterEdit(marked, A, '400 North Example Avenue, Los Angeles, CA 90097-0001'), marked);
   const off = aboutAfterEdit(marked, A, B);
   assert.deepEqual(off, { ...plain, addressChanged: true, was: { address: A, about: marked } });
   assert.deepEqual(aboutAfterEdit(off, B, '1 Other St'), off);
-  assert.deepEqual(aboutAfterEdit(off, '1 Other St', '400 N Example Avenue, Los Angeles, CA'), marked);
+  assert.deepEqual(aboutAfterEdit(off, '1 Other St', '400 N Example Avenue, Los Angeles, CA 90097'), marked);
+  assert.deepEqual(aboutAfterEdit(off, '1 Other St', '400 N Example Avenue, Los Angeles, CA'), { ...marked, at: A });
+});
+
+test('a ZIP left out and another one typed later is another address; the earlier one is the same place again', () => {
+  const at = (zip) => `12 Elm St, Los Angeles, CA${zip ? ` ${zip}` : ''}`, marked = saved(HERE, { scope: 'whole', homes: 1 });
+  const blank = aboutAfterEdit(marked, at('90001'), at(''));
+  assert.deepEqual(blank, { ...marked, at: at('90001') }, 'the marker stays, with the ZIP it was for');
+  const other = aboutAfterEdit(blank, at(''), at('90099'));
+  assert.deepEqual(other, { ...saved(HERE), addressChanged: true, was: { address: at('90001'), about: marked } });
+  assert.deepEqual(aboutAfterEdit(blank, at(''), at('90001')), marked);
+  assert.deepEqual(aboutAfterEdit(other, at('90099'), at('90001')), marked);
+  const again = aboutAfterEdit(other, at('90099'), at(''));
+  assert.deepEqual(again, blank);
+  assert.equal(aboutAfterEdit(again, at(''), at('90099')).addressChanged, true);
+  assert.equal(aboutAfterEdit(plan(blank, [], { about: marked }).after.about, at(''), at('90099')).addressChanged, true, 'also after a check in between');
+});
+
+test('"WY" is a state, not a street type: the unit before a city is still read', () => {
+  assert.equal(stripUnit('100 Broadway Unit 2 Cheyenne WY 82001').unit, '2');
 });

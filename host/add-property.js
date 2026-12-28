@@ -486,17 +486,15 @@ export function mountAddProperty(root, deps) {
       h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-again', onclick: () => runScan() }, 'Retry'), cancelButton()));
     focusOn(head); say(text);
   }
-  /** What saving would remove or replace is listed first, and goes only when the host says so. */
+  /** Every saved value that saving would add, replace or remove is listed first (core/recheck.js), and none is written until the host says so. */
   function confirmRecheck() {
-    const lost = deps.recheck.lost(collect());
-    if (!lost.length) { saveRecheck(); return; }
-    const text = (v) => (Array.isArray(v) ? `${dollars(v[0])} to ${dollars(v[1])} a year` : String(v));
-    const swaps = lost.some((x) => x.now !== null), title = swaps ? 'This will change' : 'This will be removed';
-    const head = heading(title);
-    show(whereLine(), head, h('p', { class: 'ap-muted' }, `${swaps ? 'These were saved with this place, and the record says otherwise now or does not say.' : 'These were saved with this place and are not known to be true of the part that is yours.'} Your spaces, sites and bookings stay as they are.`),
-      h('ul', { 'data-ap': 'recheck-lost' }, lost.map((x) => h('li', {}, `${clean(x.label, 80)}: ${text(x.was)}${x.now !== null ? `, becomes ${text(x.now)}` : Array.isArray(x.was) ? ' (the idea stays, without a figure)' : ''}`))),
-      h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-remove', onclick: () => saveRecheck() }, swaps ? 'Change and save' : 'Remove and save'), cancelButton()));
-    focusOn(head); say(`${title}. Nothing is changed yet.`);
+    const changes = deps.recheck.changes(collect());
+    if (!changes.length) { saveRecheck(); return; }
+    const head = heading('This will change');
+    show(whereLine(), head, h('p', { class: 'ap-muted' }, 'This is what was saved with this place and what this check would save instead. Your spaces, sites and bookings stay as they are.'),
+      h('ul', { 'data-ap': 'recheck-changes' }, changes.map((x) => h('li', {}, clean(x.text, 600)))),
+      h('div', { class: 'ap-actions ap-actions-start' }, h('button', { type: 'button', class: 'ap-btn ap-primary', 'data-ap': 'recheck-confirm', onclick: () => saveRecheck() }, 'Change and save'), cancelButton()));
+    focusOn(head); say('This will change. Nothing is changed yet.');
   }
   async function saveRecheck() {
     if (S.busy) return;

@@ -2084,7 +2084,7 @@ function mountAdd(root, { pending = null, onCancel = null, recheck = null } = {}
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
     prefill: pending ? { address: pending.address, tickedIdeaKeys: pending.keys ?? [], residence: pending.residence ?? null, parcel: pending.parcel ?? null, scope: pending.scope ?? null, unit: pending.unit ?? null, feas: pending.feas ?? null, ...handedAssumptions(m, pending) } : recheck ? { address: fullAddress(recheck) } : null,
-    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), lost: (result) => recheckPlanFor(recheck.id, result).lost } : null,
+    recheck: recheck ? { check: (scan) => m.recheck.recordIsPlace(readAbout()[recheck.id], scan), changes: (result) => { const { changes } = recheckPlanFor(recheck, result); recheck.listed = JSON.stringify(changes); return changes; } } : null,
     connectAfter: window.EVERYSPACE_FLAGS?.connectAfter !== false, // test seam: false brings back "Already renting it somewhere?" in the panel
     onDone: (result) => (recheck ? saveRecheck(recheck, result) : saveProperty(result, pending)),
     ...(onCancel ? { onCancel } : {}),
@@ -2111,7 +2111,7 @@ function addDialog(pending = null) {
   });
 }
 // A saved place looked up again, at the host's tap: the scan a new place gets, and only if the record leaves it open, one question.
-// What was saved stays as it is until that is answered, and what the answer would remove is listed first (core/recheck.js).
+// What was saved stays as it is until that is answered, and everything the answer would change is listed first (core/recheck.js).
 function partDialog(place, title = 'Which part is yours?') {
   const tapped = { ...place, kept: keptWith(place.id) }; // as it is at the tap: the answer is for this, and is saved only if it is still so
   openDialog(`<div class="dh"><h2>${esc(title)}</h2></div><div class="db"><div data-add-panel><p class="muted small" role="status" style="margin:0">Loading…</p></div></div>`);
@@ -2123,10 +2123,24 @@ function partDialog(place, title = 'Which part is yours?') {
     ADD.dialog = { root, handle: mountAdd(root, { recheck: tapped, onCancel: closeDialog }) };
   });
 }
+const ideasOf = (placeId) => { const x = readIdeas()[placeId]; return Array.isArray(x) ? x : []; };
 const keptWith = (placeId) => JSON.stringify([readAbout()[placeId] ?? null, readIdeas()[placeId] ?? []]);
-function recheckPlanFor(placeId, result) {
-  const about = readAbout()[placeId] ?? null, { moved } = ADD.mods.recheck.recordIsPlace(about, { identity: { status: 'matched' }, profile: { attributes: { location: { value: result.about } } } });
-  return { ...ADD.mods.recheck.recheckPlan({ about, ideas: readIdeas()[placeId] ?? [] }, { about: aboutToKeep(result.about), ideas: scanIdeas(result), source: result.source }, moved), moved };
+/** The row the check would save and what differs from the saved one. The address is the host's own text: only a unit they picked or typed just now
+ *  goes into it, or two units of one building would look the same. @param row {id, address} */
+function recheckPlanFor(row, result) {
+  const named = result.unit && row.address ? ADD.mods.scan.addressWithUnit(row.address, result.unit) : row.address;
+  return ADD.mods.recheck.recheckPlan({ address: row.address, about: readAbout()[row.id] ?? null, ideas: ideasOf(row.id) },
+    { address: named === row.address ? row.address : clean(named, 200), about: aboutToKeep(result.about), ideas: scanIdeas(result), source: result.source });
+}
+/** Both of this browser's stores with this place's row in them, or neither. */
+function storeRow(placeId, row) {
+  const keys = [ABOUT_KEY, IDEAS_KEY], next = ADD.mods.recheck.putRow({ about: readAbout(), ideas: readIdeas() }, placeId, row);
+  let old = null;
+  try { old = keys.map((k) => localStorage.getItem(k)); localStorage.setItem(ABOUT_KEY, JSON.stringify(next.about)); localStorage.setItem(IDEAS_KEY, JSON.stringify(next.ideas)); }
+  catch {
+    try { old?.forEach((v, i) => (v === null ? localStorage.removeItem(keys[i]) : localStorage.setItem(keys[i], v))); } catch { /* storage off: nothing was written */ }
+    throw new Error('This browser did not keep the answer. Nothing was changed.');
+  }
 }
 async function saveRecheck(tapped, result) {
   const placeId = tapped.id, stored = async (query) => { try { return must(await query); } catch (e) { if (isAuthError(e)) { await endSession(); throw new Error(SESSION_ENDED); } throw e; } };
@@ -2134,22 +2148,21 @@ async function saveRecheck(tapped, result) {
   const row = await stored(sb.from('properties').select('id, address, city, state, postal_code').eq('id', placeId).maybeSingle());
   const place = S.properties.find((p) => p.id === placeId); if (!row || !place) throw new Error('That place is no longer here.');
   if (['address', 'city', 'state', 'postal_code'].some((k) => (row[k] ?? null) !== (tapped[k] ?? null)) || keptWith(placeId) !== tapped.kept) return placeChanged(placeId);
-  const plan = recheckPlanFor(placeId, result);
-  // The saved address is the host's own text. Only a unit they picked or typed just now goes into it, or two units of one building would look the same.
-  const named = result.unit && row.address ? ADD.mods.scan.addressWithUnit(row.address, result.unit) : row.address, renamed = named !== row.address;
-  if (renamed) {
-    const hit = await stored(sb.from('properties').update({ address: clean(named, 200) }).eq('id', placeId).eq('address', row.address).select('id'));
-    if (!hit?.length) return placeChanged(placeId);
-    place.address = clean(named, 200);
+  const before = { about: readAbout()[placeId] ?? null, ideas: ideasOf(placeId) }, { after, changes } = recheckPlanFor(row, result);
+  if (JSON.stringify(changes) !== tapped.listed) return placeChanged(placeId); // only what was listed is ever written
+  storeRow(placeId, after);
+  const wrote = keptWith(placeId), undo = () => { if (keptWith(placeId) === wrote) storeRow(placeId, before); };
+  if (after.address !== row.address) {
+    let hit;
+    try { hit = await stored(sb.from('properties').update({ address: after.address }).eq('id', placeId).eq('address', row.address).select('id')); }
+    catch (e) { undo(); throw e; }
+    if (!hit?.length) { undo(); return placeChanged(placeId); }
+    place.address = after.address;
   }
-  // With only the marker to add, what was saved is theirs as it is. This lookup does not have what they said when the place was added
-  // (whether they live there, what they corrected on the photo), so its figures never take the place of the saved ones.
-  try { const o = readAbout(); if (plan.about) o[placeId] = plan.about; localStorage.setItem(ABOUT_KEY, JSON.stringify(o)); } catch { /* private window: not kept */ }
-  if (plan.ideas) saveIdeas(placeId, plan.ideas);
   if (dlg().open) closeDialog();
   redrawPlace(place);
-  toast(plan.about?.scope === 'whole' && plan.about.homes >= 2 ? 'Saved: the whole lot is yours.' : plan.markerOnly ? (plan.lost.length || renamed ? 'Checked and saved.' : 'Checked — nothing changed')
-    : plan.about.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.' : 'Checked and saved for the new address.', false, true);
+  toast(!changes.length ? 'Checked — nothing changed' : after.about?.scope === 'unit' ? 'Saved: one home is yours. Only what is known about that home is used.'
+    : after.about?.homes >= 2 ? 'Saved: the whole lot is yours.' : 'Checked and saved.', false, true);
 }
 /** Not the place that was checked any more: nothing of the answer is used, and the page shows the place as it is now. */
 async function placeChanged(placeId) {

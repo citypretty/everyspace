@@ -15,7 +15,7 @@ const silent = (init) => new Promise((_r, rej) => init.signal.addEventListener('
 // ---- one map request -------------------------------------------------------------------------------------------------
 /** Answers in turn; the last one repeats. */
 const turns = (...answers) => { const calls = []; const f = async (u, init) => { calls.push(decodeURIComponent(String(u))); return answers[Math.min(calls.length, answers.length) - 1](init); }; f.calls = calls; return f; };
-const ask = (f, o = {}) => overpassCapped(PT, { want: ['pools'], serverSeconds: 12 }, { fetch: f, now: NOW }, { endpoints: EP, retryMs: 5, ...o });
+const ask = (f, o = {}, want = ['pools']) => overpassCapped(PT, { want, serverSeconds: 12 }, { fetch: f, now: NOW }, { endpoints: EP, retryMs: 5, ...o });
 const EMPTY = () => json({ elements: [] }), BUSY = () => json('busy', 504);
 
 test('the pool question is small: the lot only, no buildings or stops, and it reserves little on the server', async () => {
@@ -49,6 +49,24 @@ test('no answer: the second try is a request of its own through the page\'s shar
   assert.equal((await ask(sessionFetch(f), { attemptMs: 40, capMs: 2000 })).ok, true); assert.equal(f.calls.length, 2);
   const never = turns(silent), t = Date.now();
   assert.equal((await ask(sessionFetch(never), { attemptMs: 40, capMs: 150 })).ok, false); assert.equal(never.calls.length, 2); assert.ok(Date.now() - t < 1000);
+});
+
+test('a runtime error is not kept by the page\'s shared fetch: the second try reaches the network, also when the answer is a large partial one', async () => {
+  const error = { remark: 'runtime error: Query timed out in "query" at line 1 after 12 seconds.' };
+  for (const elements of [[], Array.from({ length: 3000 }, (_, id) => ({ type: 'node', id, lat: 34, lon: -118 }))]) {
+    const f = turns(() => json({ elements, ...error }), EMPTY);
+    assert.equal((await ask(sessionFetch(f))).ok, true); assert.equal(f.calls.length, 2);
+  }
+});
+
+test('another lookup is told 429 during the pause before the second try: the server is left alone', async () => {
+  const f = async (u) => { const stops = decodeURIComponent(String(u)).includes('bus_stop'); f.calls.push(stops ? 'stops' : 'pool'); return json('', stops ? 429 : 504); };
+  f.calls = [];
+  const pool = ask(f, { retryMs: 60 });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal((await ask(f, { retryMs: 60 }, ['stops'])).ok, false);
+  assert.equal((await pool).ok, false);
+  assert.deepEqual(f.calls, ['pool', 'stops']);
 });
 
 // ---- the page's path -------------------------------------------------------------------------------------------------

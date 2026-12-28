@@ -184,6 +184,7 @@ const S = {
   open: new Set(), focusId: null, error: '', limiter: { lastAt: null }, keepStatus: false,
   page: 'property', // which of the two views is showing: 'property' | 'earn' (the same document; the History API links them)
   unit: null, wholeBuilding: false, ownerType: null, roofType: null, unitAsk: null, parcelApn: null, afterBack: null, // condo and building owners: the unit, "I own the whole building", what the owner says they own, the roof type, the open unit question
+  poolNote: null, // what a pool found late changed on the earnings view (old and new totals), until dismissed
   dirty: false, discardOk: false, // dirty = the owner has typed a correction this session; discardOk = they were warned that searching again drops it
   feasAssume: {}, demand: null, demandFor: null, // feasibility switch: the owner's own planning assumptions; demand evidence (listed-prices switch) and the place it was read for
 };
@@ -509,16 +510,39 @@ function follow(run, pending) {
       if (v?.profile) S.base = v.profile;
       if (v?.attrs) Object.assign(S.extra, v.attrs);
       if (v?.geometry) S.geometry = v.geometry;
-      for (const k of p.keys ?? []) S.loading.delete(k);
+      const waited = (p.keys ?? []).filter((k) => S.loading.delete(k)).length;
       left.delete(p);
-      recompute(); S.keepStatus = S.page === 'property';
-      renderAll();
+      if (v || waited) { // nothing arrived and no line was waiting for it: the page stays as it is
+        const before = p.late && v?.attrs?.pool_present?.value === true && S.page === 'earn' ? earnShown() : null;
+        recompute(); S.keepStatus = S.page === 'property';
+        renderAll();
+        if (before) notePool(before);
+      }
       nextStage();
     });
   }
 }
 
+/** The totals on the earnings view as the host reads them, and the options behind them; null while it shows none (the "which part is yours?" question). */
+function earnShown() {
+  const totals = [['earn-feasible-net', 'Realistic net'], ['earn-feasible-net-other', 'Realistic net if you do not live here'], ['earn-headline', feasibleOn() ? 'Upper estimate' : 'Total'], ['earn-headline-other', `${feasibleOn() ? 'Upper estimate' : 'Total'} if you do not live here`]]
+    .map(([id, label]) => ({ id, label, text: document.getElementById(id)?.textContent.trim() })).filter((t) => t.text);
+  return totals.length ? { totals, options: S.view.opps.map((o) => o.id).join(' ') } : null;
+}
+/** A pool found on the map after the host moved on to the earnings view: say what it changed, in that view, until dismissed. */
+function notePool(before) {
+  const after = earnShown();
+  if (!after || (after.options === before.options && JSON.stringify(after.totals) === JSON.stringify(before.totals))) return;
+  const ids = [...new Set([...before.totals, ...after.totals].map((t) => t.id))];
+  S.poolNote = ids.map((id) => { const b = before.totals.find((t) => t.id === id), a = after.totals.find((t) => t.id === id); return { label: (a ?? b).label, was: b?.text ?? 'not shown', now: a?.text ?? 'not shown' }; }).filter((t) => t.was !== t.now);
+  $('#late-pool', els.earn).innerHTML = poolNoteHtml();
+}
+const poolNoteHtml = () => (S.poolNote ? `<div class="callout ok"><p><strong>Pool found on the map (OpenStreetMap) — estimate updated.</strong></p>
+    ${S.poolNote.length ? `<ul class="plain small">${S.poolNote.map((t) => `<li>${esc(t.label)}: was ${esc(t.was)}; changed to <strong>${esc(t.now)}</strong></li>`).join('')}</ul>` : '<p class="small">The totals did not change.</p>'}
+    <button class="btn sm" id="late-pool-dismiss" type="button" data-act="dismiss-pool">Dismiss</button></div>` : '');
+
 function resetSession() {
+  S.poolNote = null;
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
@@ -1652,6 +1676,7 @@ function earnHtml(view) {
   const address = S.profile.attributes.address;
   const street = hasValue(address) ? String(address.value).split(',')[0] : S.address;
   return `<div class="earn-page">
+    <div id="late-pool" role="status">${poolNoteHtml()}</div>
     <p>${BACK_LINK}</p>
     <div class="earn-title"><h1 id="h-earn" tabindex="-1">What your property could earn</h1>
       ${street ? `<p class="muted">${esc(street)}</p>` : ''}</div>
@@ -2095,6 +2120,7 @@ document.addEventListener('click', (ev) => {
     S.nextParcel = S.handParcel ?? null; S.nextAddress = a; S.nextScope = S.handScope ?? null; S.nextUnit = S.handUnit ?? null;
     els.input.value = a; els.form.requestSubmit(); return;
   }
+  if (act === 'dismiss-pool') { S.poolNote = null; $('#late-pool', els.earn).innerHTML = ''; $('#h-earn', els.earn)?.focus({ preventScroll: true }); return; }
   if (act === 'back-property') {
     ev.preventDefault();
     if (history.state && history.state.v === 'earn') history.back(); else showProperty(true);

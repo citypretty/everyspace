@@ -85,18 +85,23 @@ export function within(promise, ms, fallback = null) {
   });
 }
 
-/** True when a response body is JSON with a top-level ArcGIS `error` object (the layers answer errors with HTTP 200). @param {ArrayBuffer} buf */
-function arcgisError(buf) {
+/**
+ * True when an HTTP 200 body is really an error: JSON with a top-level ArcGIS `error` object, or an Overpass answer whose `remark` is a
+ * "runtime error" (the same words core/parcel.js overpassNear refuses). @param {ArrayBuffer} buf
+ */
+function errorBody(buf) {
   try {
-    if (!buf || buf.byteLength > 65536) return false; // error bodies are small; a large body is data
+    if (!buf) return false;
+    // a large body is data, but Overpass can stop part-way through one: its remark is then the last thing in the answer
+    if (buf.byteLength > 65536) return /"remark"\s*:\s*"[^"]*runtime error/i.test(new TextDecoder().decode(buf.slice(-4096)));
     const j = JSON.parse(new TextDecoder().decode(buf));
-    return Boolean(j && typeof j === 'object' && !Array.isArray(j) && j.error && typeof j.error === 'object');
+    return Boolean(j && typeof j === 'object' && !Array.isArray(j) && ((j.error && typeof j.error === 'object') || /runtime error/i.test(String(j.remark ?? ''))));
   } catch { return false; }
 }
 
 /**
  * A fetch that shares one network request between every caller asking for the same thing (same method, URL and body)
- * for the rest of the page session, in memory only. A failed or non-OK answer, or an ArcGIS error body, is forgotten so a later try asks again.
+ * for the rest of the page session, in memory only. A failed or non-OK answer, or an error in a 200 body (errorBody), is forgotten so a later try asks again.
  * Each caller keeps its own abort signal (its own timeout); the shared request itself stops after `hardMs`, or after the
  * `maxMs` its first caller asks for when that is longer (the slow photo service), or after exactly `exactMs` (a request that
  * will be tried again: the first try must be over, or the second would only join it).
@@ -119,8 +124,8 @@ export function sessionFetch(base, { hardMs = 15000 } = {}) {
         .then(async (res) => ({ ok: Boolean(res?.ok), status: res?.status ?? 0, body: await res.arrayBuffer(), headers: res.headers ? [...res.headers] : [] }))
         .finally(() => clearTimeout(t));
       cache.set(key, p);
-      // never kept: a failed answer, nor an HTTP 200 whose JSON body is an ArcGIS error object (review #12)
-      p.then((r) => { if (!r.ok || arcgisError(r.body)) cache.delete(key); }, () => cache.delete(key));
+      // never kept: a failed answer, nor an HTTP 200 whose body is an ArcGIS error object (review #12) or an Overpass runtime error
+      p.then((r) => { if (!r.ok || errorBody(r.body)) cache.delete(key); }, () => cache.delete(key));
     }
     const sig = init.signal;
     return new Promise((resolve, reject) => {
@@ -236,7 +241,8 @@ export function overpassCapped(point, opts, deps, { capMs = EXTRAS_CAP_MS, attem
       if (++failed < endpoints.length) { launch(); return; }
       if (!busy || retried) { finish(r); return; }
       retried = true; failed = endpoints.length - 1; next = endpoints.length - 1;
-      timer = setTimeout(launch, retryMs);
+      // another lookup may have been told "too many requests" during the pause: then the server is left alone
+      timer = setTimeout(() => (rest.get(endpoints[next]) > nowMs() ? finish(r) : launch()), retryMs);
     };
     const launch = () => {
       if (settled || next >= endpoints.length) return;

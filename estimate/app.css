@@ -385,6 +385,10 @@ main.wrap:has(> #view-earn:not([hidden])) {
 }
 .earn-page { display: grid; gap: 14px; padding-bottom: 36px; }
 .earn-title h1 { text-wrap: balance; }
+/* A pool found late: stays in sight wherever the host has scrolled to, under the page's own bar. */
+#late-pool { position: sticky; top: 72px; z-index: 5; }
+#late-pool:empty { position: absolute; }
+#late-pool .btn { margin-top: 8px; }
 .earn-title p { margin-top: 6px; }
 .earn-overview { padding: 0; }
 .earn-total {

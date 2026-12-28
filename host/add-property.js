@@ -291,7 +291,7 @@ export function mountAddProperty(root, deps) {
     } },
       h('h2', { 'data-ap': 'heading' }, h('label', { for: `${id}-address` }, 'Where is it?')),
       h('p', { class: 'ap-muted', id: `${id}-address-help` }, 'Type the address and pick it from the list.'),
-      h('p', { class: 'ap-muted', 'data-ap': 'sent' }, 'Scanning sends the address to Los Angeles County’s public map services (or to OpenStreetMap’s search). The property’s map location goes to OpenStreetMap and, in California, to Caltrans’ public transit-stop service, to check for a pool and transit stops.'),
+      h('p', { class: 'ap-muted', 'data-ap': 'sent' }, 'Scanning sends the address to Los Angeles County’s public map services (or to OpenStreetMap’s search). The property’s map location goes to OpenStreetMap and, in California, to Caltrans’ public transit-stop service, to check for a pool and transit stops. For a home in the City of Los Angeles, its parcel number goes to the city’s public building-permit records (LADBS, CC BY 4.0) to check for a pool.'),
       h('div', { class: 'ap-entry' },
         h('div', { class: 'suggest-wrap' }, input),
         h('button', { type: 'submit', class: 'ap-btn ap-primary', 'data-ap': 'scan' }, 'Scan my property')),

@@ -6,7 +6,8 @@
 // layer, LARIAC building outlines), assembled by core/property-profile.js. Only when that path cannot answer does the
 // older path in core/parcel.js run (OpenStreetMap Nominatim, then the county parcel service).
 // The optional extras (pool, transit stop) prefer official sources: the stop from Caltrans' California Transit Stops
-// layer, the pool from the LA County Assessor use code where it shows one. OpenStreetMap's Overpass service (often slow or
+// layer, the pool from the LA County Assessor use code where it shows one, else (City of Los Angeles) from a finished pool permit. A pool
+// shown by any one of them is a pool; one that shows none never overrules another that does. OpenStreetMap's Overpass service (often slow or
 // answering 504) is asked only for what those cannot answer: the pool in a small request of its own, stops in another, each tried
 // again once, and on the older path also building outlines. After EXTRAS_CAP_MS the page says "Could not check" and stops
 // waiting; a pool answer that comes later (up to MAP_MAX_MS) still fills in. Nothing is stored outside memory.
@@ -31,6 +32,7 @@ import { setAttribute, applyOwnerCorrection, createProfile } from '../core/profi
 import { sourced, unavailable, NOT_CHECKED } from '../core/provenance.js';
 import { yardAreaSqft, distanceM, pointInPolygon } from '../core/geometry.js';
 import { nearestStateStop, SOURCE_NAME as STOPS_NAME, URL_ as STOPS_URL, TIMEOUT_MS as STOPS_TIMEOUT_MS } from '../core/providers/caltrans-transit-stops.js';
+import { poolFromPermits } from '../core/providers/la-city-pool-permits.js';
 import { unitRequest } from './unit-adapter.js';
 import { withIdentity, withRulesJurisdiction } from '../core/identity-profile.js';
 
@@ -283,8 +285,16 @@ export function poolFromRecord(profile, now) {
   const at = profile?.attributes ?? {};
   const code = String(at.use_code?.value ?? '');
   if (at.jurisdiction?.value?.countyFips !== '06037' || at.property_type?.value !== 'single_family' || !/^01.[13]$/.test(code)) return null;
-  return sourced(true, { tag: 'estimated', source: 'LA County Assessor use code', confidence: 0.8, retrievedAt: at.use_code.retrievedAt ?? now,
+  const roll = /^assessor roll (\d{4})$/.exec(String(at.use_code.method ?? ''))?.[1];
+  return sourced(true, { tag: 'estimated', source: `LA County Assessor use code${roll ? `, ${roll}` : ''}`, confidence: 0.8, retrievedAt: at.use_code.retrievedAt ?? now,
     method: `assessor use code ${code}: a home with a pool`, note: 'From the county record, which can be out of date; change it if it is wrong.' });
+}
+
+/** City of Los Angeles homes only (the assessor's tax-rate city): a pool from the city's permits. {ok:false} when it was not or could not be asked. */
+async function askPermits(profile, ctx) {
+  const at = profile?.attributes ?? {}, jur = at.jurisdiction?.value;
+  if (jur?.countyFips !== '06037' || jur.city !== 'Los Angeles' || !['single_family', 'multi_family'].includes(at.property_type?.value)) return { ok: false };
+  return poolFromPermits({ apn: at.parcel_id?.value }, { fetch: ctx.fetch, now: ctx.now, timeoutMs: ctx.timeoutMs ?? REQUEST_TIMEOUT_MS });
 }
 
 /**
@@ -301,9 +311,14 @@ function mapExtras({ point, state, record = null, recordsP, askPool, ctx }) {
   const mapStopP = stopP.then((stop) => (stop.ok || left() < 500 ? null : overpassCapped(point, { want: ['stops'], serverSeconds: Math.ceil(left() / 1000) }, deps, { capMs: left() })));
   // {pool} once it is known: a value, or null when the map answered and shows none; {} when it could not be checked
   const poolAnswer = (async () => {
-    const [{ profile, boundary }, osm] = await Promise.all([recordsP, poolP]);
+    const { profile, boundary } = await recordsP;
     const onRecord = poolFromRecord(profile, ctx.now);
-    return onRecord ? { pool: onRecord } : osm?.ok ? { pool: await poolFromMap(osm, point, boundary, deps) } : {};
+    if (onRecord) return { pool: onRecord };
+    // a permit that shows a pool settles it without waiting for the map; no permit, or no answer, leaves the question to the map
+    const permit = await askPermits(profile, ctx);
+    if (permit.ok && permit.pool) return { pool: permit.pool };
+    const osm = await poolP;
+    return osm?.ok ? { pool: await poolFromMap(osm, point, boundary, deps) } : {};
   })();
   const settledRecord = recordsP.then(({ profile }) => poolFromRecord(profile, ctx.now));
   const shown = (async () => {
@@ -522,7 +537,7 @@ async function runNationwide(typed, ctx, env) {
   const buildingsDone = within(buildingsP.then(asProfile), ctx.buildingsMs ?? BUILDINGS_MAX_MS, null);
   const lotDone = within(finalP.then(asProfile), ctx.lotMs ?? LOT_MAX_MS, null).then((v) => { if (!v) stopAll.abort(); return v; });
   const photoDone = photoPart(within(finalP, ctx.lotMs ?? LOT_MAX_MS, null), build, asProfile, ctx).then((v) => { stopAll.abort(); return v; });
-  const recordsP = within(finalP, ctx.lotMs ?? LOT_MAX_MS, null).then((pj) => ({ profile: pj ? countyProfile(pj, ctx.now) : profile, boundary: pj?.details?.parcel_boundary ?? null }));
+  const recordsP = within(finalP, ctx.lotMs ?? LOT_MAX_MS, null).then((pj) => ({ profile: asProfile(pj)?.profile ?? profile, boundary: pj?.details?.parcel_boundary ?? null }));
   const extras = extrasParts(mapExtras({ point, state: first.details?.county?.state ?? profile.attributes.jurisdiction?.value?.state, recordsP, ctx, askPool: () => askPoolOf(point, 60, ctx) }));
   return {
     kind: 'ok', profile, summary: `used ${NATIONAL_SOURCE}`,

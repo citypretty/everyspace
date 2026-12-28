@@ -180,7 +180,7 @@ export function fieldsFromParcel(a, boundary, ctx) {
     f.units = sourced(describedUnits(a), meta(CONFIDENCE.assessor, { method: `UseDescription "${describedAs(a)}" (Units1..5 empty)`, note: `The assessor's use description says "${text(a.UseDescription)}"; the unit columns are empty.` }));
   } else f.units = none('assessor records no unit count (Units1..5 empty or 0)');
   const useCode = text(a.UseCode);
-  f.use_code = useCode ? sourced(useCode, meta(CONFIDENCE.assessor, { note: [text(a.UseType), text(a.UseDescription)].filter(Boolean).join(' / ') || undefined })) : none('the layer returned no use code');
+  f.use_code = useCode ? sourced(useCode, meta(CONFIDENCE.assessor, { ...(/^\d{4}$/.test(String(a.Roll_Year ?? '')) ? { method: `assessor roll ${a.Roll_Year}` } : {}), note: [text(a.UseType), text(a.UseDescription)].filter(Boolean).join(' / ') || undefined })) : none('the layer returned no use code');
   const kind = cls.kind;
   f.property_type = kind === 'unknown'
     ? none(useCode || text(a.UseType) ? 'the use type did not match a known class' : 'the layer returned no use type')

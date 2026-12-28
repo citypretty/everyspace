@@ -34,7 +34,9 @@ export const IDENTITY_UNAVAILABLE = JSON.stringify({ error: { code: 503, message
 export function isSpacesRequest(url) {
   try {
     const u = new URL(url);
-    return (u.hostname === 'data.lacity.org' && u.pathname.endsWith('/pi9x-tg5x.json') && (u.searchParams.get('$select') ?? '').startsWith('permit_nbr,issue_date,status_desc,adu_changed')) || (u.hostname === 'services.arcgis.com' && u.pathname.includes('/HUD_PDR_Small_Area_Fair_Market_Rents/'));
+    return (u.hostname === 'data.lacity.org' && u.pathname.endsWith('/pi9x-tg5x.json') && (u.searchParams.get('$select') ?? '').startsWith('permit_nbr,issue_date,status_desc,adu_changed')) ||
+      (u.hostname === 'data.lacity.org' && (u.searchParams.get('$select') ?? '') === 'permit_nbr,issue_date,status_desc,permit_type,permit_sub_type,work_desc') || // pool permits
+      (u.hostname === 'services.arcgis.com' && u.pathname.includes('/HUD_PDR_Small_Area_Fair_Market_Rents/'));
   } catch { return false; }
 }
 const spacesNothing = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: r.request().url().includes('data.lacity.org') ? '[]' : '{"features":[]}' });

@@ -226,6 +226,45 @@ test('building costs only where their source covers the place', () => {
   assert.match(add(run('house'), 'adu').cost.note, /permit-declared values \(often lower than real cost\)/);
 });
 
+test('a parking space to add: off the alley or beside the house, priced from the nearest public garages, never in a total', () => {
+  const pad = (r) => r.additions.find((a) => a.id === 'parking');
+  const r = run('house'), p = pad(r), near = parkingRate(R.house.attributes.location.value);
+  assert.equal(p.label, '2 parking spaces');
+  assert.equal(p.monthly, near.monthly * 2);
+  assert.deepEqual(p.sources, near.sources);
+  assert.match(p.detail, new RegExp(`off the alley, if none park there today\\. The nearest public garages charge \\$${near.low} to \\$${near.high} a month per car`));
+  assert.deepEqual([p.cost, p.payback, p.allowed, p.tag], [null, null, 'check', 'inferred']);
+  for (const k of Object.keys(R)) assert.ok(!run(k).withAdditions.ids.includes('parking'), k);
+  // no alley: beside the house, one car, and only while nothing says that strip is in use
+  const side = pad(run('noRecord', { ...HOME, driveway: false }));
+  assert.match(side.detail, /Room for 1 car beside the house.*curb cut/);
+  assert.equal(side.monthly, parkingRate(R.noRecord.attributes.location.value)?.monthly ?? null);
+  assert.equal(pad(run('noRecord', { ...HOME, driveway: true })), undefined);
+  assert.equal(pad(run('noRecord', { ...HOME, driveway: false, garage: true })), undefined);
+  assert.equal(pad(run('triplex')), undefined, 'the strip may lead to the homes behind');
+  // away from every listed garage: the space is still named, with no price
+  const far = pad(run('house', HOME, { location: { value: { lat: 30.27, lng: -97.74 }, tag: 'measured' } }));
+  assert.deepEqual([far.monthly, far.sources], [null, []]);
+  assert.doesNotMatch(far.detail, /\$/);
+});
+
+test('a parking space to add lies on the lot, clear of every building', () => {
+  let seen = 0;
+  for (const k of Object.keys(R)) {
+    const g = R[k].geometry, n = lotLayout(g)?.newParking;
+    for (const poly of [n?.side?.polygon, n?.rear?.polygon].filter(Boolean)) {
+      seen++;
+      const q = poly.coordinates[0], c = centroid(poly);
+      for (const s of q) { // a hair inside each corner: the grid is half a metre
+        const pt = { lng: c.lng + (s[0] - c.lng) * 0.8, lat: c.lat + (s[1] - c.lat) * 0.8 };
+        assert.ok(pointInPolygon(pt, g.parcel), k);
+        for (const b of g.buildings) assert.equal(pointInPolygon(pt, b.polygon), false, k);
+      }
+    }
+  }
+  assert.ok(seen >= 3);
+});
+
 test('every new home says to check with the city', () => {
   for (const k of Object.keys(R)) for (const a of run(k).additions) if (['adu', 'jadu', 'garage_home'].includes(a.id)) assert.equal(a.allowed, 'check');
 });

@@ -232,7 +232,7 @@ export function buildSpaces(input) {
   chosen.unconfirmed = spaces.some((s) => s.tag && chosen.picks[s.id]);
 
   // ---- what to add
-  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0 });
+  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, park, newParking: newParking(lay, { spots, garage, multi, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
     facts: { permitsFailed: Boolean(city?.permitsFailed), units, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: !condo && !pool && ans.pool === null && at.pool_present?.note === NOT_CHECKED, condo, land, multi },
@@ -267,6 +267,19 @@ export function pickBest(spaces, wanted = {}) {
   go(0, 0, {});
   const pick = Object.values(best.picks);
   return { total: Math.max(0, best.total), low: pick.reduce((t, u) => t + (u.low ?? u.monthly), 0), high: pick.reduce((t, u) => t + (u.high ?? u.monthly), 0), picks: best.picks };
+}
+
+/**
+ * Where a parking space could be added: along the rear lot line off a mapped alley, else beside the house when no driveway is on file and
+ * no garage or second home could need that strip. Null when the outlines show no room.
+ * @param {any} lay @param {{spots:number, garage:any, multi:boolean, alley:boolean}} now
+ * @returns {null|{from:'alley'|'street', cars:number, polygon:any}}
+ */
+export function newParking(lay, now) {
+  const P = lay?.newParking;
+  if (now.alley && P?.rear) return { from: 'alley', cars: P.rear.cars, polygon: P.rear.polygon };
+  if (P?.side && !now.multi && now.spots === 0 && (!now.garage || (now.garage.detached && now.alley))) return { from: 'street', cars: 1, polygon: P.side.polygon };
+  return null;
 }
 
 /** @param {any} c */
@@ -308,6 +321,12 @@ function addOptions(c) {
     add({ id: 'bedroom', tag: c.bedTag, group: 'backyard', label: 'Add a bedroom', detail: 'About 200 sq ft at the back of the house', allowed: 'check', where: null, sqft: 200, monthly: gain === null ? null : Math.max(0, gain), cost: cost('bedroom', 200), sources: then?.sources ? [...then.sources, ...(c.liveHere ? [RENT_RULES.room] : [])] : [] });
   }
   if (c.yard >= 300) add({ id: 'shed', group: 'backyard', label: 'Storage shed', detail: `${SHED_SQFT} sq ft`, allowed: 'check', where: null, sqft: SHED_SQFT, monthly: c.storage?.monthly ?? null, cost: cost('shed', SHED_SQFT), sources: c.storage?.sources ?? [] });
+  if (c.newParking) {
+    // no paving cost is on file, so there is no payback and it stays out of the total; one group with the other uses of the open ground
+    const { from, cars, polygon } = c.newParking, p = times(c.park, cars), $ = (/** @type {number} */ n) => `$${n.toLocaleString('en-US')}`;
+    const near = c.park ? `. The nearest public garages charge ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car` : '';
+    add({ id: 'parking', tag: 'inferred', group: 'backyard', label: cars > 1 ? `${cars} parking spaces` : 'Parking space', detail: `${from === 'alley' ? `Room for ${cars} car${cars > 1 ? 's' : ''} off the alley, if none park there today` : 'Room for 1 car beside the house, if none parks there today. May need a curb cut'}${near}`, allowed: 'check', where: polygon, sqft: null, monthly: p?.monthly ?? null, cost: null, sources: p?.sources ?? [] });
+  }
   if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'Cost is for the fence only', allowed: 'check', where: null, sqft: null, monthly: null, cost: cost('rv_pad', 0), sources: [] });
   if (c.spots > 0) add({ id: 'ev', group: 'driveway', label: 'Driveway EV charger', detail: 'Before labor and permits', allowed: 'yes', where: null, sqft: null, monthly: null, cost: cost('ev_charger', 0), sources: [] });
   const rank = (/** @type {any} */ a) => (a.payback ? a.payback.high : a.monthly > 0 ? 500 : 1000);

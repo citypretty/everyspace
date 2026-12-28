@@ -69,6 +69,17 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'recorded-house.png') });
 });
+await scenario('what to add: a parking space with its price, its limits and why it is not in the total', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  const card = '[data-add="parking"]';
+  assert.match(await text(page, card), /2 parking spaces inferred \+\$310 \/month Room for 2 cars off the alley, if none park there today\. The nearest public garages charge \$130 to \$185 a month per car Cost not known Check with the city first Not in the total: not counted together with "Backyard home \(ADU\)"/);
+  assert.match(await text(page, '#ys-add-note'), /not a promise of what yours will earn/);
+  assert.match(await text(page, '#ys-with'), /\$8,723 a month/);
+  await page.locator('[data-ys-src="a-parking"] summary').click();
+  assert.equal(await page.locator('[data-ys-src="a-parking"] li a').count(), 3);
+  if (SHOTS) await page.locator('.ys-add').screenshot({ path: path.join(SHOTS, 'what-to-add.png') });
+});
 await scenario('one tap changes the answer and keeps the focus', async (page) => {
   await open(page, FX.house.address);
   await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));

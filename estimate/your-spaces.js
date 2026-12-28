@@ -90,11 +90,12 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   }
   const years = (p) => (p.low === p.high ? `about ${p.low.toFixed(1)} years` : p.high < 1 ? 'under a year' : `${p.low < 10 ? p.low.toFixed(1) : Math.round(p.low)} to ${p.high < 10 ? p.high.toFixed(1) : Math.round(p.high)} years`);
   function addHtml(a, r) {
-    const inBest = r.withAdditions.ids.includes(a.id);
+    const counted = (x) => r.withAdditions.ids.includes(x.id), rival = r.additions.find((x) => x.group === a.group && counted(x));
+    const why = counted(a) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not known';
     return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)} +${usd(a.addedMonthly)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${NO_PRICE}</span>`}</div>
       <p class="small muted">${esc(a.detail)}</p>
-      <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not available here yet'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
-      ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${inBest ? '<p class="small muted">In the total with additions</p>' : ''}
+      <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not known'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
+      ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
       ${sourceHtml(`a-${a.id}`, [...a.sources, ...(a.cost?.sources ?? [])])}</article>`;
   }
 
@@ -116,9 +117,11 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     }
     const adu = r.additions.find((a) => a.id === 'adu');
     if (adu?.where) parts.push(area('adu', adu.where, 'is-new', 'Add a home', adu.addedMonthly ? `+${usd(adu.addedMonthly)}` : ''));
+    const pad = adu?.where ? null : r.additions.find((a) => a.id === 'parking' && a.where); // one new thing on the map: the two can overlap
+    if (pad) parts.push(area('parking', pad.where, 'is-new', 'Add parking', pad.addedMonthly ? `+${usd(pad.addedMonthly)}` : ''));
     const label = `Your lot from above: ${r.spaces.filter((s) => s.where.length).map((s) => s.label.toLowerCase()).join(', ')}`;
     return `<div><div class="ys-map" style="aspect-ratio:${W}/${H}"><div class="ys-photo"></div><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}"><path class="ys-lot" d="${path(g.parcel)}"/>${shapes.join('')}${parts.join('')}</svg></div>
-      <p class="tiny muted" style="margin-top:4px">${esc(NAIP_BACKDROP.credit)}${adu?.where ? '. Dashed: room for a new home' : ''}</p></div>`;
+      <p class="tiny muted" style="margin-top:4px">${esc(NAIP_BACKDROP.credit)}${adu?.where ? '. Dashed: room for a new home' : pad ? '. Dashed: room for parking' : ''}</p></div>`;
   }
 
   // The photo is kept across redraws: first the small picture the lookup already has, then the lot map's own photo, copied from the page once
@@ -187,7 +190,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}
       ${F.permitsFailed ? '<p class="small muted" id="ys-permits" style="margin-top:10px">Could not check permits. <button type="button" class="ys-chip" id="ys-permits-retry" data-ys="permits:1">Try again</button></p>' : ''}
       ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}.</p>` : ''}
-        <p class="small muted">Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;
+        <p class="small muted" id="ys-add-note">Each amount is based on published prices for that kind of space, not a promise of what yours will earn. Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;
     placePhoto(profile);
     mount.hidden = false;
     if (focus) document.getElementById(focus)?.focus({ preventScroll: true });

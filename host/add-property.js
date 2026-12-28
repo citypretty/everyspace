@@ -340,6 +340,7 @@ export function mountAddProperty(root, deps) {
     S.result = null;
     // The unit the owner picked (or "whole building"): kept so the saved address names the unit, not only the building.
     S.unit = extra.unit ? clean(extra.unit, 20) : null;
+    S.wholeSaid = extra.ownerType === 'building' || extra.ownerType === 'house';
 
     const list = h('ol', { class: 'ap-stages', 'data-ap': 'stages' });
     const stages = []; // {key, label, done, row, textEl, stateEl, placeholder}
@@ -473,6 +474,20 @@ export function mountAddProperty(root, deps) {
     say('Which one is yours?');
   }
 
+  /** Several homes on the lot and nothing says which part is the host's: everything below is the whole lot's, and one press answers it. */
+  function lotAsk(lot) {
+    const typed = clean(lot.typed, 20), listed = (Array.isArray(lot.listed) ? lot.listed : []).map((u) => clean(u, 20)).filter(Boolean);
+    const homes = Number(lot.homes) || 0;
+    const asTyped = typed && !listed.length; // the record names no units, so the one typed is the one meant by "One unit"
+    return h('div', { class: 'ap-part', role: 'group', 'data-ap': 'lot', 'aria-labelledby': `${id}-lot-h` },
+      h('p', { class: 'ap-warn ap-warn-amber', id: `${id}-lot-h` }, h('strong', {}, `${clean(lot.label, 120)}.`)),
+      typed ? h('p', { class: 'ap-muted' }, `You typed Unit ${typed}. ${listed.length ? `The county record lists Unit ${listed.join(', ')} here` : 'The county record does not list the units here'}, so these figures are still for the whole lot.`) : null,
+      h('p', { class: 'ap-muted' }, `The county record shows ${homes} homes on this parcel. Do you own or control the whole property, or one unit?`),
+      h('div', { class: 'ap-actions ap-actions-start' },
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'lot-whole', onclick: () => runScan({ ownerType: lot.whole === 'house' ? 'house' : 'building' }) }, 'The whole property'),
+        h('button', { type: 'button', class: 'ap-btn', 'data-ap': 'lot-unit', onclick: () => runScan({ ownerType: 'condo', ...(asTyped ? { unit: typed } : {}) }) }, asTyped ? `One unit (Unit ${typed}, as you typed)` : 'One unit')));
+  }
+
   // ---------------------------------------------------------------- moments 2c and 3: what we found, and where it is rented
   function readLinks() {
     const out = [], seen = new Set();
@@ -532,19 +547,21 @@ export function mountAddProperty(root, deps) {
     }
     street = street || S.typed;
     // One home in a building: the street must carry the unit, or two units at one address would be saved as the same place.
-    const unit = S.unit || unitIn(S.typed);
+    const unit = S.unit || (S.wholeSaid ? null : unitIn(S.typed));
     if (unit && !new RegExp(`(?:\\bunit|#|\\bapt\\.?|\\bsuite)\\s*${unit.replace(/[^a-z0-9]/gi, '')}\\b`, 'i').test(street)) street = `${street} Unit ${unit}`;
     // What the scan learned about the home itself (kind, bedrooms, where it is), so the page can compare it with similar listings.
     const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+    // While which part is theirs is unsaid, what the scan says is the whole lot's: none of it is saved as this host's.
+    const unsaid = Boolean(S.result?.lot);
     const beds = S.result ? (Array.isArray(S.result.facts) ? S.result.facts : []).find((f) => f?.key === 'bedrooms')?.value : null;
     const at = S.result?.profile?.attributes?.location?.value;
-    const about = S.result ? { type: typeof S.result.type === 'string' ? S.result.type : null, bedrooms: num(beds), lat: num(at?.lat), lng: num(at?.lng) } : null;
+    const about = S.result ? { type: !unsaid && typeof S.result.type === 'string' ? S.result.type : null, bedrooms: unsaid ? null : num(beds), lat: num(at?.lat), lng: num(at?.lng) } : null;
     return {
       place: { address: street || null, city: city || null, state: state || null, zip: zip || null, title: street },
       about,
       spaces, links,
       // only figures the scan worked out here; each keeps whether local rules were applied to it, so the assistant can say so
-      ideas: S.ideas.filter((i) => i.lowCents !== null && i.highCents !== null && (!i.net || i.net.status === 'estimated'))
+      ideas: S.ideas.filter((i) => !unsaid && i.lowCents !== null && i.highCents !== null && (!i.net || i.net.status === 'estimated'))
         .map((i) => ({ key: i.key, label: i.label, lowCents: i.lowCents, highCents: i.highCents, rulesApplied: i.rulesApplied === true,
           rulesCoverage: i.rulesApplied === true ? 'full' : i.uncheckedReason === 'no_rule_on_file' ? 'no_rule_on_file' : 'none' })),
       scanned: Boolean(S.result),
@@ -630,7 +647,8 @@ export function mountAddProperty(root, deps) {
     }
 
     const tiles = new Map(), ideas = new Map();
-    const factsList = h('ul', { class: 'ap-facts', 'data-ap': 'facts', 'aria-label': 'About your property', hidden: true });
+    const lot = S.result?.lot ?? null;
+    const factsList = h('ul', { class: 'ap-facts', 'data-ap': 'facts', 'aria-label': lot ? 'About the whole lot' : 'About your property', hidden: true });
     const groups = h('div', { class: 'ap-idea-groups' });
     const easyList = h('div', { class: 'ap-ideas' });
     const easySection = h('section', { class: 'ap-part', 'data-ap': 'easy', 'aria-labelledby': `${id}-easy-h` },
@@ -744,7 +762,7 @@ export function mountAddProperty(root, deps) {
         else if (el) writeText(el, text);
         else row.detail.insertBefore(h('span', { class: cls }, text), atStart ? row.detail.firstChild : null);
       };
-      line('ap-idea-why', idea.why, true);
+      line('ap-idea-why', S.result?.lot ? '' : idea.why, true); // "your home is …" is not true of a whole lot not yet said to be theirs
       line('ap-idea-range', rangeText(idea), false);
       line('ap-idea-feas', feasText(idea), false);
       row.extra.dataset.status = idea.net?.status ?? '';
@@ -833,7 +851,7 @@ export function mountAddProperty(root, deps) {
     const photoSlot = canShowPhoto ? h('div', { 'data-ap': 'photo', hidden: true }) : null;
     const idText = identityText(S.identity, found);
     const idLine = idText ? h('p', { class: 'ap-muted', 'data-ap': 'identity', 'data-identity': S.identity?.status ?? '' }, idText) : null;
-    const parts = [whereLine(), head, idLine, found ? factsList : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
+    const parts = [whereLine(), head, idLine, lot ? lotAsk(lot) : null, found ? factsList : null, photoSlot, found && typeof deps.summarizeScanProfile === 'function' ? incomeBox : null];
 
     if (!found) {
       const field = (name, label, attrs) => {

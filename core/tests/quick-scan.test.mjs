@@ -531,3 +531,30 @@ test('opted in with the (fictional) table: listed prices are used', async () => 
   const r = await scanListed(SFR, { fetch: world('sfr'), now: NOW });
   assert.equal(r.income.pricesSourced, true);
 });
+
+// Which part is yours (core/handoff-summary.js lotScope, the estimator's rule): a typed unit on a lot with several homes
+const TYPED_BLDG = '8800 Fixture Way Unit 2, Los Angeles, CA 90097';
+/** the apartment fixtures, with the assessor record naming `unit` as its own */
+const listing = (unit) => { const base = world('building'); return async (u, i) => { const r = await base(u, i); return new Response((await r.text()).replace(/("UseCode"\s*:)/g, `"SitusUnit":"${unit}",$1`), { status: r.status }); }; };
+
+test('which part: "Unit 2" on a lot with several homes whose record lists no unit 2 is not an answer: whole-lot figures, said so', async () => {
+  const r = await scanListed(TYPED_BLDG, { fetch: world('building'), now: NOW });
+  assert.equal(r.ok, true); assert.equal(r.type, 'building', 'not read as one unit');
+  assert.equal(r.lot.label, 'For the whole lot \u2014 tell us which part is yours to narrow it');
+  assert.ok(r.lot.homes >= 2); assert.equal(r.lot.typed, '2'); assert.deepEqual(r.lot.listed, []); assert.equal(r.lot.whole, 'building');
+  // the host's answer closes the question, either way
+  const unit = await scanListed(TYPED_BLDG, { fetch: world('building'), now: NOW, ownerType: 'condo', unit: '2' });
+  assert.equal(unit.type, 'condo'); assert.equal(unit.lot, undefined);
+  const whole = await scanListed(TYPED_BLDG, { fetch: world('building'), now: NOW, ownerType: 'building' });
+  assert.equal(whole.type, 'building'); assert.equal(whole.lot, undefined);
+});
+
+test('which part: a typed unit the record lists is the answer', async () => {
+  const r = await scanListed(TYPED_BLDG, { fetch: listing('2'), now: NOW });
+  assert.equal(r.type, 'condo'); assert.equal(r.lot, undefined);
+});
+
+test('which part: a real condo with its unit typed is unchanged', async () => {
+  const r = await scanListed('7700 Sample Ct Apt 18, Los Angeles, CA 90098', { fetch: world('condo'), now: NOW });
+  assert.equal(r.type, 'condo'); assert.equal(r.lot, undefined);
+});

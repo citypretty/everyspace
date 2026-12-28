@@ -195,11 +195,16 @@ const FAKE_SCAN = (mapResult) => {
   const EVIL = [idea('pool', '<b>Pool</b><img src=x onerror=window.__x=2>', true, 400000, 1250000), idea('backyard', 'Backyard', true, 249700, 700100), idea('parking_spot', 'Driveway parking', true, 60000, 180000)];
   window.EVERYSPACE_FLAGS = { ...(window.EVERYSPACE_FLAGS ?? {}), connectAfter: false, scanProperty: async (address, opts = {}) => {
     X.calls.push({ address, picked: opts.picked ?? null, unit: opts.unit ?? null });
+    X.owner = [...(X.owner ?? []), opts.ownerType ?? null];
     opts.onProgress?.({ key: 'address', label: 'Finding the address', done: false });
     if (X.gate) await X.gate;
     opts.onProgress?.({ key: 'address', label: 'Finding the address', done: true });
     if (/nowhere/i.test(address)) return { ok: false, needsUnit: null, address, parts: split(address), type: null, facts: [], ideas: [] };
     if (mapResult) return { ...mapResult, address, parts: split(address) };
+    // as estimate/quick-scan.js answers for "Unit 2" typed on a triplex whose record lists (410) or does not list (400) that unit
+    if (/example ave/i.test(address)) return { ok: true, needsUnit: null, address, parts: split(address), type: /410/.test(address) || opts.ownerType === 'condo' ? 'condo' : 'building',
+      facts: [{ ...fact('bedrooms', 'Bedrooms', '4'), value: 4 }], ideas: [{ ...idea('private_room', 'Private room', true, 434400, 1218000), why: 'The records show 4 bedrooms.' }],
+      ...(/410/.test(address) || opts.ownerType ? {} : { lot: { label: 'For the whole lot \u2014 tell us which part is yours to narrow it', homes: 3, typed: '2', listed: [], whole: 'building' } }) };
     const evil = address.includes('<');
     return { ok: true, needsUnit: null, address, parts: split(address), type: 'house',
       facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
@@ -974,6 +979,51 @@ try {
     await page.locator('#guide [data-act=guidedismiss]').click();
     check(await page.locator('#guide').count() === 0, '"Not now" closes the guide');
     await context.close();
+  }
+
+  // ---------------------------------------------------------------- which part is yours: a unit typed on a lot with several homes
+  {
+    const open1 = async (address) => {
+      const b = new Backend(empty()); const o = await open(b);
+      await o.page.goto(PAGE); await o.page.waitForSelector('.tabs'); await goPlaces(o.page);
+      await o.page.fill('[data-add-slot] input[name=address]', address);
+      await o.page.click('.ap [data-ap=scan]'); await found(o.page);
+      return { ...o, b };
+    };
+    const added = async (page, b) => { await page.click('.ap [data-ap=add]'); await toastText(page);
+      const id = b.db.properties[0].id;
+      return page.evaluate((i) => ({ ideas: JSON.parse(localStorage.getItem('everyspace.ideas') ?? '{}')[i] ?? [], about: JSON.parse(localStorage.getItem('everyspace.about') ?? '{}')[i] ?? null }), id); };
+    const TRIPLEX = '400 N Example Ave Unit 2, Los Angeles, CA 90027';
+    const lot = (page) => page.locator('.ap [data-ap=lot]');
+    {
+      const { context, page, b } = await open1(TRIPLEX);
+      const said = await lot(page).count() ? await lot(page).innerText() : '';
+      check(/For the whole lot \u2014 tell us which part is yours/.test(said) && /You typed Unit 2\./.test(said), `"Unit 2" the record does not list: whole-lot figures, labelled, question open (${said})`);
+      check(await page.locator('.ap .ap-idea-why').count() === 0 && await page.locator('.ap [data-ap=facts]').getAttribute('aria-label') === 'About the whole lot', 'nothing about the lot is called the host\u2019s own');
+      await page.locator('.ap [data-idea=private_room]').check();
+      const kept = await added(page, b);
+      check(kept.ideas.length === 0 && kept.about === null, `added while unsaid: no whole-lot figure or fact is saved (${JSON.stringify(kept)})`);
+      await context.close();
+    }
+    {
+      const { context, page, b } = await open1(TRIPLEX);
+      await page.click('.ap [data-ap=lot-unit]'); await found(page);
+      check(await lot(page).count() === 0 && (await scans(page)).at(-1).unit === '2' && (await page.evaluate(() => window.__scan.owner.at(-1))) === 'condo', '"One unit" scans that unit and closes the question');
+      const kept = await added(page, b);
+      check(kept.ideas.length === 1 && posts(b, 'properties')[0].address === '400 N Example Ave Unit 2', `then its figures are kept (${JSON.stringify(kept.ideas)})`);
+      await context.close();
+    }
+    {
+      const { context, page } = await open1(TRIPLEX);
+      await page.click('.ap [data-ap=lot-whole]'); await found(page);
+      check(await lot(page).count() === 0 && (await page.evaluate(() => window.__scan.owner.at(-1))) === 'building', '"The whole property" closes the question too');
+      await context.close();
+    }
+    {
+      const { context, page } = await open1('410 N Example Ave Unit 2, Los Angeles, CA 90027');
+      check(await lot(page).count() === 0 && await page.locator('.ap .ap-idea-why').count() === 1, 'a typed unit the record lists is the answer: no question');
+      await context.close();
+    }
   }
 
   check(errors.length === 0, `zero console errors and unhandled rejections${errors.length ? ': ' + errors.join(' | ') : ''}`);

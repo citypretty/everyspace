@@ -39,6 +39,17 @@ export function isSpacesRequest(url) {
 }
 const spacesNothing = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: r.request().url().includes('data.lacity.org') ? '[]' : '{"features":[]}' });
 
+// The nearest bus or train stop is asked of Caltrans first (core/providers/caltrans-transit-stops.js). Unless a suite passes
+// { stops: true } to newContext and answers it itself, the layer answers with its own error body, so the stop comes from the map
+// fallback that the suite already mocks (nothing is logged: the HTTP status is 200).
+export function isStopsRequest(url) {
+  try {
+    const u = new URL(url);
+    return u.hostname === 'caltrans-gis.dot.ca.gov' && u.pathname.includes('/CA_Transit_Stops/');
+  } catch { return false; }
+}
+const stopsUnavailable = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"error":{"code":503,"message":"transit stops not mocked in this suite"}}' });
+
 /** The visible text of a part of the page without the "Your spaces" card, for suites about the rest of the page (the card has its own suite). */
 export const textBesidesSpaces = async (page, sel = 'main') => (await page.locator(sel).innerText()).replace(await page.evaluate(() => document.getElementById('your-spaces')?.innerText || '\u0000'), '');
 
@@ -54,8 +65,12 @@ export const launchBrowser = async () => {
   const browser = await loadPlaywright()[browserName].launch();
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (opts = {}) => {
-    const { identity = false, spaces = false, ...rest } = opts ?? {};
+    const { identity = false, spaces = false, stops = false, ...rest } = opts ?? {};
     const ctx = await newContext(rest);
+    if (!stops) {
+      wrapRoutes(ctx, isStopsRequest, stopsUnavailable);
+      await ctx.route(isStopsRequest, stopsUnavailable); // a suite that installs no route at all still must not reach the service
+    }
     if (!spaces) wrapRoutes(ctx, isSpacesRequest, spacesNothing);
     if (identity) return ctx;
     const route = ctx.route.bind(ctx);

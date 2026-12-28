@@ -78,7 +78,7 @@ let passed = 0;
 const allExternal = [];
 const timings = [];
 async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, reducedMotion = 'no-preference', holdOutlines = false } = {}) {
-  const ctx = await browser.newContext({ viewport, reducedMotion });
+  const ctx = await browser.newContext({ viewport, reducedMotion, stops: true }); // this suite makes the stop request hang itself
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   let releaseOutlines;

@@ -99,7 +99,7 @@ await scenario('Host Console link and attribution', async (page) => {
   assert.deepEqual(await page.locator('header.top nav a').evaluateAll((els) => els.map((a) => [a.textContent.trim(), a.getAttribute('href'), a.getAttribute('aria-current')])), [['Estimate', '#address', 'page'], ['Host Console', 'host/', null]]);
   assert.equal(await page.getByRole('link', { name: 'Manage your spaces' }).getAttribute('href'), 'host/');
   assert.equal(await page.getByRole('link', { name: 'See the earlier demo' }).count(), 0);
-  assert.match(await page.locator('#attribution').innerText(), /Property data: Los Angeles County public GIS services\. Map data © OpenStreetMap contributors \(ODbL\)\./);
+  assert.match(await page.locator('#attribution').innerText(), /Property data: Los Angeles County public GIS services\. Bus and train stops: Caltrans, California Transit Stops\. Map data © OpenStreetMap contributors \(ODbL\)\./);
 });
 
 await scenario('submit goes to the estimator: lookup runs once, profile shows, address leaves the URL', async (page, rec) => {

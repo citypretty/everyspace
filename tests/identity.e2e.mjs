@@ -295,7 +295,7 @@ await scenario('Census: a hostile answer can read neither the sign-in nor the ad
   await page.goto(at(EX, '', '&secret=1'));
   await page.evaluate(() => localStorage.setItem('token', 'x'));
   await page.waitForSelector('#not-found');
-  const [seen] = await page.evaluate(() => window.__said);
+  const [seen] = (await page.evaluate(() => window.__said)).map((s) => JSON.parse(s));
   assert.deepEqual([seen.storage, seen.page], ['SecurityError', 'SecurityError'], JSON.stringify(seen));
   assert.doesNotMatch(JSON.stringify(seen), /secret|127\.0\.0\.1:\d+\/|estimate/, JSON.stringify(seen));
   await cleaned(page);
@@ -307,8 +307,8 @@ await scenario('Census: a message from the page or another frame is not the answ
   await page.goto(at(EX));
   await page.waitForFunction(() => window.__frames.length === 1);
   await page.evaluate((a) => {
-    window.postMessage(a, '*');
-    const f = document.createElement('iframe'); f.id = 'other'; f.setAttribute('sandbox', 'allow-scripts'); f.srcdoc = `<script>parent.postMessage(${JSON.stringify(a)}, '*')<\/script>`; document.body.append(f);
+    window.postMessage(JSON.stringify(a), '*'); // as the frame itself would send it
+    const f = document.createElement('iframe'); f.id = 'other'; f.setAttribute('sandbox', 'allow-scripts'); f.srcdoc = `<script>parent.postMessage(${JSON.stringify(JSON.stringify(a))}, '*')<\/script>`; document.body.append(f);
   }, { result: { addressMatches: [cm()] } });
   await page.waitForFunction(() => window.__said.length === 2);
   await page.waitForSelector('#not-found');

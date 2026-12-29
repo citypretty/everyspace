@@ -7,23 +7,50 @@
 // street are the ones typed; the county's own name for the place is what is shown. No other city is treated as the same as another; "Saint Louis"
 // and "St Louis" are one name written two ways (cityKey).
 
+import { STATE_ABBR } from './providers/photon-address.js';
+
 const STATE_RE = /^(?:[A-Za-z]{2}|California)(?:\s+\d{5}(?:-\d{4})?)?$/;
 const ZIP_RE = /^\d{5}(?:-\d{4})?$/;
+const CODES = new Set(Object.values(STATE_ABBR));
+const NAMES = Object.keys(STATE_ABBR).sort((a, b) => b.length - a.length); // "west virginia" before "virginia"
+/** "Mount Washington", "Port Washington", "Lake Arkansas": one of these words before a state's name makes a town's name, not a town and its state. */
+const TOWN_WORD = /^(?:mount|mt\.?|fort|ft\.?|port|lake|new|north|south|east|west|glen)$/i;
+/** A part that is a state's name and nothing else, with or without a ZIP: the name, and whether there is a ZIP; else null. @param {string} p */
+const stateAlone = (p) => { const m = /^(.*?)(\s+\d{5}(?:-\d{4})?)?$/.exec(p), name = m?.[1].toLowerCase() ?? ''; return NAMES.includes(name) ? { name, zip: Boolean(m?.[2]) } : null; };
+/** "Saint Louis MO" -> "Saint Louis", "Portland Oregon" -> "Portland": a state written after the city without a comma. @param {string} c */
+function withoutState(c) {
+  const two = /^(.*\S)\s+([A-Za-z]{2})$/.exec(c);
+  if (two && CODES.has(two[2].toUpperCase())) return two[1];
+  for (const n of NAMES) {
+    const m = new RegExp(`^(.*\\S)\\s+${n}$`, 'i').exec(c);
+    if (m) return TOWN_WORD.test(m[1]) ? c : m[1];
+  }
+  return c;
+}
 /** A city's name written one way: letters only, upper case, a leading Saint, Fort or Mount the short way ("Saint Louis" -> "ST LOUIS"). @param {string} c */
 export const cityKey = (c) => c.toUpperCase().replace(/[^A-Z]+/g, ' ').trim().replace(/^SAINT /, 'ST ').replace(/^FORT /, 'FT ').replace(/^MOUNT /, 'MT ');
 
 /**
  * The city the owner typed: the comma-separated part after the street and before a state or ZIP ("1 Main St, Santa Ana, CA 92704" ->
- * "Santa Ana"; "1 Main St, Santa Ana" -> "Santa Ana"). null when no city was typed (only a street, or a state/ZIP only).
+ * "Santa Ana"; "1 Main St, Santa Ana" -> "Santa Ana"). A state may follow the city without a comma ("Saint Louis MO",
+ * "Portland Oregon 97201"). null when no city was typed (only a street, or a state/ZIP only).
  * @param {string} typed
  */
 export function typedCity(typed) {
   const parts = String(typed ?? '').split(',').map((s) => s.trim()).filter(Boolean);
   if (parts.length < 2) return null;
-  let i = parts.length - 1;
-  while (i >= 1 && (STATE_RE.test(parts[i]) || ZIP_RE.test(parts[i]) || /^(usa|us|united states)$/i.test(parts[i]))) i--;
+  let i = parts.length - 1, state = false;
+  for (; i >= 1; i--) {
+    if (ZIP_RE.test(parts[i]) || /^(usa|us|united states)$/i.test(parts[i])) continue;
+    if (STATE_RE.test(parts[i])) { state = true; continue; }
+    // a state spelled out: after a city part, or with a ZIP ("Washington" and "New York" are cities too, so alone after the street they stay)
+    const alone = state ? null : stateAlone(parts[i]);
+    if (!alone || !(i >= 2 || (alone.zip && alone.name !== 'washington' && alone.name !== 'new york'))) break;
+    state = true;
+  }
   if (i < 1) return null;
-  const c = parts[i].replace(/\s+\d{5}(?:-\d{4})?$/, '').trim();
+  let c = parts[i].replace(/\s+\d{5}(?:-\d{4})?$/, '').trim();
+  if (!state) c = withoutState(c);
   return /[A-Za-z]/.test(c) && !/^\d/.test(c) ? c : null;
 }
 

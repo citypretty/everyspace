@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { matchFrom, readTyped, jsonp, frameHtml, censusPlace, pointWithin, nearestBuildings, CENSUS_LABEL } from '../census-address.js';
 import { pointInPolygon } from '../geometry.js';
+import { runInNewContext } from 'node:vm';
 import { cityConflict } from '../place-check.js';
 
 const PT = { x: -117.5, y: 33.5 }, TYPED = '300 Example Ave, Exampleton, CA 92999';
@@ -48,7 +49,7 @@ function page(serve) {
   const heard = new Set(), frames = [], live = new Set();
   const win = { addEventListener: (type, f) => { assert.equal(type, 'message'); heard.add(f); }, removeEventListener: (_, f) => heard.delete(f) };
   const doc = { createElement: (tag) => { assert.equal(tag, 'iframe', 'no script is ever made in the page'); const f = { attrs: {}, contentWindow: {}, setAttribute: (k, v) => { f.attrs[k] = v; }, remove: () => live.delete(f) }; return f; },
-    body: { append: (f) => { frames.push(f); live.add(f); const say = (data, from = {}) => { for (const h of [...heard]) h({ source: f.contentWindow, origin: 'null', data, ...from }); }; setTimeout(() => serve(say, f, win), 0); } } };
+    body: { append: (f) => { frames.push(f); live.add(f); const say = (data, from = {}) => { for (const h of [...heard]) h({ source: f.contentWindow, origin: 'null', data: JSON.stringify(data), ...from }); /* as the relay sends it */ }; setTimeout(() => serve(say, f, win), 0); } } };
   return { win, doc, frames, live, heard };
 }
 const says = (a) => page((say) => say(a));
@@ -111,4 +112,36 @@ test('the point used is inside a building whose centroid is not', () => {
 });
 test('both pages say the address may go to the Census geocoder', () => {
   for (const f of ['index.html', 'estimate/index.html']) assert.match(readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8').match(/<p id="privacy-line">.*<\/p>/)[0], /do not find the exact address you typed, the address is also sent to the US Census Bureau's public geocoder\./, f);
+});
+
+test('the page takes only a string of JSON no longer than 64 KB; anything else is no answer, and still ends the wait', async () => {
+  const cyclic = {}; cyclic.self = cyclic;
+  for (const data of [{ a: 1 }, cyclic, 7, undefined, 'censusAnswer(1)', '{"a":', JSON.stringify('x'.repeat(64 * 1024))]) {
+    const p = page((say) => { say(0, { data }); say({ a: 2 }); });
+    assert.equal(await jsonp(URL_, p), null, String(data).slice(0, 40)); clean(p);
+  }
+  const longest = 'x'.repeat(64 * 1024 - 2);
+  assert.equal(await jsonp(URL_, says(longest)), longest);
+});
+/** The script of a frame's document. */
+const script = (html) => /<script>([\s\S]*)<\/script>/.exec(html)[1];
+test('both frames send on only a string, and the outer one refuses more than 64 KB', () => {
+  const sent = [], parent = { postMessage: (v) => sent.push(v) }, child = {};
+  let hear;
+  const frame = { contentWindow: child, setAttribute: () => {} };
+  runInNewContext(script(frameHtml(URL_)), { parent, addEventListener: (_, f) => { hear = f; }, document: { createElement: () => frame, body: { append: () => {} } } });
+  const cyclic = {}; cyclic.self = cyclic;
+  for (const data of ['{"a":1}', 'x'.repeat(64 * 1024), 'x'.repeat(64 * 1024 + 1), cyclic, { huge: [] }, null]) hear({ source: child, data });
+  hear({ source: {}, data: '"other"' });
+  assert.deepEqual(sent, ['{"a":1}', 'x'.repeat(64 * 1024), 'null', 'null', 'null', 'null']);
+  sent.length = 0;
+  const inner = { parent, document: { createElement: () => ({}), head: { append: () => {} } } };
+  runInNewContext(script(JSON.parse(/f\.srcdoc = (".*");/.exec(frameHtml(URL_))[1])), inner);
+  inner.censusAnswer({ a: 1 }); inner.censusAnswer(cyclic); inner.censusAnswer(undefined);
+  assert.deepEqual(sent, ['{"a":1}', 'null', 'null']);
+});
+test('a ZIP typed without a city: the city in the answer is shown only when it reads as a name', () => {
+  const t = '300 Example Ave, 92999';
+  for (const city of ['EXAMPLETON 9', 'EXAMPLE2TON', 'E'.repeat(41), 'EXAMPLETON/OTHERTON', 'EXAMPLETON & CO']) assert.equal(matchFrom(t, ans(m({}, { city }))), null, city);
+  for (const city of ["O'EXAMPLE", 'ST. EXAMPLE-ON-SEA', 'E'.repeat(40)]) assert.ok(matchFrom(t, ans(m({}, { city }))), city);
 });

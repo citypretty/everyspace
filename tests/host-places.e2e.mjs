@@ -648,6 +648,8 @@ try {
         b4.fn['calendar-sync'] = async () => ({ body: { synced: 1, results: [{ ok: true }] } });
         const c4 = await open(b4); await cityAnswers(c4.context); await c4.page.goto(PAGE + hash); await c4.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c4.page, 'dialog');
         await c4.page.locator('dialog .ap [data-ap=paste]').fill('https://www.airbnb.com/calendar/ical/2.ics?s=x'); await c4.page.locator('dialog .ap [data-ap=link] select').selectOption('new:private_room');
+        // the photo card loads by itself after the findings: wait until it is shown (or there is none to show) before the panel is read
+        await c4.page.waitForFunction(() => { const s = document.querySelector('dialog .ap [data-ap=photo]'); return !s || !s.hidden; });
         const shown = await c4.page.locator('dialog .ap').innerText(); await c4.page.click('dialog [data-ap=add]'); await closed(c4.page);
         const out = [shown, await toastText(c4.page), ...['properties', 'spaces', 'channel_listings', 'calendar_feeds', 'calendar_imports'].map((t) => posts(b4, t)), b4.db.calendar_imports.find((x) => x.space_id === 'r1').url, Object.keys(await kept(c4.page))];
         await c4.context.close(); return JSON.stringify(out).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID');

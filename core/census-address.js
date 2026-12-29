@@ -20,6 +20,8 @@ export const TIMEOUT_MS = 6000;
 export const RADIUS_M = 60;
 export const MAX_BUILDINGS = 8;
 export const MIN_SQFT = 300;
+/** The longest answer taken from the frame, in characters of JSON. */
+export const MAX_ANSWER_CHARS = 64 * 1024;
 
 const STATES = new Set(Object.values(STATE_ABBR));
 /** Street words the Census Bureau shortens and core/parcel.js does not: both sides are written the short way before they are compared. */
@@ -73,6 +75,7 @@ export function matchFrom(typed, answer) {
   if (typeof lat !== 'number' || typeof lng !== 'number' || !(lat >= 17 && lat <= 72) || !(lng >= -180 && lng <= -64)) return null; // the United States
   const parts = m.matchedAddress.split(',').map((/** @type {string} */ x) => x.trim());
   if (parts.length !== 4 || cityKey(parts[1]) !== cityKey(c.city) || parts[2] !== c.state || parts[3] !== c.zip) return null;
+  if (!t.city && !/^[A-Za-z .'-]{1,40}$/.test(c.city)) return null; // no city was typed: this one is shown as it comes, so it must read as a name
   if (streetWords(parts[0]) !== t.street || addressMismatch(t.line, streetLine(parts[0])) || (t.city && t.city !== cityKey(c.city)) || (t.state && t.state !== c.state) || (t.zip && t.zip !== c.zip)) return null;
   return { text: `${title(parts[0])}, ${title(parts[1])}, ${c.state} ${c.zip}`, lat, lng, state: c.state };
 }
@@ -83,12 +86,13 @@ const inScript = (v) => JSON.stringify(v).replace(/[<\u2028\u2029]/g, (c) => `\\
 /**
  * The document of the sandboxed frame; the request's URL is all it is given. A srcdoc document can read the base URL of the one that holds it
  * (here the page's, with its query), and a <base> of its own can be removed again by the script it loads. So that script runs one frame further
- * in: there the URL to be read is the outer frame's <base>. The outer frame runs none of the host's code and only passes the message on.
+ * in: there the URL to be read is the outer frame's <base>. The outer frame runs none of the host's code and only passes the message on, and
+ * only as a string of at most MAX_ANSWER_CHARS; anything else is passed on as "null".
  * @param {string} url without the callback
  */
 export function frameHtml(url) {
   const inner = `<!doctype html><meta name="referrer" content="no-referrer"><script>
-const send = (v) => parent.postMessage(JSON.parse(JSON.stringify(v ?? null)), '*');
+const send = (v) => { let s; try { s = JSON.stringify(v ?? null); } catch { s = 'null'; } parent.postMessage(s, '*'); };
 function censusAnswer(v) { send(v); }
 const s = document.createElement('script');
 s.onload = s.onerror = () => send(null);
@@ -99,7 +103,7 @@ document.head.append(s);
 const f = document.createElement('iframe');
 f.setAttribute('sandbox', 'allow-scripts');
 f.referrerPolicy = 'no-referrer';
-addEventListener('message', (e) => { if (e.source === f.contentWindow) parent.postMessage(e.data, '*'); });
+addEventListener('message', (e) => { if (e.source === f.contentWindow) parent.postMessage(typeof e.data === 'string' && e.data.length <= ${MAX_ANSWER_CHARS} ? e.data : 'null', '*'); });
 f.srcdoc = ${inScript(inner)};
 document.body.append(f);
 </script>`;
@@ -119,7 +123,8 @@ export function jsonp(url, { doc = globalThis.document, win = globalThis, timeou
     const finish = (/** @type {any} */ v) => {
       clearTimeout(timer); win.removeEventListener('message', heard); signal?.removeEventListener('abort', stop); frame.remove(); resolve(v);
     };
-    const heard = (/** @type {any} */ e) => { if (frame.contentWindow && e.source === frame.contentWindow && e.origin === 'null') finish(e.data ?? null); };
+    const heard = (/** @type {any} */ e) => { if (frame.contentWindow && e.source === frame.contentWindow && e.origin === 'null') finish(read(e.data)); };
+    const read = (/** @type {any} */ d) => { try { return typeof d === 'string' && d.length <= MAX_ANSWER_CHARS ? JSON.parse(d) : null; } catch { return null; } };
     const stop = () => finish(null);
     const timer = setTimeout(stop, timeoutMs);
     win.addEventListener('message', heard);

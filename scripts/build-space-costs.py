@@ -22,8 +22,7 @@ new=[r for r in q(base+"permit_type='Bldg-New' AND adu_changed='1'") if not supp
 rep('detached ADU new',new,True,300,1200)
 alt=[r for r in q(base+"permit_type='Bldg-Alter/Repair' AND adu_changed='1'") if not supp(r)]
 rep('garage->ADU',[r for r in alt if 'GARAGE' in r['work_desc'].upper() and re.search('CONVER',r['work_desc'].upper()) and 'STORAGE' not in r['work_desc'].upper() and not re.search(r'GARAGE TO REMAIN',r['work_desc'].upper())],False)
-j=[r for r in q(base+"junior_adu>'0'") if not supp(r)]
-rep('JADU',j,False); 
+# junior units: scripts/build-adu-declared-costs.py prints the figure. The City's junior count alone (junior_adu>'0') also takes in new houses, additions and garages.
 add=[r for r in q(base+"permit_type='Bldg-Addition' AND upper(work_desc) like '%BEDROOM%'") if not supp(r) and not f(r,'adu_changed') and 'ADU' not in r['work_desc'].upper() and '2ND' not in r['work_desc'].upper() and 'SECOND' not in r['work_desc'].upper()]
 rep('bedroom addition',add,True,100,500)
 for r in add[:6]: print('  ',r['square_footage'],r['valuation'],r['work_desc'][:110])

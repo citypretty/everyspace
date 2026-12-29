@@ -9,7 +9,7 @@ import { ownChoiceForScope } from '../handoff-summary.js';
 import { ownerConfirmed, NOT_CHECKED } from '../provenance.js';
 import { zipRents } from '../providers/hud-safmr.js';
 import { BENCHMARKS, HOME_SHARING, LA_CITY_NIGHT, FACILITY_FEES, facilityComparison } from '../data/space-prices.js';
-import { laCityFacts, saysAdu } from '../providers/la-city-property.js';
+import { laCityFacts, saysAdu, saysAduGone } from '../providers/la-city-property.js';
 import { unitOfBuildingRecord } from '../identity-profile.js';
 import { lotLayout } from '../space-layout.js';
 import { pointInPolygon, centroid, localProjection } from '../geometry.js';
@@ -632,13 +632,16 @@ test('a public fee with no page, no quoted line or no year cannot be shown; unit
   for (const dated of ['2025-08-01', 'effective 2025-08-01', '2025-08']) assert.match(facilityComparison('yard', 'LA', [{ ...row, dated }]).what, /\(1 public agency, 2025\)/, dated);
 });
 
-// ---- a second dwelling on the county record, and ADU permits issued before 2020 (every number and permit below is invented)
+// ---- a possible second dwelling in the county's figures (an estimate), and ADU permits issued before 2020 (every number and permit below is invented)
 const REC = { tag: 'estimated', source: 'LA County Assessor' }, ROLL = { use_code: { value: '0100', tag: 'measured', source: 'LA County Assessor', method: 'assessor roll 2026' } };
 /** A house whose record sums a 3-bedroom main home and a second dwelling. */
 const withSecond = (k = 'house', { sqft = 600, beds = 1, units = 2 } = {}) => ({ ...ROLL, units: { value: units, tag: 'measured', source: 'LA County Assessor' },
   bedrooms: { value: 3 + (beds ?? 0), tag: 'measured', source: 'LA County Assessor' }, living_area_sqft: { value: R[k].attributes.living_area_sqft.value + sqft, tag: 'measured', source: 'LA County Assessor' },
   adu_present: { ...REC, value: true, method: 'second living-area record on the county record (record 2)' }, adu_area_sqft: { ...REC, value: sqft, method: 'living area of the second improvement record (SQFTmain2)' },
   ...(beds === null ? {} : { adu_bedrooms: { ...REC, value: beds, method: 'bedrooms of the second improvement record (Bedrooms2)' } }) });
+const YES = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }) };
+/** The same, and the owner says there is one. */
+const confirmed = (...a) => ({ ...withSecond(...a), ...YES });
 const lot = (change, { answers = {}, city = null, geometry = R.house.geometry, k = 'house' } = {}) => buildSpaces({ profile: { attributes: { ...R[k].attributes, ...change } }, geometry, rents: R[k].rents, city, answers });
 const sum = (r) => Object.values(r.best.picks).reduce((t, u) => t + u.monthly, 0);
 /** The house's lot with one more back building, a copy of the one there. */
@@ -650,16 +653,16 @@ test('homes with no recorded second dwelling and no ADU permit: exactly what 120
   const out = Object.keys(R).flatMap((k) => ANSWERS_TRIED.flatMap((answers) => CITIES.map((city) => buildSpaces({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city, answers }))));
   assert.equal(createHash('sha256').update(JSON.stringify(out)).digest('hex'), 'e90d4cbc977a043505eb6545f3faa7baa59739ed970ad0a97e556f3c057c93a6');
   const drawn = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }), adu_area_sqft: ownerConfirmed(500, { at: '2026-12-28T00:00:00.000Z' }) };
-  assert.deepEqual(lot(drawn), lot({}), 'only the county record makes one');
+  assert.deepEqual(lot(drawn), lot({}), 'only the county figures make one');
 });
 
-test('a recorded second dwelling is a home of its own, priced by its bedrooms, and its building is not listed again', () => {
+test('a second dwelling the owner confirms is a home of its own, priced by its bedrooms, and its building is not listed again', () => {
   for (const units of [1, 2]) {
-    const r = lot(withSecond('house', { units })), s = by(r, 'second_home');
+    const r = lot(confirmed('house', { units })), s = by(r, 'second_home');
     assert.deepEqual(ids(r), ['rooms', 'home', 'second_home', 'yard'], String(units));
-    assert.equal(s.label, 'Second home on the lot \u2014 600 sq ft, 1 bedroom (county record, 2026)');
-    assert.deepEqual([s.tag, s.uses[0].monthly, s.where.length], [null, homeRent(R.house.rents, 1).monthly, 1]);
-    assert.match(s.basis, /does not say whether it is a permitted ADU/);
+    assert.equal(s.label, 'Second home on the lot \u2014 600 sq ft, 1 bedroom (you said there is one)');
+    assert.deepEqual([s.tag, s.uses[0].monthly, s.where.length], ['size and bedrooms inferred', homeRent(R.house.rents, 1).monthly, 1]);
+    assert.match(s.basis, /^You said there is a second home\. Possible ADU or second unit: size and bedrooms estimated from /); assert.equal(r.best.unconfirmed, true);
     assert.equal(r.facts.bedrooms, 3, "the second home's bedroom is not the main home's too");
     assert.equal(by(r, 'home').uses[0].monthly, R.house.rents.byBeds[3]);
     assert.match(by(r, 'home').detail, /1,374 sq ft/);
@@ -667,33 +670,32 @@ test('a recorded second dwelling is a home of its own, priced by its bedrooms, a
     assert.equal(r.facts.units, units, 'the lot still has the homes on record: "which part is yours?" is asked');
     assert.equal(r.additions.some((a) => a.id === 'garage_home' || a.id === 'adu'), false);
   }
-  assert.equal(by(lot(withSecond('house', { beds: 2, sqft: 800 })), 'second_home').uses[0].monthly, R.house.rents.byBeds[2]);
-  assert.match(by(lot({ ...withSecond(), use_code: R.house.attributes.use_code }), 'second_home').label, /county record, roll year not given/);
+  assert.equal(by(lot(confirmed('house', { beds: 2, sqft: 800 })), 'second_home').uses[0].monthly, R.house.rents.byBeds[2]);
 });
 
-test('a recorded second dwelling with no bedroom count says so, and is priced by size as a permitted ADU is', () => {
-  const r = by(lot(withSecond('house', { beds: null, sqft: 400 })), 'second_home');
-  assert.match(r.label, /400 sq ft, bedrooms not on record/); assert.equal(r.tag, 'bedrooms not on record');
-  assert.match(r.detail, /priced as a studio/); assert.equal(r.uses[0].monthly, R.house.rents.byBeds[0]);
+test('a confirmed second dwelling with no bedroom count says so, and is priced by size as a permitted ADU is', () => {
+  const r = by(lot(confirmed('house', { beds: null, sqft: 500 })), 'second_home');
+  assert.match(r.label, /500 sq ft, bedrooms not known/); assert.equal(r.tag, 'size inferred, bedrooms not known');
+  assert.match(r.detail, /priced as a one-bedroom/); assert.equal(r.uses[0].monthly, R.house.rents.byBeds[1]);
 });
 
 test('two buildings that could be the second home: both listed and labelled, never both in the total', () => {
-  const r = lot(withSecond(), { geometry: twoBack }), g = by(r, 'garage'), shed = by(r, 'shed');
+  const r = lot(confirmed(), { geometry: twoBack }), g = by(r, 'garage'), shed = by(r, 'shed');
   assert.deepEqual(by(r, 'second_home').where, []); assert.match(by(r, 'second_home').detail, /which building it is, is not known/);
   for (const s of [g, shed]) assert.match(s.tag, /^inferred, may be the second home$/);
   assert.ok(r.best.picks.second_home); assert.deepEqual([r.best.picks.garage, r.best.picks.shed], [undefined, undefined]);
   assert.equal(r.additions.some((a) => a.id === 'garage_home'), false, 'it may be a home already');
-  const tapped = lot(withSecond(), { geometry: twoBack, answers: { use: { garage: 'storage' } } });
+  const tapped = lot(confirmed(), { geometry: twoBack, answers: { use: { garage: 'storage' } } });
   assert.ok(!(tapped.best.picks.second_home && tapped.best.picks.garage), 'nor by a tap');
-  const said = lot(withSecond(), { geometry: twoBack, answers: { garage: true } });
+  const said = lot(confirmed(), { geometry: twoBack, answers: { garage: true } });
   assert.ok(said.best.picks.second_home && said.best.picks.garage && !said.best.picks.shed, 'the owner says one is a garage');
   // one building too small to hold it is not taken for it either
-  const small = lot(withSecond('duplex', { sqft: 1100 }), { k: 'duplex', geometry: R.duplex.geometry });
+  const small = lot(confirmed('duplex', { sqft: 1100 }), { k: 'duplex', geometry: R.duplex.geometry });
   assert.match(by(small, 'garage').tag, /may be the second home/); assert.ok(!(small.best.picks.garage && small.best.picks.second_home));
 });
 
-test('a recorded duplex with a second dwelling: each home once, whichever the host keeps', () => {
-  const dup = { ...withSecond(), ...kind('multi_family') };
+test('a recorded duplex with a confirmed second dwelling: each home once, whichever the host keeps', () => {
+  const dup = { ...confirmed(), ...kind('multi_family') };
   const lives = lot(dup), away = lot(dup, { answers: { liveHere: false } });
   assert.equal(by(lives, 'units'), undefined); assert.equal(lives.best.picks.second_home.monthly, R.house.rents.byBeds[1]);
   assert.match(by(away, 'units').label, /^1 home to rent/); assert.equal(by(away, 'units').uses[0].monthly, R.house.rents.byBeds[3]);
@@ -709,13 +711,14 @@ test('one unit of the lot, or an owner who says there is none: no second home is
   assert.match(resized.label, /640 sq ft.*size set by you/);
 });
 
-test('an ADU permit: finished, only issued, unread or none, with and without the county record', () => {
+test('an ADU permit: finished, only issued, unread or none, with and without the possible second home', () => {
   const p2019 = { aduPermit: permit({ date: '2019-05-06', sqft: null }) }, issued = { aduPermit: permit({ date: '2019-05-06', built: false, sqft: null }) };
   assert.match(by(lot({}, { city: p2019 }), 'guest_house').detail, /permitted as an ADU, 2019 \(City of Los Angeles permit\)/);
   assert.equal(by(lot({}, { city: p2019 }), 'garage'), undefined);
   assert.equal(by(lot({}, { city: p2019 }), 'guest_house').tag, 'size inferred', 'the older tables give no size: it is the outline\'s');
   assert.match(by(lot({}, { city: issued }), 'garage').detail, /permit issued 2019, not finalled/); assert.equal(by(lot({}, { city: issued }), 'garage').tag, 'inferred');
-  const both = lot(withSecond(), { city: p2019 }), plain = lot(withSecond());
+  const both = lot(withSecond(), { city: p2019 }), plain = lot(confirmed());
+  assert.equal(by(both, 'second_home').tag, 'size and bedrooms inferred'); assert.doesNotMatch(by(both, 'second_home').label, /you said/);
   assert.deepEqual(ids(both), ids(plain), 'one structure, listed once'); assert.equal(both.best.total, plain.best.total);
   assert.match(by(both, 'second_home').detail, /permitted as an ADU, 2019 \(City of Los Angeles permit\)/);
   assert.match(by(lot(withSecond(), { city: issued }), 'second_home').detail, /permit issued 2019, not finalled/);
@@ -751,4 +754,55 @@ test('older permits: only an ADU that is built counts, and not one a later permi
   assert.equal((await facts({ [NEW]: [row('DEMO STRUCTURE', 2022, { permit_type: 'Bldg-Demolition' })], [MID]: [conv] })).got.aduPermit, null, 'a later table can undo it');
   assert.ok((await facts({ [MID]: [conv, row('DEMOLISH SHED', 2015, { permit_type: 'Bldg-Demolition' })] })).got.aduPermit, 'the same day it only clears the ground');
   assert.ok((await facts({ [MID]: [conv, row('DEMOLISH ADU', 2018, { status_desc: 'Permit Expired' })] })).got.aduPermit, 'never done');
+});
+
+// ---- the estimate is shown as one, and counted once
+const LIVE = 3150 + 565; // what 1201308 gave this house with the same figures: one of two homes at the averaged bedrooms, and the back building as storage
+const unitPriced = (r) => ['second_home', 'garage', 'shed', 'guest_house'].filter((id) => r.best.picks[id]?.id === 'lease');
+test('an unconfirmed second home is an inferred line, and the total is what it was without it', () => {
+  const r = lot(withSecond()), s = by(r, 'second_home'), bare = lot({ ...withSecond(), adu_present: undefined, adu_area_sqft: undefined, adu_bedrooms: undefined });
+  assert.equal(r.best.total, LIVE); assert.deepEqual(r.best, bare.best); assert.equal(r.best.unconfirmed, true);
+  assert.deepEqual([r.facts, r.spaces.filter((x) => x !== s)], [bare.facts, bare.spaces]); assert.equal(r.withAdditions.total, bare.withAdditions.total);
+  assert.deepEqual([s.label, s.tag], ['Possible second home \u2014 600 sq ft, 1 bedroom', 'inferred']);
+  assert.match(s.basis, /^Possible ADU or second unit: size and bedrooms estimated from .*Confirm it$/); assert.match(s.notCounted, /until you confirm "Guest house or ADU"/);
+  assert.doesNotMatch(JSON.stringify([s.label, s.tag, s.detail, s.basis, s.notCounted]), /county record/i);
+  assert.equal(lot(withSecond(), { answers: { use: { second_home: 'lease' } } }).best.total, LIVE, 'nor by a tap');
+  assert.equal(lot(confirmed()).best.total, 2666 + 2550);
+});
+test('one second-home value: never two back structures priced as homes', () => {
+  for (const make of [withSecond, confirmed]) for (const geometry of [R.house.geometry, twoBack]) for (const sqft of [300, 600, 900]) for (const units of [1, 2]) for (const garage of [null, true, false]) for (const backBuilding of ['garage', 'guest']) for (const liveHere of [true, false]) for (const type of ['single_family', 'multi_family']) {
+    const r = lot({ ...make('house', { sqft, units }), ...kind(type) }, { geometry, answers: { garage, backBuilding, liveHere } });
+    assert.ok(unitPriced(r).length <= 1, JSON.stringify([make.name, sqft, units, garage, backBuilding, liveHere, type, unitPriced(r)]));
+  }
+  for (const make of [withSecond, confirmed]) {
+    const r = lot(make(), { geometry: twoBack, answers: { garage: true, backBuilding: 'guest' } });
+    assert.equal(unitPriced(r).length, 1); assert.equal(r.best.picks.units, undefined, 'nor beside a home that already counts it');
+    assert.equal(r.best.total, 2666 + 2550 + 565, 'rooms, one second home, storage in the other building');
+  }
+});
+test('too small to be a home: no second home at all', () => {
+  for (const make of [withSecond, confirmed]) { const r = lot(make('house', { sqft: 120, beds: null })); assert.equal(by(r, 'second_home'), undefined); assert.deepEqual(unitPriced(r), []); }
+  assert.ok(by(lot(withSecond('house', { sqft: 220 })), 'second_home'));
+});
+test('a size no building is within a factor of 2 of: both lines inferred, neither priced as a home', () => {
+  const r = lot(confirmed('house', { sqft: 300 })), s = by(r, 'second_home');
+  assert.deepEqual([s.where, s.uses, s.tag], [[], [], 'inferred']); assert.match(s.label, /^Possible second home/); assert.match(by(r, 'garage').tag, /^inferred, may be the second home$/);
+  assert.deepEqual(unitPriced(r), []); assert.equal(r.best.picks.garage.id, 'storage');
+  assert.ok(lot(confirmed('house', { sqft: 460 })).best.picks.second_home);
+});
+test('a later permit that converts or removes the ADU undoes its permit', async () => {
+  const conv = row('CONVERT GARAGE TO ADU', 2019), rec = row('CONVERT ADU TO REC ROOM', 2022), built = { permit_nbr: 'p', adu_changed: '1', issue_date: '2021-02-03', status_desc: 'CofO Issued', permit_type: 'Bldg-New', work_desc: 'NEW ADU' };
+  const gone = { date: '2019-05-06', by: '2022-05-06', how: 'converted', done: true };
+  for (const t of [{ [NEW]: [rec], [MID]: [conv] }, { [MID]: [conv, rec] }]) { const { got } = await facts(t); assert.equal(got.aduPermit, null); assert.deepEqual(got.aduGone, gone); }
+  const newer = await facts({ [NEW]: [built, rec] });
+  assert.deepEqual([newer.got.aduPermit, newer.got.aduGone.date, newer.asked], [null, '2021-02-03', [NEW]]);
+  assert.equal((await facts({ [NEW]: [built, row('REMOVE ADU', 2022)] })).got.aduGone.how, 'removed');
+  assert.equal((await facts({ [NEW]: [built, row('CONVERT ADU TO REC ROOM', 2020)] })).got.aduPermit.date, '2021-02-03', 'an earlier one undoes nothing');
+  assert.equal((await facts({ [NEW]: [built, row('CONVERT ADU TO REC ROOM', 2022, { status_desc: 'Permit Expired' })] })).got.aduPermit.date, '2021-02-03', 'never done');
+  for (const t of ['CONVERT (E) ADU TO REC ROOM', 'CHANGE OF USE FROM ADU TO STORAGE', 'CONVERT 400 SF DETACHED ADU BACK TO GARAGE']) assert.equal(saysAduGone(t), 'converted', t);
+  for (const t of ['DEMOLISH (E) ADU', 'REMOVAL OF ADU AT REAR']) assert.equal(saysAduGone(t), 'removed', t);
+  for (const t of ['CONVERT GARAGE TO ADU', 'CONVERT GARAGE TO ADU 400 SF TO REAR', 'REMOVE ADU KITCHEN WALL', 'CHANGE ADU WINDOWS TO DUAL PANE', 'CONVERT ADU TO LARGER ADU', 'REMODEL ADU', 'NEW ADU', '', null]) assert.equal(saysAduGone(t), null, String(t));
+  const city = { aduPermit: null, garagePermit: null, aduGone: gone }, r = lot(withSecond(), { city }), said = 'ADU permit 2019; a 2022 permit converted it';
+  assert.equal(r.facts.aduGone, said); assert.ok(by(r, 'second_home').detail.startsWith(said)); assert.equal(r.best.total, LIVE); assert.equal(by(r, 'guest_house'), undefined);
+  assert.equal(lot({}, { city: { ...city, aduGone: { ...gone, done: false } } }).facts.aduGone, 'ADU permit 2019; a 2022 permit to convert it is not finalled');
 });

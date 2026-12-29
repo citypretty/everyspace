@@ -12,6 +12,8 @@ import { PARCEL_SERVICE, jurisdictionOf } from './property-identity.js';
 
 /** Confidence of "possible ADU" from a second improvement record (a rule, not validated against permits). */
 export const SECOND_DWELLING_CONFIDENCE = 0.4;
+/** What that estimate is, in the words every page uses. */
+export const SECOND_DWELLING_IS = 'Possible ADU or second unit';
 
 /**
  * Attributes from a matched identity, as Sourced values keyed by attribute name.
@@ -34,7 +36,7 @@ export function identityAttributes(property, now) {
   if (sd?.value) {
     out.adu_present = sourced(true, { tag: 'estimated', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: SECOND_DWELLING_CONFIDENCE,
       method: `second living-area record on the county record (record ${sd.value.record}: ${sd.value.livingAreaSqft} sq ft${sd.value.yearBuilt ? `, built ${sd.value.yearBuilt}` : ''})`,
-      note: 'Possible ADU or second unit: the county record does not say it is a permitted ADU. Confirm it.' });
+      note: `${SECOND_DWELLING_IS}: the county record does not say it is a permitted ADU. Confirm it.` });
     out.adu_area_sqft = sourced(sd.value.livingAreaSqft, { tag: 'estimated', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: SECOND_DWELLING_CONFIDENCE, unit: 'sqft',
       method: `living area of the second improvement record (SQFTmain${sd.value.record})` });
     if (typeof sd.value.bedrooms === 'number' && sd.value.bedrooms >= 0) out.adu_bedrooms = sourced(sd.value.bedrooms, { tag: 'estimated', source: PARCEL_SERVICE.credit, sourceUrl: PARCEL_SERVICE.url, retrievedAt: now, confidence: SECOND_DWELLING_CONFIDENCE,
@@ -45,18 +47,19 @@ export function identityAttributes(property, now) {
 
 const OF_RECORD = /second (living-area|improvement) record/;
 /**
- * The second dwelling the county record lists (identityAttributes above), or null when it lists none, when the owner says there is none, or
- * when it is not this part's to count (a shared fact dropped by unitOfBuildingRecord). An owner's own size or bedroom count replaces the record's.
+ * The possible second dwelling identityAttributes reads out of the county's figures, or null when there is none, when the owner says there is
+ * none, or when it is not this part's to count (a shared fact dropped by unitOfBuildingRecord). It is an estimate (tag 'estimated'), never a
+ * record: `confirmed` only once the owner says there is one. An owner's own size or bedroom count replaces the estimate's.
  * @param {any} at a profile's attributes
- * @returns {null|{sqft:number, sqftSaid:boolean, beds:number|null, bedsSaid:boolean, rollYear:string|null}}
+ * @returns {null|{sqft:number, sqftSaid:boolean, beds:number|null, bedsSaid:boolean, confirmed:boolean, source:string}}
  */
-export function recordedSecondDwelling(at) {
+export function possibleSecondDwelling(at) {
   const get = (/** @type {string} */ k) => { const a = at?.[k]; return a && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined ? a : null; };
   const all = ['adu_present', 'adu_area_sqft', 'adu_bedrooms'].map(get), [present, area, beds] = all;
   if (!all.some((a) => OF_RECORD.test(String(a?.method ?? ''))) || present?.value === false || !(Number(area?.value) > 0)) return null;
   const said = (/** @type {any} */ a) => a?.tag === 'owner-confirmed';
   return { sqft: Math.round(Number(area.value)), sqftSaid: said(area), beds: beds && Number(beds.value) >= 0 ? Number(beds.value) : null, bedsSaid: said(beds),
-    rollYear: /^assessor roll (\d{4})$/.exec(String(at?.use_code?.method ?? ''))?.[1] ?? null };
+    confirmed: said(present) && present.value === true, source: PARCEL_SERVICE.credit };
 }
 
 /**

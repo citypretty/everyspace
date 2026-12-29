@@ -80,11 +80,11 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   function spaceHtml(s, r) {
     const one = s.id === 'one_home', pick = one ? null : r.best.picks[s.id], priced = s.uses.filter((u) => u.monthly > 0), off = !pick && !one;
     const shown = pick ?? priced[0] ?? null;
-    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)}${dateTag(shown)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) && s.type !== 'yard' && s.type !== 'pool' ? 'Not in the total' : s.uses.length ? NO_PRICE : 'In use'}</span>`;
+    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)}${dateTag(shown)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) && s.type !== 'yard' && s.type !== 'pool' ? 'Not in the total' : s.uses.length ? NO_PRICE : s.notCounted ? 'Not in the total' : 'In use'}</span>`;
     const known = s.uses.filter((u) => u.monthly === null && (u.bench || u.barred));
     const waiting = s.uses.filter((u) => u.monthly === null && !known.includes(u)).map((u) => `${/^[A-Z]{2}/.test(u.label) ? u.label : u.label.toLowerCase()}${u.why ? ` (${u.why})` : ''}`);
-    const note = s.onlyIfAway ? 'If you move out. Not in the total' : off && priced.length ? 'Not in the total' : '';
-    const chips = !s.onlyIfAway && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${usd(u.monthly)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
+    const note = s.notCounted ? s.notCounted : s.onlyIfAway ? 'If you move out. Not in the total' : off && priced.length ? 'Not in the total' : '';
+    const chips = !s.onlyIfAway && !s.notCounted && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${usd(u.monthly)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
     const guest = s.canBeGuest ? `<div class="ys-chips">${chip('ys-guest', `backBuilding:${answers.backBuilding === 'guest' ? 'garage' : 'guest'}`, answers.backBuilding === 'guest', 'It is a guest house')}</div>` : '';
     const F = r.facts;
     const steps = s.id === 'units' || s.id === 'one_home' || (s.id === 'second_home' && F.multi && !r.spaces.some((x) => x.id === 'units')) ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms in each home', F.bedroomsEach, 0, 5)}</div>`
@@ -215,6 +215,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
         <div class="ys-seg" role="group" aria-label="Do you live here?"><button type="button" id="ys-live-yes" data-ys="liveHere:true" aria-pressed="${F.liveHere}">I live here</button><button type="button" id="ys-live-no" data-ys="liveHere:false" aria-pressed="${!F.liveHere}">I don't</button></div></div>
       <div class="ys-cols">${mapHtml(profile, r)}<div><ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul>${more}</div></div>
       ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}
+      ${F.aduGone ? `<p class="small" id="ys-adu-gone" style="margin-top:10px">${esc(F.aduGone)}. Not in the total.</p>` : ''}
       ${F.permitsFailed ? '<p class="small muted" id="ys-permits" style="margin-top:10px">Could not check permits. <button type="button" class="ys-chip" id="ys-permits-retry" data-ys="permits:1">Try again</button></p>' : ''}
       ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}.</p>${leftOut(r, 'ys-with-left-out')}` : ''}
         <p class="small muted" id="ys-add-note">Each amount is based on published prices for that kind of space, not a promise of what yours will earn. Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;

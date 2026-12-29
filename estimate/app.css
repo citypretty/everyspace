@@ -578,3 +578,9 @@ table.rank tr[data-status="not_permitted"] th, table.rank tr[data-status="needs_
 details.phone-fold > summary { cursor: pointer; list-style: revert; padding: 4px 0; }
 details.phone-fold > summary > h2, details.phone-fold > summary > h3 { display: inline; margin: 0; }
 details.phone-fold:not([open]) > summary::after { content: ' (tap to show)'; font-size: 13px; font-weight: 400; color: var(--ink-2); }
+.bld-map { display: block; width: 100%; max-width: 520px; max-height: 60vh; margin-top: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--accent-soft); }
+.bld-map g { cursor: pointer; }
+.bld-map path { fill: rgba(255, 255, 255, .25); stroke: #ffd400; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.bld-map g:hover path { fill: rgba(255, 212, 0, .45); }
+.bld-map text { fill: #fff; stroke: #111; stroke-width: 3; vector-effect: non-scaling-stroke; paint-order: stroke; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.bld-map circle { fill: #e11d48; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }

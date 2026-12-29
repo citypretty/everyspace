@@ -515,7 +515,7 @@ async function runNationwide(typed, ctx, env) {
   /** @type {any} */ let query;
   if (how.picked) {
     // a suggestion the owner chose already carries its point: no geocoder is asked
-    query = { address: how.picked.text, lat: how.picked.lat, lng: how.picked.lng, pointPrecision: how.picked.precision ?? 'rooftop', pointSource: 'Photon address search (OpenStreetMap contributors)', pointMethod: 'coordinates of the address suggestion you chose' };
+    query = { address: how.picked.text, lat: how.picked.lat, lng: how.picked.lng, pointPrecision: how.picked.precision ?? 'rooftop', pointSource: how.picked.pointSource ?? 'Photon address search (OpenStreetMap contributors)', pointMethod: how.picked.pointMethod ?? 'coordinates of the address suggestion you chose' };
   } else {
     const prev = ctx.nominatimLimiter?.lastAt ?? null;
     const g = await within(geocode(typed, { fetch: f, now: ctx.now, geocoders: BROWSER_GEOCODERS, nominatimLimiter: ctx.nominatimLimiter, timeoutMs }), mainLeft(), { ok: false, reason: 'timeout' });

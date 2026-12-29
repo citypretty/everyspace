@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { launchBrowser, isIdentityRequest } from './support/browser.mjs';
+import { launchBrowser, isIdentityRequest, isCensusRequest, censusAnswer } from './support/browser.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -74,6 +74,12 @@ export async function buildPropertyProfile(query, ctx) {
 }
 `;
 const STUBS = { '/core/property-profile.js': PP_STUB };
+/** Two invented buildings near the Census point of a scenario that answers for it: the nearer one first. */
+const CENSUS_PT = { x: -117.5, y: 33.5 };
+const OV_STUB = `export * from './overture-buildings.js?real';
+import { overtureBuildings as real } from './overture-buildings.js?real';
+const box = (lng, lat) => ({ type: 'Polygon', coordinates: [[[lng, lat], [lng + 0.0001, lat], [lng + 0.0001, lat + 0.0001], [lng, lat + 0.0001], [lng, lat]]] });
+export const overtureBuildings = { ...real, lookup: async () => ({ ok: true, buildings: [{ polygon: box(-117.5002, 33.5002), areaSqft: 1900 }, { polygon: box(-117.5, 33.5001), areaSqft: 1400 }, { polygon: box(-117.5, 33.5), areaSqft: 90 }] }) };`;
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.mjs': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml' };
 const server = http.createServer((req, res) => {
@@ -92,10 +98,10 @@ const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
 async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, outside = null } = {}) {
-  const ctx = await browser.newContext({ viewport, identity: true, ...(outside ? { spaces: true } : {}) });
+  const ctx = await browser.newContext({ viewport, identity: true, census: true, ...(outside ? { spaces: true } : {}) });
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
-  const rec = { external: [], pageErrors: [], consoleErrors: [], identity: [] };
+  const rec = { external: [], pageErrors: [], consoleErrors: [], identity: [], census: [] };
   page.on('pageerror', (e) => rec.pageErrors.push(String(e.stack ?? e)));
   page.on('console', (m) => { if (m.type() === 'error') rec.consoleErrors.push(m.text()); });
   await ctx.route('**/*', async (route) => {
@@ -103,7 +109,13 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, out
     if (url.startsWith(ORIGIN)) {
       const u = new URL(url);
       if (STUBS[u.pathname] && !u.search) return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: STUBS[u.pathname] });
+      if (outside?.census && u.pathname === '/core/providers/overture-buildings.js' && !u.search) return route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: OV_STUB });
       return route.continue();
+    }
+    if (isCensusRequest(url)) {
+      rec.census.push(url);
+      const a = outside?.census?.() ?? { result: { addressMatches: [] } };
+      return a === 'never' ? undefined : censusAnswer(route, a);
     }
     if (url.startsWith('data:')) return route.continue();
     if (isIdentityRequest(url) && rec.identityDown) { rec.identity.push(url); return route.fulfill({ status: 503, body: '' }); }
@@ -116,6 +128,8 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, out
     if (outside) {
       const send = (ms, body) => new Promise((r) => setTimeout(r, ms)).then(() => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) })).catch(() => {});
       if (url.includes('returnCountOnly=true')) return send(0, { count: 0 });
+      if (h === 'geo.fcc.gov' && outside.fips) return send(0, { results: [{ county_fips: outside.fips, state_code: outside.st ?? 'CA', county_name: 'Example County' }] });
+      if (h === 'imagery.nationalmap.gov') return route.fulfill({ status: 404, body: '' });
       if (h === 'photon.komoot.io') { const [ms, features] = outside.search(new URL(url).searchParams.get('q')); return send(ms, { features }); }
       return send(0, { features: [], candidates: [], suggestions: [], elements: [] });
     }
@@ -218,6 +232,67 @@ await scenario('outside the county, only a direction differs (102 / 102 N): aske
   await page.waitForSelector('#identity-step');
   assert.match(await page.locator('#identity-step').innerText(), /102 N(?:orth)? Main St/); assert.equal(await page.locator('#facts').count(), 0);
 }, { outside: { search: () => [0, [santaAna('102', 'North Main Street', -117.87)]] } });
+
+// ---- the Census Bureau geocoder, for an address the address search does not hold (core/census-address.js); every address is invented ----
+const EX = '300 Example Ave, Santa Ana, CA 92701';
+const cm = (line = '300 EXAMPLE AVE', city = 'SANTA ANA', state = 'CA', zip = '92701') => ({ matchedAddress: `${line}, ${city}, ${state}, ${zip}`, coordinates: CENSUS_PT, addressComponents: { city, state, zip }, tigerLine: { side: 'L', tigerLineId: '1' } });
+const answers = (...addressMatches) => () => ({ result: { addressMatches } });
+const world = (census, o = {}) => ({ outside: { search: () => [0, []], fips: '06059', census, ...o } });
+const cleaned = async (page) => assert.deepEqual(await page.evaluate(() => [Object.keys(window).filter((k) => k.startsWith('esCensus')), document.querySelectorAll('script[src*="census"]').length]), [[], 0], 'function and script are gone');
+const LABEL = /Address matched by the US Census Bureau geocoder — the map point is placed along the street, so check the building outlined is yours/;
+
+await scenario('Census: one agreeing match asks which building, opens nothing until one is pressed, then the same lookup goes on from inside it', async (page, rec) => {
+  await page.goto(at(EX));
+  await page.waitForSelector('#building-step');
+  assert.equal(rec.census.length, 1); assert.equal(new URL(rec.census[0]).searchParams.get('address'), EX);
+  await cleaned(page);
+  assert.match(await page.locator('#census-label').innerText(), LABEL);
+  assert.equal(await page.locator('#matched-address').innerText(), '300 Example Ave, Santa Ana, CA 92701');
+  assert.equal(await page.locator('#facts').count(), 0); assert.equal(await page.evaluate(() => window.__idCalls), undefined, 'no building is taken');
+  assert.deepEqual([await page.locator('button[data-act="building-pick"]').count(), await page.locator('.bld-map path').count()], [2, 2], 'the shed is not offered');
+  if (process.env.SHOT) await page.locator('#building-step').screenshot({ path: process.env.SHOT });
+  await page.click('#bld-pick-1');
+  await page.waitForSelector('#facts');
+  assert.match(await page.locator('#identity-line').innerText(), LABEL);
+  const calls = await page.evaluate(() => window.__idCalls);
+  assert.ok(calls.length && calls.every((q) => Math.abs(q.lng + 117.50015) < 1e-6 && Math.abs(q.lat - 33.50025) < 1e-6 && q.pointPrecision === 'rooftop' && /building you chose/.test(q.pointSource)), JSON.stringify(calls));
+  await settled(page);
+  await page.click('#building-again');
+  await page.waitForSelector('#building-step'); assert.equal(await page.locator('#facts').count(), 0);
+  await page.click('#bld-none');
+  await page.waitForSelector('#facts');
+  assert.doesNotMatch(await page.locator('main').innerText(), LABEL); assert.equal(rec.census.length, 1);
+  assert.match(await page.locator('#privacy-line').textContent(), /do not find the exact address you typed, the address is also sent to the US Census Bureau's public geocoder/);
+}, world(answers(cm())));
+
+const TODAY = 'No Los Angeles County parcel has the ZIP 92701: the address is outside the area covered (Los Angeles County only). Add your property details below if you want an estimate anyway.';
+for (const [name, census, o] of [['no match', answers()], ['another house number', answers(cm('302 EXAMPLE AVE'))], ['another ZIP', answers(cm(undefined, undefined, undefined, '92702'))], ['two matches', answers(cm(), cm())],
+  ['another shape', () => ({ result: { addressMatches: [{ ...cm(), coordinates: { x: '-117.5', y: '<b>' } }] } })], ['no answer in time', () => 'never'], ['a point in Los Angeles County', answers(cm()), { fips: '06037' }]]) {
+  await scenario(`Census: ${name}: the page says what it said before`, async (page, rec) => {
+    await page.goto(at(EX));
+    await page.waitForSelector('#not-found');
+    assert.equal(await page.locator('#not-found').innerText(), TODAY);
+    assert.equal(await page.locator('#building-step, #census-label, #identity-line').count(), 0);
+    assert.equal(rec.census.length, 1); if (name !== 'no answer in time') await cleaned(page);
+    else assert.equal(await page.locator('script[src*="census"]').count(), 0);
+  }, world(census, o));
+}
+
+await scenario('Census: another state the address search does not hold is asked too', async (page, rec) => {
+  await page.goto(at('300 Example Ave, Springfield, IL 62799'));
+  await page.waitForSelector('#building-step', { timeout: 30000 });
+  assert.match(await page.locator('#census-label').innerText(), LABEL); assert.equal(rec.census.length, 1);
+}, world(answers(cm(undefined, 'SPRINGFIELD', 'IL', '62799')), { fips: '17167', st: 'IL' }));
+
+await scenario('Census: never asked for an address the address search holds, nor for one in Los Angeles County', async (page, rec) => {
+  await page.goto(at('102 Main St, Santa Ana'));
+  await page.waitForSelector('#facts');
+  assert.equal(await page.locator('#identity-line').count(), 0);
+  await page.goto('about:blank'); await page.goto(at('100 Sample Ave, Los Angeles, CA 90001'));
+  await page.waitForSelector('#facts');
+  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
+  assert.deepEqual(rec.census, []);
+}, world(answers(cm()), { search: () => [0, [santaAna('102', 'Main St', -117.87)]] }));
 
 await scenario('contradiction: a parcel number handed over with another parcel\'s address asks, and shows no property', async (page) => {
   await page.goto(at('100 Sample Ave, Los Angeles, CA 90001', '', '&parcel=9990001002'));

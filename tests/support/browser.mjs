@@ -52,6 +52,11 @@ export function isStopsRequest(url) {
 }
 const stopsUnavailable = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: '{"error":{"code":503,"message":"transit stops not mocked in this suite"}}' });
 
+// An address outside Los Angeles County that the address search does not hold is asked of the Census Bureau geocoder (core/census-address.js),
+// whose answer is a script. A suite that does not test it gets "no match"; one that does passes { census: true } to newContext.
+export const isCensusRequest = (url) => { try { return new URL(url).hostname === 'geocoding.geo.census.gov'; } catch { return false; } };
+export const censusAnswer = (r, answer = { result: { addressMatches: [] } }) => r.fulfill({ status: 200, contentType: 'application/javascript', body: `/**/${new URL(r.request().url()).searchParams.get('callback')}(${JSON.stringify(answer)});` });
+
 /** The visible text of a part of the page without the "Your spaces" card, for suites about the rest of the page (the card has its own suite). */
 export const textBesidesSpaces = async (page, sel = 'main') => (await page.locator(sel).innerText()).replace(await page.evaluate(() => document.getElementById('your-spaces')?.innerText || '\u0000'), '');
 
@@ -67,12 +72,13 @@ export const launchBrowser = async () => {
   const browser = await loadPlaywright()[browserName].launch();
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (opts = {}) => {
-    const { identity = false, spaces = false, stops = false, ...rest } = opts ?? {};
+    const { identity = false, spaces = false, stops = false, census = false, ...rest } = opts ?? {};
     const ctx = await newContext(rest);
     if (!stops) {
       wrapRoutes(ctx, isStopsRequest, stopsUnavailable);
       await ctx.route(isStopsRequest, stopsUnavailable); // a suite that installs no route at all still must not reach the service
     }
+    if (!census) wrapRoutes(ctx, isCensusRequest, (r) => censusAnswer(r));
     if (!spaces) wrapRoutes(ctx, isSpacesRequest, spacesNothing);
     if (identity) return ctx;
     const route = ctx.route.bind(ctx);

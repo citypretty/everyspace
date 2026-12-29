@@ -17,7 +17,7 @@ import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { NO_LOCAL_DATA } from '../core/asset-types.js';
 import { DEFAULT_SOURCE } from '../core/data/assumptions.js';
 import { initQuestions, REASSURE } from './questions.js'; // owner questions: the guided card lives in questions.js
-import { initLotMap } from './lot-map.js';
+import { initLotMap, photoUrl } from './lot-map.js';
 import { initContextMap } from './context-map.js';
 import * as OPP from '../core/opportunities.js';
 import { countEstimate, noteSource } from '../core/site-counts.js';
@@ -176,7 +176,7 @@ const humanKeys = (t) => t.replace(/\b[a-z]+(?:_[a-z]+)+\b/g, (k) => factLabel(k
 // state (in memory only)
 // ---------------------------------------------------------------------------------------------------------------
 const S = {
-  run: 0, busy: false, address: '', phase: 'address', // address | confirm | candidates | unit | results
+  run: 0, busy: false, address: '', phase: 'address', // address | confirm | candidates | building | unit | results
   result: null, confirmed: false, path: '', countyMatched: '', // path: 'county' | 'fallback' (which lookup produced the profile)
   base: null, extra: {}, owner: {}, profile: null, loading: new Set(), latePool: 0, notFound: false, serviceDown: false, hints: {},
   includeInvestments: false, overrides: {}, editInput: null,
@@ -229,6 +229,19 @@ async function placeOutsideLA(text) {
     const exact = same.find((s) => !CORE_PARCEL.directionDiffers(text, s.text)) ?? null;
     return { exact, near: exact ? null : same[0]?.text ?? null }; // near: only a direction (N/S/E/W) differs, to be confirmed
   } catch { return { exact: null, near: null }; }
+}
+/** The address search does not hold the address: the Census Bureau's match with the buildings to choose from, or null (core/census-address.js). */
+async function askCensus(text) {
+  if (!spacesOn || S.picked || S.handParcel || S.noCensus) return null;
+  try { return await (await import('../core/census-address.js')).censusPlace(text, { fetch: lookupFetch, now: nowIso() }); } catch { return null; }
+}
+/** Its point is only somewhere along the street, so no building is taken: the owner chooses, then the same lookup goes on from that building. */
+function askBuilding(census) {
+  S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy'); progress.done();
+  S.census = census; S.picked = null; S.base = null; S.extra = {}; recompute();
+  S.result = { kind: 'building' }; S.phase = 'building'; S.focusId = 'h-building';
+  announce('We found the street address. Which building is yours?');
+  renderAll();
 }
 
 const unitUi = { q: '', active: -1 };
@@ -307,7 +320,7 @@ async function lookup(extra = {}) {
   S.hostRun = S.askedRun === -1 ? -1 : run;
   S.busy = true; els.submit.disabled = true; els.submit.classList.add('busy');
   announce('Finding your property…');
-  if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit' || S.phase === 'identity') S.phase = 'address';
+  if (S.phase === 'confirm' || S.phase === 'candidates' || S.phase === 'unit' || S.phase === 'identity' || S.phase === 'building') S.phase = 'address';
   progress.start();
   renderAll();
   const now = nowIso();
@@ -341,6 +354,8 @@ async function lookup(extra = {}) {
     if (spacesOn && !pick && !S.picked && id.status === 'outside_coverage' && !otherState(typed.base)) {
       const place = await placeOutsideLA(typed.base); if (run !== S.run) return; // checked before S is written: another address may be on its way
       S.picked = place.exact;
+      const census = await askCensus(typed.base); if (run !== S.run) return;
+      if (census) { S.identity = id; askBuilding(census); return; }
       if (place.near) id = withSuggestions(id, [place.near]);
       // a city name the county record does not use (a neighbourhood, a misspelling): the locator's own addresses, to choose from
       else if (!S.picked && !S.handParcel && !/\d{5}\s*$/.test(asTyped)) { const l = await findLoose(asTyped, { ...idDeps, timeoutMs: 5000 }); if (run !== S.run) return; id = withSuggestions(id, l.exact ? [l.exact] : l.suggestions); }
@@ -420,6 +435,11 @@ async function lookup(extra = {}) {
     if (out.kind === 'confirm') S.countyMatched = out.matchedAddress;
   }
   if (run !== S.run) return;
+  // another state, and the address search has no match or only another address
+  if (S.identity?.fellBack === 'outside' && !S.placeOk && !extra.confirmMatchedAddress && !extra.parcelApn && (out.kind === 'none' || out.kind === 'confirm' || placeConflict(typed.base, out))) {
+    const census = await askCensus(typed.base); if (run !== S.run) return;
+    if (census) { askBuilding(census); return; }
+  }
   S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy');
   // never accept a match in a different city from the one typed (core/place-check.js): say so instead of showing another property
   // never accept a match in another city, or a handed-over parcel at another address, without the owner saying so (core/place-check.js):
@@ -639,7 +659,7 @@ function resetSession() {
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.latePool = 0; S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
   S.unit = null; S.typedUnit = null; S.askUnit = false; S.unitDirty = false; S.unitCount = null; S.wholeBuilding = false; S.ownerType = null; S.roofType = null; S.unitAsk = null; S.parcelApn = null; unitUi.q = ''; unitUi.active = -1;
-  S.path = ''; S.countyMatched = ''; S.picked = null; S.pickedDiff = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
+  S.path = ''; S.countyMatched = ''; S.picked = null; S.census = null; S.noCensus = false; S.pickedDiff = null; S.identity = null; S.residence = null; S.rulePlace = ''; S.feasAssume = {}; S.demand = null; S.demandFor = null; S.asking = null; S.placeOk = false;
   Q.reset(); // owner questions: forget "I don't know" and skipped
   progress.done();
 }
@@ -899,6 +919,7 @@ function renderLookup() {
       <div style="margin-top:10px"><button class="btn" id="cand-none" type="button" data-act="cand-none">None of these. I will add the details myself</button></div></section>`);
   }
   if (S.phase === 'identity' && S.result?.id) parts.push(identityHtml(S.result.id));
+  if (S.phase === 'building' && S.census) parts.push(buildingStepHtml(S.census));
   if (S.phase === 'unit' && S.unitAsk) parts.push(unitStepHtml());
   els.lookup.innerHTML = parts.join('');
   if (S.phase === 'unit') paintUnitList();
@@ -919,6 +940,29 @@ function identityHtml(id) {
     <div class="row" style="margin-top:10px"><button class="btn" id="id-none" type="button" data-act="confirm-no">None of these. Edit the address</button>
     <button class="btn" id="id-manual" type="button" data-act="cand-none">Add the details myself</button></div>
     <p class="tiny muted" style="margin-top:8px">Parcels: ${esc(PARCEL_CREDIT)}.</p></section>`;
+}
+
+// ---- which building is yours? (core/census-address.js: the point is along the street, not on a roof) ----------------------
+function buildingStepHtml({ match, buildings, label }) {
+  const polys = (g) => (g.type === 'MultiPolygon' ? g.coordinates : [g.coordinates]);
+  const pts = [[match.lng, match.lat], ...buildings.flatMap((b) => polys(b.polygon).flatMap((p) => p[0]))];
+  const kx = 111320 * Math.cos((match.lat * Math.PI) / 180), ky = 110540, pad = 8, xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const w = Math.min(...xs) - pad / kx, e = Math.max(...xs) + pad / kx, s = Math.min(...ys) - pad / ky, n = Math.max(...ys) + pad / ky;
+  const W = (e - w) * kx, H = (n - s) * ky, u = Math.max(W, H) / 100;
+  const xy = (lng, lat) => `${((lng - w) * kx).toFixed(2)},${((n - lat) * ky).toFixed(2)}`;
+  const spot = (tag, lng, lat, a, b) => { const [x, y] = xy(lng, lat).split(','); return `<${tag} ${a}="${x}" ${b}="${y}"`; };
+  const shapes = buildings.map((b, i) => `<g data-act="building-pick" data-i="${i}"><path fill-rule="evenodd" d="${polys(b.polygon).flat().map((r) => `M${r.map((p) => xy(p[0], p[1])).join('L')}Z`).join('')}"/>${spot('text', b.at.lng, b.at.lat, 'x', 'y')} font-size="${(5 * u).toFixed(2)}">${i + 1}</text></g>`).join('');
+  const list = buildings.map((b, i) => `<li class="row between" style="padding:8px 0;border-top:${i ? '1px solid var(--line)' : '0'}">
+      <span><strong>Building ${i + 1}</strong><br><span class="small muted">about ${esc(nf.format(b.areaSqft))} sq ft on the ground, ${esc(nf.format(Math.round(b.distanceM * 3.28084)))} ft from the point</span></span>
+      <button class="btn sm" id="bld-pick-${i}" type="button" data-act="building-pick" data-i="${i}" aria-label="Building ${i + 1} is mine">This is mine</button></li>`).join('');
+  return `<section class="card" aria-labelledby="h-building" id="building-step"><h2 id="h-building" tabindex="-1">Which building is yours?</h2>
+    <p style="margin-top:8px"><strong id="matched-address">${esc(match.text)}</strong></p>
+    <p class="callout" id="census-label" style="margin-top:8px">${esc(label)}</p>
+    <svg class="bld-map" viewBox="0 0 ${W.toFixed(2)} ${H.toFixed(2)}" role="img" aria-label="The nearest buildings, numbered as in the list below, and the point along the street"><image href="${esc(photoUrl([w, s, e, n], 640))}" width="${W.toFixed(2)}" height="${H.toFixed(2)}" preserveAspectRatio="none"/>${shapes}${spot('circle', match.lng, match.lat, 'cx', 'cy')} r="${(1.4 * u).toFixed(2)}"/></svg>
+    <p class="tiny muted">North is up. The dot is the point along the street. Aerial photo: USDA NAIP (US Government imagery). Buildings: Overture Maps Foundation (ODbL), © OpenStreetMap contributors.</p>
+    <ul class="plain" style="list-style:none;padding:0;margin-top:8px">${list}</ul>
+    <div class="row" style="margin-top:10px"><button class="btn" id="bld-edit" type="button" data-act="confirm-no">Edit the address</button>
+    <button class="btn" id="bld-none" type="button" data-act="cand-none">None of these. I will add the details myself</button></div></section>`;
 }
 
 // ---- which unit is yours? ---------------------------------------------------------------------------------------------
@@ -1103,6 +1147,7 @@ function otherState(text) { const t = parseTyped(String(text ?? '')); return t.o
 function identityLineHtml() {
   const id = S.identity;
   if (id?.fellBack === true && !S.notFound) return '<p class="small muted" id="identity-line" data-identity="unconfirmed">This property was found by the address search; its parcel was not checked against the county parcel record this time. Check the address and parcel number.</p>';
+  if (S.census && S.picked) return `<div class="small muted" id="identity-line" data-identity="census"><p>${esc(S.census.label)}</p><p><button class="btn sm" id="building-again" type="button" data-act="building-again">Not mine: pick another building</button></p></div>`;
   if (!id || id.status !== 'matched' || !id.property) return '';
   const j = id.property.jurisdiction;
   const rulesOf = j.unincorporated ? 'unincorporated Los Angeles County' : j.city ? `the City of ${j.city}` : 'not known';
@@ -2293,6 +2338,17 @@ document.addEventListener('click', (ev) => {
     return;
   }
   if (act === 'confirm-no') { S.phase = 'address'; S.result = null; announce('Edit the address and search again.'); renderAll(); els.input.focus(); els.input.select(); return; }
+  if (act === 'building-pick') {
+    const c = S.census, at = c?.buildings[Number(b.dataset.i)]?.at;
+    if (S.busy || !at) return;
+    S.picked = { text: c.match.text, ...at, precision: 'rooftop', pointSource: 'the building you chose (Overture Maps outline); address matched by the US Census Bureau geocoder', pointMethod: 'a point inside the building you chose' };
+    lookup(); return;
+  }
+  if (act === 'building-again') {
+    if (!canRestart()) return;
+    const c = S.census, a = S.address;
+    resetSession(); S.run++; S.address = a; askBuilding(c); return;
+  }
   if (act === 'id-pick') { const pa = b.dataset.parcel; if (/^\d{10}$/.test(pa)) lookup({ identityParcel: pa }); return; }
   if (act === 'id-address') {
     // an address suggested for text that could not be found as typed: looked up as if it had been typed, with the unit and the scope kept
@@ -2326,6 +2382,7 @@ document.addEventListener('click', (ev) => {
   if (act === 'back-units') { ev.preventDefault(); S.afterBack = 'f-units_available_to_rent'; if (history.state && history.state.v === 'earn') history.back(); else showProperty(true); return; }
   if (act === 'fact-choice') { chooseFact(b.dataset.key, b.dataset.v, b.id); return; }
   if (act === 'cand-none') {
+    if (S.phase === 'building') S.noCensus = true; // answered: not asked again for this address
     S.phase = 'results'; S.notFound = false; S.base = S.result?.profile ?? createProfile(); S.extra = {}; recompute();
     announce('Add what you know about your property below.'); S.keepStatus = true; S.focusId = 'h-profile'; renderAll(); return;
   }

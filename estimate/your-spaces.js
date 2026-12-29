@@ -87,7 +87,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const chips = !s.onlyIfAway && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${usd(u.monthly)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
     const guest = s.canBeGuest ? `<div class="ys-chips">${chip('ys-guest', `backBuilding:${answers.backBuilding === 'guest' ? 'garage' : 'guest'}`, answers.backBuilding === 'guest', 'It is a guest house')}</div>` : '';
     const F = r.facts;
-    const steps = s.id === 'units' || s.id === 'one_home' ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms in each home', F.bedroomsEach, 0, 5)}</div>`
+    const steps = s.id === 'units' || s.id === 'one_home' || (s.id === 'second_home' && F.multi && !r.spaces.some((x) => x.id === 'units')) ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms in each home', F.bedroomsEach, 0, 5)}</div>`
       : !F.multi && (s.id === 'rooms' || (s.id === 'home' && !r.spaces.some((x) => x.id === 'rooms'))) ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms', F.bedrooms, 0, 9)}${F.liveHere ? step('bedroomsUsed', 'You use', Math.min(F.bedroomsUsed, F.bedrooms), 0, F.bedrooms) : ''}</div>` : '';
     const right = /^inferred/.test(s.tag ?? '') && (s.id === 'garage' || s.id === 'driveway') ? `<div class="ys-chips">${chip(`ys-yes-${s.id}`, `${s.id}:true`, false, 'Yes, I have this')}${chip(`ys-no-${s.id}`, `${s.id}:false`, false, 'I do not')}</div>` : '';
     return `<li class="ys-item${off ? ' is-off' : ''}" data-space="${esc(s.id)}"><div class="ys-row"><h3>${esc(s.label)}${shown ? '' : tagHtml(s.tag)}</h3>${money}</div>
@@ -120,7 +120,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       return `<text x="${x}" y="${y}">${money ? `<tspan x="${x}" dy="-.55em">${esc(name)}</tspan><tspan x="${x}" dy="1.1em">${esc(money)}</tspan>` : esc(name)}</text>`;
     };
     const shapes = [];
-    const parts = [], short = { guest_house: 'Guest house', rooms: 'Rooms', home: 'Home', units: 'Homes', garage: r.spaces.find((s) => s.id === 'garage')?.label.startsWith('Back') ? 'Back building' : 'Garage', driveway: 'Parking', shed: 'Shed' };
+    const parts = [], short = { guest_house: 'Guest house', second_home: 'Second home', rooms: 'Rooms', home: 'Home', units: 'Homes', garage: r.spaces.find((s) => s.id === 'garage')?.label.startsWith('Back') ? 'Back building' : 'Garage', driveway: 'Parking', shed: 'Shed' };
     for (const s of r.spaces) {
       if (s.onlyIfAway && r.spaces.some((x) => x.id === 'rooms')) continue;
       for (const w of s.where) { const p = r.best.picks[s.id]; parts.push(area(s.id, w, p ? '' : 'is-off', short[s.id] ?? s.label, p ? usd(p.monthly) : '')); }
@@ -184,7 +184,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
     const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers });
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
-    const lot = wholeLotNote(r.facts.units, r.facts.liveHere); // liveHere: the best mix leaves out the home the owner keeps
+    const lot = wholeLotNote(r.facts.units, r.facts.liveHere && r.facts.multi); // liveHere: the best mix leaves out the home the owner keeps
     const now = JSON.stringify([key, r, early, isPoolPending(), lot, [...open]]);
     if (!force && now === sig && !mount.hidden) return;
     sig = now; last = r;

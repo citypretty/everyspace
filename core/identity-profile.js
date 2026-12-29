@@ -43,6 +43,22 @@ export function identityAttributes(property, now) {
   return out;
 }
 
+const OF_RECORD = /second (living-area|improvement) record/;
+/**
+ * The second dwelling the county record lists (identityAttributes above), or null when it lists none, when the owner says there is none, or
+ * when it is not this part's to count (a shared fact dropped by unitOfBuildingRecord). An owner's own size or bedroom count replaces the record's.
+ * @param {any} at a profile's attributes
+ * @returns {null|{sqft:number, sqftSaid:boolean, beds:number|null, bedsSaid:boolean, rollYear:string|null}}
+ */
+export function recordedSecondDwelling(at) {
+  const get = (/** @type {string} */ k) => { const a = at?.[k]; return a && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined ? a : null; };
+  const all = ['adu_present', 'adu_area_sqft', 'adu_bedrooms'].map(get), [present, area, beds] = all;
+  if (!all.some((a) => OF_RECORD.test(String(a?.method ?? ''))) || present?.value === false || !(Number(area?.value) > 0)) return null;
+  const said = (/** @type {any} */ a) => a?.tag === 'owner-confirmed';
+  return { sqft: Math.round(Number(area.value)), sqftSaid: said(area), beds: beds && Number(beds.value) >= 0 ? Number(beds.value) : null, bedsSaid: said(beds),
+    rollYear: /^assessor roll (\d{4})$/.exec(String(at?.use_code?.method ?? ''))?.[1] ?? null };
+}
+
 /**
  * The jurisdiction attribute from an assessor jurisdiction (jurisdictionOf): the tax-rate city, or unincorporated.
  * @param {any} j @param {string} now

@@ -210,6 +210,19 @@ await scenario('an ADU permit that is only issued: said, and nothing else change
   assert.equal(await page.locator('[data-space="guest_house"]').count(), 0);
   assert.equal(await page.locator('[data-space="garage"]').count(), 1);
 }, undefined, { permits: [{ permit_nbr: 'p', adu_changed: '1', issue_date: '2024-02-03T00:00:00.000', status_desc: 'Issued', square_footage: '700', work_desc: 'CONVERT GARAGE TO ADU' }] });
+const onRoll = (value, method = 'test') => ({ value, tag: 'measured', source: 'LA County Assessor', method });
+await scenario('a second home on the county record, with an ADU permit of 2019: one space, and the lot still asks which part is yours', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /permitted as an ADU, 2019/.test(document.querySelector('[data-space="second_home"]')?.textContent ?? ''));
+  assert.match(await text(page, '[data-space="second_home"]'), /Second home on the lot — 600 sq ft, 1 bedroom \(county record, 2026\) \$2,550 \/month permitted as an ADU, 2019 \(City of Los Angeles permit\)/);
+  assert.match(await text(page, '[data-space="rooms"]'), /2 spare bedrooms \$2,666/);
+  assert.match(await text(page, '#ys-total'), /\$5,216/);
+  assert.match(await text(page, '#ys-whole-lot'), /^For the whole lot — tell us which part is yours/);
+  assert.equal(await page.locator('[data-space="garage"], [data-space="guest_house"], [data-space="units"], [data-add="garage_home"], [data-add="adu"]').count(), 0);
+  assert.equal(await page.locator('.ys-map [data-map="second_home"]').count(), 1);
+  if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'second-home.png') });
+}, undefined, { permits: [{ permit_nbr: 'p', permit_type: 'Bldg-Alter/Repair', issue_date: '2019-05-06T00:00:00.000', status_desc: 'Permit Finaled', work_desc: 'CONVERT GARAGE TO ADU' }],
+  change: { use_code: onRoll('0100', 'assessor roll 2026'), units: onRoll(2), bedrooms: onRoll(4), living_area_sqft: onRoll(1974), adu_present: onRoll(true, 'second living-area record on the county record (record 2)'), adu_area_sqft: onRoll(600, 'living area of the second improvement record (SQFTmain2)'), adu_bedrooms: onRoll(1, 'bedrooms of the second improvement record (Bedrooms2)') } });
 await scenario('a church with bedrooms on record is not a home', async (page) => {
   await open(page, FX.house.address);
   assert.match(await text(page, '#ys-notice'), /does not say this is a home/);

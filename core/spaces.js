@@ -105,13 +105,6 @@ const isUnpriced = (s) => !s.onlyIfAway && !s.notCounted && !s.uses.some((/** @t
 /** What a total leaves out for want of a price, to stand wherever that total does. @param {string[]} names */
 export const notIncluded = (names) => (names.length ? `Not included: ${names.join(', ')} — ${NO_PRICE.charAt(0).toLowerCase()}${NO_PRICE.slice(1)}` : '');
 
-/** An ADU permit that a later permit undid, in words. @param {any} g laCityFacts().aduGone */
-export function goneSays(g) {
-  if (!g) return '';
-  const y = (/** @type {any} */ d) => /^\d{4}/.exec(String(d ?? ''))?.[0];
-  return `ADU permit ${y(g.date) ?? 'year not given'}; a ${y(g.by) ?? 'later'} permit removed it (City unit count)`;
-}
-
 /** Does a mapped alley run along the lot, away from its street edge? Then a back garage does not need the driveway. @param {any} geo */
 export function alleyBehind(geo) {
   const ring = geo?.parcel?.coordinates?.[0], fe = geo?.frontEdge?.coordinates;
@@ -263,10 +256,10 @@ export function buildSpaces(input) {
   const yearOf = (/** @type {any} */ p) => /^\d{4}/.exec(String(p?.date ?? ''))?.[0] ?? 'year not given';
   const asAdu = (/** @type {any} */ p) => (!p ? '' : p.built ? `permitted as an ADU, ${yearOf(p)} (City of Los Angeles permit)` : `ADU permit issued ${yearOf(p)}, not finalled`);
   const older = condo || land ? null : city?.aduOlder ?? null; // issued before 2020: a label on what is there, never a home of its own and no confirmation
-  const label = asAdu(permit) || asAdu(older?.built ? older : filed ?? older) || (condo || land ? '' : goneSays(city?.aduGone));
-  // a later permit's text casts doubt on the labelled ADU: a note and the inferred mark, never a price. The owner's own word that it is there settles it
+  const label = asAdu(permit) || asAdu(older?.built ? older : filed ?? older);
+  // a later permit's count or text casts doubt on the labelled ADU: a note and the inferred mark, never a price. The owner's own word that it is there settles it
   const labelled = permit ?? (older?.built ? older : null), aduSaid = ownerSays || guest || (at.adu_present?.tag === 'owner-confirmed' && at.adu_present.value === true);
-  const doubted = Boolean(labelled?.maybeGone && !aduSaid), doubtNote = doubted ? `. A ${yearOf({ date: labelled.maybeGone })} permit may have removed or changed it \u2014 confirm it is still there` : '';
+  const doubted = Boolean(labelled?.maybeGone && !aduSaid), doubtNote = doubted ? `. A ${yearOf({ date: labelled.maybeGone })} permit ${labelled.byCount ? 'records an ADU removed (City unit count)' : 'may have removed or changed it'} \u2014 confirm it is still there` : '';
   const sizeOf = (/** @type {number} */ n) => n.toLocaleString('en-US'), bedsOf = (/** @type {number} */ b) => (b === 0 ? 'studio' : `${b} bedroom${b === 1 ? '' : 's'}`);
   // the permitted ADU's own line already is this home, unless the two sizes differ too much to tell
   const sameHome = Boolean(possible && adu && near(permit.sqft ?? possible.sqft, possible.sqft));
@@ -318,7 +311,7 @@ export function buildSpaces(input) {
   const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
-    facts: { permitsFailed: Boolean(city?.permitsFailed), units: onLot, bedrooms: beds, bedroomsEach: ans.bedrooms ?? (multi && liveHere ? second?.beds : null) ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, ...(city?.aduGone ? { aduGone: goneSays(city.aduGone) } : {}), garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: poolNote === NOT_CHECKED || poolNote === NO_POOL_PERMIT, poolNote: poolNote === NOT_CHECKED ? 'Could not check the map for a pool' : poolNote === NO_POOL_PERMIT ? poolNote : null, poolAsk: Object.values(POOL_ASKS).includes(poolNote) ? poolNote : null, condo, land, multi },
+    facts: { permitsFailed: Boolean(city?.permitsFailed), units: onLot, bedrooms: beds, bedroomsEach: ans.bedrooms ?? (multi && liveHere ? second?.beds : null) ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: poolNote === NOT_CHECKED || poolNote === NO_POOL_PERMIT, poolNote: poolNote === NOT_CHECKED ? 'Could not check the map for a pool' : poolNote === NO_POOL_PERMIT ? poolNote : null, poolAsk: Object.values(POOL_ASKS).includes(poolNote) ? poolNote : null, condo, land, multi },
     spaces, best: chosen, additions, withAdditions: bestAdditions(additions, chosen.total), aduSite: lay?.aduSite ?? null,
   };
 }

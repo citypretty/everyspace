@@ -1,8 +1,8 @@
 // @ts-check
 // What the City of Los Angeles building permits (CC BY 4.0) say about one lot: a permitted ADU, and a garage. Issued 2020 on: the table's own
 // ADU column says it. The two older tables have no such column and no size; what their text says is only a label (`aduOlder`), never a home to
-// price. Description text never changes a price: only a later finished permit that lowers the City's own ADU count undoes an ADU permit (`aduGone`);
-// one whose text suggests the ADU was taken out or changed is a note beside it (`maybeGone`).
+// price. Neither a description nor a lowered ADU count changes a price: a later finished permit whose City ADU count is negative, or whose text suggests
+// the ADU was taken out or changed, is a note beside it (`maybeGone`).
 // Only asked for a parcel inside the city.
 import { callJson, qs } from './util.js';
 import { POOL_PERMIT_TABLES } from './la-city-pool-permits.js';
@@ -40,38 +40,37 @@ const newestFirst = (/** @type {any} */ a, /** @type {any} */ b) => (dayOf(a) < 
 const makesAdu = (/** @type {any} */ r) => (r.table ? ['Bldg-New', 'Bldg-Alter/Repair', 'Bldg-Addition'].includes(r.permit_type) && saysAdu(r.work_desc) : Number(r.adu_changed) > 0);
 /** The newest finished permit issued after this ADU's that passes a test. @param {any} adu @param {any[]} rows @param {(r:any)=>boolean} test */
 const laterDone = (adu, rows, test) => (dayOf(adu) ? rows.filter((r) => r !== adu && isDone(r) && dayOf(r) > dayOf(adu) && test(r)).sort(newestFirst)[0] ?? null : null);
-/** The permit that undid this ADU's: by the City's own ADU count, never by its text. @param {any} adu @param {any[]} rows */
-const undoneBy = (adu, rows) => laterDone(adu, rows, (r) => Number(r.adu_changed) < 0);
-/** For a finished ADU permit, the date of a later one whose text suggests the ADU was taken out or changed, unless a finished ADU permit of that day or later stands. @param {any} adu @param {any[]} rows */
+/** Does the City's own count say this permit takes an ADU away? @param {any} r */
+const countsDown = (r) => Number(r.adu_changed) < 0;
+/**
+ * For a finished ADU permit, the date of a later finished one that lowers the City's ADU count (`byCount`), or else whose text suggests the ADU was taken
+ * out or changed, unless a finished ADU permit of that day or later stands. @param {any} adu @param {any[]} rows
+ */
 const doubt = (adu, rows) => {
-  const by = isDone(adu) ? laterDone(adu, rows, (r) => suggestsAduGone(r.work_desc) && !rows.some((n) => makesAdu(n) && isDone(n) && dayOf(n) >= dayOf(r))) : null;
-  return by ? { maybeGone: dayOf(by) } : {};
+  const later = (/** @type {(r:any)=>boolean} */ test) => (isDone(adu) ? laterDone(adu, rows, (r) => test(r) && !rows.some((n) => makesAdu(n) && isDone(n) && dayOf(n) >= dayOf(r))) : null);
+  const counted = later(countsDown), by = counted ?? later((r) => suggestsAduGone(r.work_desc));
+  return by ? { maybeGone: dayOf(by), ...(counted ? { byCount: true } : {}) } : {};
 };
-/** The newest finished ADU permit that such a later permit undid, and the dates of both. @param {any[]} rows */
-function undone(rows) {
-  const adu = rows.filter((r) => makesAdu(r) && isDone(r)).sort(newestFirst)[0], by = adu ? undoneBy(adu, rows) : null;
-  return by ? { date: dayOf(adu), by: dayOf(by) } : null;
-}
 /** Could the ADU be gone after this permit, finished or not? Then an older permit is not used as a label. In doubt, yes. @param {any} r */
 const mayRemove = (r) => {
   const t = wordsOf(r.work_desc);
-  return suggestsAduGone(r.work_desc) || r.permit_type === 'Bldg-Demolition' || /\bDEMO/.test(t) || (new RegExp(ADU).test(t) && /REMOV|REVERT|(TO|INTO) (\S+ )*GARAGE/.test(t) && !saysAdu(t))
+  return suggestsAduGone(r.work_desc) || (isDone(r) && countsDown(r)) || r.permit_type === 'Bldg-Demolition' || /\bDEMO/.test(t) || (new RegExp(ADU).test(t) && /REMOV|REVERT|(TO|INTO) (\S+ )*GARAGE/.test(t) && !saysAdu(t))
     || (r.permit_type === 'Bldg-New' && !/ADU|ACCESSORY|GARAGE|CARPORT|SHED|PATIO|POOL/.test(t));
 };
 /**
- * The ADU permit of the older tables' rows, a finished one first, unless a later permit undid it or may have (the same day it only clears the
- * ground). A finished one that a later finished permit's text casts doubt on keeps its label, with the note. @param {any[]} rows every row read so far, newer tables included
+ * The ADU permit of the older tables' rows, a finished one first, unless a later permit may have undone it (the same day it only clears the
+ * ground). A finished one that a later finished permit's count or text casts doubt on keeps its label, with the note. @param {any[]} rows every row read so far, newer tables included
  */
 function olderAdu(rows) {
-  const stands = (/** @type {any} */ a) => !undoneBy(a, rows) && !rows.some((r) => mayRemove(r) && (dayOf(r) || '9999') > dayOf(a) && !(isDone(a) && isDone(r) && suggestsAduGone(r.work_desc)));
+  const stands = (/** @type {any} */ a) => !rows.some((r) => mayRemove(r) && (dayOf(r) || '9999') > dayOf(a) && !(isDone(a) && isDone(r) && (suggestsAduGone(r.work_desc) || countsDown(r))));
   const adus = rows.filter((r) => r.table && makesAdu(r) && stands(r)).sort(newestFirst);
   return adus.find(isDone) ?? adus[0] ?? null;
 }
 const base = (/** @type {any} */ r) => ({ permit: r.permit_nbr, date: String(r.issue_date ?? '').slice(0, 10), source: 'City of Los Angeles building permits (CC BY 4.0)', url: `https://data.lacity.org/d/${r.table ?? 'pi9x-tg5x'}` });
 
 /**
- * `aduPermit`: issued 2020 on. `aduOlder`: issued before that, a label only. `aduGone`: a finished ADU permit that a later one undid.
- * `maybeGone` on either: the date of a later permit whose text suggests the ADU was taken out or changed.
+ * `aduPermit`: issued 2020 on. `aduOlder`: issued before that, a label only.
+ * `maybeGone` on either: the date of a later permit that casts doubt on the ADU; `byCount`: by the City's unit count, not its text.
  * `permitsFailed`: the permits could not be read, which is not the same as none. @param {{apn?:string|null}} p @param {any} deps
  */
 export async function laCityFacts(p, deps) {
@@ -79,20 +78,19 @@ export async function laCityFacts(p, deps) {
   const b = /^\d{10}$/.test(apn) ? await callJson(`${PERMITS_URL}?` + qs({ $select: 'permit_nbr,issue_date,status_desc,adu_changed,square_footage,work_desc,permit_type', $where: `apn='${apn}'`, $limit: String(NEW_LIMIT) }), deps) : { ok: false };
   const got = b.ok && Array.isArray(/** @type {any} */ (b).json) ? /** @type {any[]} */ (/** @type {any} */ (b).json) : null;
   const rows = (got ?? []).filter((r) => !DEAD.test(String(r.status_desc ?? ''))), text = (/** @type {any} */ r) => String(r.work_desc ?? '');
-  const adus = rows.filter((r) => makesAdu(r) && !undoneBy(r, rows)), adu = adus.find(isDone) ?? adus[0] ?? null;
+  const adus = rows.filter(makesAdu), adu = adus.find(isDone) ?? adus[0] ?? null;
   const garage = rows.find((r) => /garage/i.test(text(r)) && !/demol|remov|conver|\badu\b|accessory dwelling/i.test(text(r)) && isDone(r)) ?? null;
-  const gone = adu ? null : undone(rows);
   return {
     aduPermit: adu ? { ...base(adu), built: isDone(adu), sqft: Number(adu.square_footage) > 0 ? Math.round(Number(adu.square_footage)) : null, fromGarage: /garage/i.test(text(adu)) && /conver/i.test(text(adu)) && !/garage to remain/i.test(text(adu)), garageStays: /garage to remain/i.test(text(adu)), ...doubt(adu, rows) } : null,
     garagePermit: garage ? base(garage) : null,
-    ...(gone ? { aduGone: gone } : !got || got.length >= NEW_LIMIT || (adu && isDone(adu)) ? {} : await fromOlder(apn, rows, deps)), // a list that was cut off could hide a removal
+    ...(!got || got.length >= NEW_LIMIT || (adu && isDone(adu)) ? {} : await fromOlder(apn, rows, deps)), // a list that was cut off could hide a removal
     ...(got ? {} : { permitsFailed: true }),
   };
 }
 
 /**
  * The two older tables, newest first, until they say something about an ADU. One that does not answer could hold a removal: then nothing is said.
- * @param {string} apn @param {any[]} newer @param {any} deps @returns {Promise<{aduOlder?:any, aduGone?:any}>}
+ * @param {string} apn @param {any[]} newer @param {any} deps @returns {Promise<{aduOlder?:any}>}
  */
 async function fromOlder(apn, newer, deps) {
   const rows = [...newer];
@@ -102,9 +100,8 @@ async function fromOlder(apn, newer, deps) {
     const got = r.ok ? /** @type {any} */ (r).json : null;
     if (!Array.isArray(got) || got.length >= OLDER_LIMIT) return {};
     rows.push(...got.filter((x) => !DEAD.test(String(x.status_desc ?? ''))).map((x) => ({ ...x, table: id })));
-    const adu = olderAdu(rows), gone = adu ? null : undone(rows);
+    const adu = olderAdu(rows);
     if (adu && isDone(adu)) return { aduOlder: { ...base(adu), built: true, ...doubt(adu, rows) } };
-    if (gone) return { aduGone: gone };
   }
   const adu = olderAdu(rows);
   return adu ? { aduOlder: { ...base(adu), built: false } } : {};

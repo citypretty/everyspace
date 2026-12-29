@@ -824,7 +824,7 @@ test('where the record lists two homes, confirming the estimate never adds or dr
     assert.equal((p.units?.count ?? 0) + (p.home ? 1 : 0) + (p.second_home ? 1 : 0), liveHere ? 1 : 2, JSON.stringify([type, sqft, beds, liveHere]));
   }
 });
-// ---- a permit's description never changes a price: only the City's own ADU count undoes an ADU permit
+// ---- neither a permit's description nor a lowered ADU count changes a price
 const BUILT = { permit_nbr: 'p', adu_changed: '1', square_footage: '600', issue_date: '2021-02-03', status_desc: 'CofO Issued', permit_type: 'Bldg-New', work_desc: 'NEW ADU' }, CONV = row('CONVERT GARAGE TO ADU', 2019);
 const LIVE_ADU = 2666 + 2550; // what 1201308 gives this house with the permitted ADU, whatever a later permit says
 const DOUBT = 'A 2023 permit may have removed or changed it \u2014 confirm it is still there';
@@ -839,12 +839,12 @@ test('a later finished permit whose text suggests the ADU is gone: a note and th
   for (const w of GONE) {
     assert.equal(suggestsAduGone(w), true, w);
     const newer = (await facts({ [NEW]: [BUILT, row(w, 2023)] })).got, r = lot({}, { city: newer }), g = by(r, 'guest_house');
-    assert.deepEqual([newer.aduPermit.maybeGone, newer.aduGone], ['2023-05-06', undefined], w);
+    assert.deepEqual([newer.aduPermit.maybeGone, newer.aduPermit.byCount], ['2023-05-06', undefined], w);
     assert.deepEqual([r.best.total, r.best.picks, r.withAdditions.total], [LIVE_ADU, plain.best.picks, plain.withAdditions.total], w);
     assert.ok(g.detail.endsWith(`permitted as an ADU, 2021 (City of Los Angeles permit). ${DOUBT}`), g.detail); assert.deepEqual([g.tag, r.best.unconfirmed], ['inferred', true]);
     // before 2020 it was a label only, and stays one
     const older = (await facts({ [NEW]: [row(w, 2023)], [MID]: [CONV] })).got, o = lot({}, { city: older });
-    assert.deepEqual([older.aduPermit, older.aduOlder.maybeGone, older.aduGone], [null, '2023-05-06', undefined], w);
+    assert.deepEqual([older.aduPermit, older.aduOlder.maybeGone, older.aduOlder.byCount], [null, '2023-05-06', undefined], w);
     assert.deepEqual([o.best, o.additions], [plainOld.best, plainOld.additions]); assert.ok(by(o, 'garage').detail.endsWith(DOUBT)); assert.equal(by(o, 'garage').tag, 'inferred');
   }
   const city = (await facts({ [NEW]: [BUILT, row('DEMOLISH ADU', 2023)] })).got;
@@ -854,21 +854,30 @@ test('a later finished permit whose text suggests the ADU is gone: a note and th
   for (const t of ['CONVERT GARAGE TO ADU', 'CONVERT GARAGE TO ADU 400 SF TO REAR', 'REMOVE ADU KITCHEN WALL', 'CHANGE ADU WINDOWS TO DUAL PANE', 'CONVERT ADU TO LARGER ADU', 'REMODEL ADU', 'NEW ADU', 'DEMOLISH (E) SFD, ADU TO REMAIN', 'DEMOLISH ALL STRUCTURES EXCEPT ADU', 'INTERIOR DEMOLITION OF SFD', 'REMOVE HOUSE ROOF', 'DEMOLISH SFD CARPORT', 'DEMOLISH DETACHED GARAGE', '', null]) assert.equal(suggestsAduGone(t), false, String(t));
   for (const [year, more] of [[2020, {}], [2023, { status_desc: 'Permit Expired' }], [2023, { status_desc: 'Issued' }]]) assert.deepEqual(lot({}, { city: (await facts({ [NEW]: [BUILT, row('DEMOLISH ADU', year, more)] })).got }), plain, 'an earlier or unfinished one says nothing');
 });
-test("a later finished permit that lowers the City's own ADU count undoes an ADU permit of any year", async () => {
+test("a later finished permit that lowers the City's own ADU count: a note and the inferred mark, and the price as before", async () => {
   const less = { ...BUILT, permit_nbr: 'l', adu_changed: '-1', issue_date: '2023-05-06', status_desc: 'Permit Finaled', work_desc: 'CHANGE OF USE' };
-  const { got, asked } = await facts({ [NEW]: [BUILT, less] }), said = 'ADU permit 2021; a 2023 permit removed it (City unit count)';
-  assert.deepEqual([got.aduPermit, got.aduGone, asked], [null, { date: '2021-02-03', by: '2023-05-06' }, [NEW]]);
-  const r = lot(withSecond(), { city: got }); assert.equal(r.facts.aduGone, said); assert.ok(by(r, 'second_home').detail.startsWith(said)); assert.equal(r.best.total, LIVE); assert.deepEqual(unitPriced(r), []);
-  const bare = lot({}, { city: got }); assert.deepEqual(bare.best, lot({}).best); assert.equal(by(bare, 'guest_house'), undefined);
-  const older = (await facts({ [NEW]: [less], [MID]: [CONV] })).got; assert.deepEqual([older.aduOlder, older.aduGone], [undefined, { date: '2019-05-06', by: '2023-05-06' }]);
-  for (const more of [{ issue_date: '2020-01-01' }, { status_desc: 'Issued' }, { status_desc: 'Permit Expired' }]) assert.equal((await facts({ [NEW]: [BUILT, { ...less, ...more }] })).got.aduPermit.date, '2021-02-03', 'an earlier or unfinished one undoes nothing');
+  const said = 'A 2023 permit records an ADU removed (City unit count) \u2014 confirm it is still there', second = { ...BUILT, permit_nbr: 's', issue_date: '2022-03-04' };
+  const plain = lot({}, { city: (await facts({ [NEW]: [BUILT] })).got });
+  for (const rows of [[BUILT, less], [BUILT, second, less], [{ ...BUILT, adu_changed: '2' }, less], [BUILT, { ...less, du_changed: '1' }], [BUILT, { ...less, work_desc: 'DEMOLISH ADU' }], [BUILT, row('DEMOLISH ADU', 2024), less]]) {
+    const { got, asked } = await facts({ [NEW]: rows }), r = lot({}, { city: got }), g = by(r, 'guest_house'), w = JSON.stringify(rows.map((x) => [x.adu_changed, x.work_desc]));
+    assert.deepEqual([got.aduPermit.date, got.aduPermit.maybeGone, got.aduPermit.byCount, asked], ['2021-02-03', '2023-05-06', true, [NEW]], w);
+    assert.deepEqual([r.best.total, r.best.picks, r.withAdditions.total], [LIVE_ADU, plain.best.picks, plain.withAdditions.total], w);
+    assert.ok(g.detail.endsWith(said), g.detail); assert.deepEqual([g.tag, r.best.unconfirmed], ['inferred', true]);
+    assert.doesNotMatch(JSON.stringify(lot(YES, { city: got }).spaces), /records an ADU removed/, 'the owner says it is there');
+  }
+  // before 2020 it was a label only, and stays one
+  const older = (await facts({ [NEW]: [less], [MID]: [CONV] })).got, o = lot({}, { city: older }), plainOld = lot({}, { city: (await facts({ [MID]: [CONV] })).got });
+  assert.deepEqual([older.aduPermit, older.aduOlder.maybeGone, older.aduOlder.byCount], [null, '2023-05-06', true]);
+  assert.deepEqual([o.best, o.additions], [plainOld.best, plainOld.additions]); assert.ok(by(o, 'garage').detail.endsWith(said)); assert.equal(by(o, 'garage').tag, 'inferred');
+  for (const more of [{ issue_date: '2020-01-01' }, { issue_date: '2021-02-03' }, { status_desc: 'Issued' }, { status_desc: 'Permit Expired' }]) assert.deepEqual(lot({}, { city: (await facts({ [NEW]: [BUILT, { ...less, ...more }] })).got }), plain, 'an earlier or unfinished one says nothing');
 });
-test('demolished, then built again: the newer ADU permit stands', async () => {
+test('demolished, then built again: the newer ADU permit answers the doubt', async () => {
   const again = { ...BUILT, permit_nbr: 'n', square_footage: '440', issue_date: '2024-02-03' };
   const counted = (await facts({ [NEW]: [BUILT, row('DEMOLISH ALL STRUCTURES', 2022, { adu_changed: '-1' }), again] })).got;
-  assert.deepEqual([counted.aduPermit.date, counted.aduPermit.sqft, counted.aduPermit.maybeGone, counted.aduGone], ['2024-02-03', 440, undefined, undefined]);
+  assert.deepEqual([counted.aduPermit.date, counted.aduPermit.sqft, counted.aduPermit.maybeGone], ['2021-02-03', 600, undefined]); // the permit 1201308 picks
+  assert.equal(lot({}, { city: counted }).best.total, LIVE_ADU);
   for (const rows of [[again, row('DEMOLISH ALL STRUCTURES', 2022), BUILT], [again, row('DEMOLISH ALL STRUCTURES', 2022)]]) {
-    const { got } = await facts({ [NEW]: rows }); assert.deepEqual([got.aduPermit.date, got.aduPermit.maybeGone, got.aduGone], ['2024-02-03', undefined, undefined]); assert.equal(lot({}, { city: got }).best.total, 2666 + 2290);
+    const { got } = await facts({ [NEW]: rows }); assert.deepEqual([got.aduPermit.date, got.aduPermit.maybeGone], ['2024-02-03', undefined]); assert.equal(lot({}, { city: got }).best.total, 2666 + 2290);
   }
 });
 test('every example home and 500 seeded variants with no word from the owner: the picks and totals of 1201308', async () => {

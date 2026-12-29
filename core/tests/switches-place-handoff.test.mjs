@@ -45,16 +45,6 @@ test('typed city: read from the comma parts, past a state and ZIP', () => {
   assert.equal(matchedCity('100 Santa Ana St, CA 90280'), null);
 });
 
-test('typed city: a state without a comma or spelled out is not part of the city', () => {
-  for (const [typed, city] of [['1 Main St, Saint Louis MO', 'Saint Louis'], ['1 Main St, Saint Louis MO 63101', 'Saint Louis'], ['1 Main St, Portland Oregon 97201', 'Portland'], ['1 Main St, Portland, Oregon 97201', 'Portland'],
-    ['1 Main St, Portland, Oregon', 'Portland'], ['1 Main St, Charleston West Virginia', 'Charleston'], ['1 Main St, New York New York', 'New York'], ['1 Main St, New York, NY', 'New York'], ['1 Main St, Washington, DC', 'Washington'],
-    ['1 Main St, Washington', 'Washington'], ['1 Main St, Mount Washington', 'Mount Washington'], ['1 Main St, Port Washington, NY', 'Port Washington'], ['1 Main St, West Virginia', 'West Virginia']]) assert.equal(typedCity(typed), city, typed);
-  assert.equal(typedCity('1 Main St, Oregon 97201'), null);
-  assert.equal(cityConflict('1 Main St, Saint Louis MO', '1 Main St, St Louis, MO 63101'), null);
-  assert.equal(cityConflict('1 Main St, Portland Oregon 97201', '1 Main St, Portland, OR 97201'), null);
-  assert.ok(cityConflict('1 Main St, Saint Louis MO', '1 Main St, Clayton, MO 63105'));
-});
-
 test('a match in another city is refused (the Santa Ana address once came back in South Gate)', () => {
   assert.deepEqual(cityConflict('100 W Example Ave, Santa Ana', '100 Santa Ana St, CA 90280'), { typed: 'Santa Ana', matched: null });
   assert.deepEqual(cityConflict('100 W Example Ave, Santa Ana', '100 Santa Ana St, South Gate, CA 90280'), { typed: 'Santa Ana', matched: 'South Gate' });

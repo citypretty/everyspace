@@ -2080,25 +2080,27 @@ function handedAssumptions(m, pending) {
     return { assumptions, assumptionNotes: m.handover.describeAssumptions(assumptions) };
   } catch { return {}; }
 }
-const spacesAt = (placeId) => S.spaces.filter((s) => s.property_id === placeId).map((s) => { const e = readDraft(s.id).estimate; return { id: s.id, category: s.category, title: s.title, from: e?.place === placeId ? e.space : null, notWith: e?.place === placeId && Array.isArray(e.notWith) ? e.notWith : [] }; });
 // The spaces picked in the estimate, worked out again from this page's own scan (core/spaces.js, the same prices and rules): the answer gets
-// `estimate`, the drafts to offer. Anything missing (another address, no rents, a lot whose part is not said) leaves the scan as it was.
+// `estimate`, the drafts to offer, or why there are none. Only for a place that is new to the account: at a saved one, and where anything is
+// missing (another address, a lot whose part is not said), the scan stays as it was.
 async function withDrafts(pending, address, res, residence) {
   if (!pending?.picks) return res;
   const D = await import('../core/space-drafts.js').catch(() => null); if (!D) return res;
-  if (!D.picksHold(pending, { address, parcel: res?.profile?.attributes?.parcel_id?.value }, Date.now())) { dropPicks(pending); return res; }
-  if (!res?.ok || res.needsUnit || !res.profile || res.part?.scope === 'whole_unsaid') return res;
+  const parcel = res?.profile?.attributes?.parcel_id?.value, now = Date.now(), held = D.picksHold(pending, { address, parcel }, now), otherParcel = !held && D.picksHold(pending, { address }, now);
+  if (!held) dropPicks(pending);
+  if (!(held || otherParcel) || !res?.ok || res.needsUnit || !res.profile || res.part?.scope === 'whole_unsaid') return res;
   try {
-    const [DD, R, C] = await Promise.all([import('../core/draft-details.js'), import('../core/providers/hud-safmr.js'), import('../core/providers/la-city-property.js')]);
+    const sp = splitAddress(res.address ?? address), DD = await import('../core/draft-details.js');
+    if (DD.isSaved(S.properties, { address: res.parts?.street ?? sp.street, city: res.parts?.city ?? sp.city, state: res.parts?.state ?? sp.state, postal_code: res.parts?.zip ?? sp.zip })) return res;
+    if (otherParcel) { const none = { drafts: [], why: 'the lookup here found a different parcel' }; return { ...res, estimate: { ...none, again: () => none } }; }
+    const [R, C] = await Promise.all([import('../core/providers/hud-safmr.js'), import('../core/providers/la-city-property.js')]);
     const picks = D.readPicks(pending.picks); if (!picks) return res;
-    const at = res.profile.attributes ?? {}, parcel = at.parcel_id?.value, deps = { fetch: (u, i) => fetch(u, i), now: new Date().toISOString(), timeoutMs: 8000 };
+    const at = res.profile.attributes ?? {}, deps = { fetch: (u, i) => fetch(u, i), now: new Date().toISOString(), timeoutMs: 8000 };
     const [rents, city] = await Promise.all([R.zipRents(res.parts?.zip ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(res.address ?? address)?.[1] ?? '', deps).catch(() => null),
       parcel && at.jurisdiction?.value?.city === 'Los Angeles' ? C.laCityFacts({ apn: String(parcel) }, deps).catch(() => ({ permitsFailed: true })) : null]);
-    const sp = splitAddress(res.address ?? address), place = DD.savedPlace(S.properties, { address: res.parts?.street ?? sp.street, city: res.parts?.city ?? sp.city, postal_code: res.parts?.zip ?? sp.zip });
-    const there = place ? spacesAt(place.id) : [];
-    const list = (liveHere) => { const ds = D.draftsFrom({ profile: res.profile, rents, city, picks, liveHere }), have = DD.alreadyThere(ds.map((d) => ({ ref: d.space, type: d.type, title: d.title, draft: d })), there); return ds.map((d) => ({ ...d, saved: have.has(d.space) })).filter((d) => d.saved || !DD.rivalThere(d, there)); };
+    const list = (liveHere) => { const p = { profile: res.profile, rents, city, picks, liveHere }, drafts = D.draftsFrom(p); return { drafts, why: drafts.length ? '' : D.whyNone(p) }; };
     const said = (v) => (v === 'yes' ? true : v === 'no' ? false : null);
-    return { ...res, estimate: { drafts: list(picks.said.liveHere ?? said(residence)), again: (v) => list(said(v)), covered: D.COVERED_TYPES, saved: place ? { types: [...there.map((x) => x.category), ...(there.some((x) => x.category === 'private_room') ? ['entire_home'] : [])] } : null } };
+    return { ...res, estimate: { ...list(picks.said.liveHere ?? said(residence)), again: (v) => list(said(v)), covered: D.COVERED_TYPES } };
   } catch (e) { console.warn('drafts from the estimate', e); return res; }
 }
 /** @param {HTMLElement} root @param {{pending?: object|null, onCancel?: (() => void)|null}} how  `pending` = the place handed over from the estimator */
@@ -2242,24 +2244,26 @@ async function saveProperty(result, pending = null) {
   const pl = result?.place ?? {};
   const street = clean(pl.address, 200), st = clean(pl.state, 2).toUpperCase(), state = /^[A-Z]{2}$/.test(st) ? st : null;
   const row = { host_id: S.user.id, title: clean(pl.title, 120) || street.slice(0, 120) || 'My place', address: street || null, city: clean(pl.city, 80) || null, ...(state ? { state } : {}), postal_code: clean(pl.zip, 10) || null, timezone: zoneForState(state) };
-  let place = null; // an estimate brought here again goes to the place it already made, however the first visit ended
-  const DD = pending?.picks ? await import('../core/draft-details.js') : null;
-  if (DD) { try { await loadAll(); } catch (e) { if (isAuthError(e)) await sessionOver(); throw e; } place = DD.savedPlace(S.properties, row); }
-  const known = Boolean(place);
-  try { place ??= must(await sb.from('properties').insert(row).select('id').single()); }
+  // drafts from the estimate are only for a place that is new to the account; at one that is there already everything below is an ordinary save
+  let DD = null;
+  if ((Array.isArray(result.spaces) ? result.spaces : []).some((x) => x?.draft)) {
+    DD = await import('../core/draft-details.js');
+    try { await loadAll(); } catch (e) { if (isAuthError(e)) await sessionOver(); throw e; }
+    if (DD.isSaved(S.properties, row)) DD = null;
+  }
+  let place;
+  try { place = must(await sb.from('properties').insert(row).select('id').single()); }
   catch (e) { if (isAuthError(e)) await sessionOver(); throw e; } // the panel shows the message and its button works again
   // b. what is rented there, the whole home first so that rooms can sit inside it
   const spaces = (Array.isArray(result.spaces) ? result.spaces : []).filter((x) => x && typeof x.ref === 'string')
-    .map((x) => { const category = Object.hasOwn(SPACE_TYPES, x.type) ? x.type : 'other'; return { ref: x.ref, category, title: clean(x.title, 120) || SPACE_TYPES[category], type: category, quantity: x.draft && x.quantity > 1 ? Math.min(500, x.quantity) : 1, draft: x.draft ?? null }; })
+    .map((x) => { const category = Object.hasOwn(SPACE_TYPES, x.type) ? x.type : 'other'; return { ref: x.ref, category, title: clean(x.title, 120) || SPACE_TYPES[category], quantity: DD && x.draft && x.quantity > 1 ? Math.min(500, x.quantity) : 1, draft: DD ? x.draft ?? null : null }; })
     .sort((x, y) => (y.category === 'entire_home') - (x.category === 'entire_home'));
-  const there = known ? DD.alreadyThere(spaces, spacesAt(place.id)) : new Map(), madeIds = [];
-  const idOf = new Map(there), noSpace = [], noSite = [], noCalendar = []; let home = known ? DD.homeAt(S.spaces, place.id) : null; // rooms added now sit inside the whole home that is there
+  const idOf = new Map(), noSpace = [], noSite = [], noCalendar = []; let home = null;
   for (const x of spaces) {
-    if (there.has(x.ref)) continue; // it stays exactly as the host has it
     const r = await sb.from('spaces').insert({ property_id: place.id, title: x.title, category: x.category, parent_space_id: x.category === 'private_room' ? home : null, quantity: x.quantity }).select('id').single();
     if (r.error) { if (isAuthError(r.error)) await sessionOver(); noSpace.push(x.title); continue; } // skipped and named at the end; the rest go on
-    idOf.set(x.ref, r.data.id); madeIds.push(r.data.id); if (x.category === 'entire_home' && !home) home = r.data.id;
-    if (x.draft && DD && !leaving) saveDraft(r.data.id, DD.detailsFrom(x.draft, place.id)); // a space made just now has no details of the host's to lose
+    idOf.set(x.ref, r.data.id); if (x.category === 'entire_home' && !home) home = r.data.id;
+    if (x.draft && !leaving) saveDraft(r.data.id, DD.detailsFrom(x.draft, place.id));
   }
   // c0. a listing link handed over from the estimate is connected to the whole home (or the first space), as if pasted
   const handed = pending?.listing ? (await import('../core/site-links.js').catch(() => null))?.recogniseLink(pending.listing) : null;
@@ -2268,12 +2272,11 @@ async function saveProperty(result, pending = null) {
     links.push({ channel: handed.channel, kind: handed.kind, url: handed.url, spaceRef: spaces[0].ref }); // spaces is sorted with the whole home first
   }
   // c. where each space is already listed, and the calendar links to read
-  const pairs = new Map(), sites = new Set(), calendars = new Set(), toSync = new Set(); // pairs: "space channel" -> whether its site was added
+  const pairs = new Map(), sites = new Set(), toSync = new Set(); // pairs: "space channel" -> whether its site was added
   for (const l of links) {
     const space_id = idOf.get(l?.spaceRef), channel = l?.channel, url = typeof l?.url === 'string' ? l.url : '';
     if (!space_id || typeof channel !== 'string' || !Object.hasOwn(SITES, channel) || !['listing', 'calendar'].includes(l.kind) || !/^https?:\/\//i.test(url)) continue;
-    const pair = `${space_id} ${channel}`, had = there.has(l.spaceRef) ? S.listings.find((x) => x.space_id === space_id && x.channel === channel) : null;
-    if (had && !pairs.has(pair)) pairs.set(pair, true); // on that site already: not added again; a calendar link pasted for it is still kept
+    const pair = `${space_id} ${channel}`;
     if (!pairs.has(pair)) {
       const r = await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: 'request', ...(l.kind === 'listing' ? { url } : {}) });
       if (r.error && isAuthError(r.error)) await sessionOver();
@@ -2283,29 +2286,27 @@ async function saveProperty(result, pending = null) {
       const feed = await sb.from('calendar_feeds').insert({ space_id, for_channel: channel }); // if this one fails, the site's row offers “Create link”
       if (feed.error && isAuthError(feed.error)) await sessionOver();
     } else if (!pairs.get(pair)) continue;
-    else if (l.kind === 'listing' && !had?.url) {
+    else if (l.kind === 'listing') {
       const r = await sb.from('channel_listings').update({ url }).eq('space_id', space_id).eq('channel', channel);
       if (r.error && isAuthError(r.error)) await sessionOver();
     }
     if (l.kind === 'calendar') {
       const r = await sb.from('calendar_imports').upsert({ space_id, channel, url }, { onConflict: 'space_id,channel' });
       if (r.error && isAuthError(r.error)) await sessionOver();
-      if (r.error) noCalendar.push(`the ${siteName(channel)} calendar link`); else { toSync.add(space_id); calendars.add(pair); }
+      if (r.error) noCalendar.push(`the ${siteName(channel)} calendar link`); else toSync.add(space_id);
     }
   }
   // d. the scan's ideas stay with the place in this browser, for the assistant, each with whether local rules were applied to its
   // figure. When there was no scan here (nothing found), the estimate's ideas are kept by name only: never a figure from the link,
   // and never when this page's scan ran (its answer, e.g. "not permitted" after "Do you live here?", is the one that counts).
   const ideas = scanIdeas(result);
-  if (!known) {
-    saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
-    saveAbout(place.id, result.about);
-  }
+  saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
+  saveAbout(place.id, result.about);
   // e. show it
   delete dlg().dataset.pending; clearPending();
   if (ADD.inline) ADD.inline.key = ''; // the panel that is saving stays until the new place is on the page
   if (dlg().open) closeDialog();
-  S.tab = 'places'; S.justAdded = madeIds; S.guide = { placeId: place.id, skipped: new Set() };
+  S.tab = 'places'; S.justAdded = [...idOf.values()]; S.guide = { placeId: place.id, skipped: new Set() };
   const show = async () => {
     try { await loadAll(); }
     catch (e) {
@@ -2323,13 +2324,11 @@ async function saveProperty(result, pending = null) {
   }
   // g. say what was added
   const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
-  const added = madeIds.length ? ` with ${count(madeIds.length, 'space')}${sites.size ? ` and ${count(sites.size, 'site')}` : ''}` : '';
+  const added = idOf.size ? ` with ${count(idOf.size, 'space')}${sites.size ? ` and ${count(sites.size, 'site')}` : ''}` : '';
   const missed = [...noSpace, ...noSite, ...noCalendar];
   const how = [noSpace.length ? '“Add a space”' : '', noSite.length ? '“Add a site”' : ''].filter(Boolean).join(' and ');
-  const more = [madeIds.length ? count(madeIds.length, 'space') : '', sites.size ? count(sites.size, 'site') : '', calendars.size ? count(calendars.size, 'calendar link') : ''].filter(Boolean);
-  if (known && !missed.length) toast(more.length ? `${andList(more)} added to the place you already have.` : 'Already in your listings. Nothing was added twice.', false, true);
-  else if (missed.length) toast(`${known ? 'Place updated' : 'Property added'}${added}, but ${andList(missed)} couldn't be added.${how ? ` Use ${how}.` : ''}${noCalendar.length ? ' Paste the calendar link under “Calendar connection”.' : ''}`, true);
-  else toast(madeIds.length ? `Property added${added}.` : 'Property added. Now add what you rent there.', false, true);
+  if (missed.length) toast(`Property added${added}, but ${andList(missed)} couldn't be added.${how ? ` Use ${how}.` : ''}${noCalendar.length ? ' Paste the calendar link under “Calendar connection”.' : ''}`, true);
+  else toast(idOf.size ? `Property added${added}.` : 'Property added. Now add what you rent there.', false, true);
 }
 // The address field gets the estimator's suggestions (loaded on first use; the field works as plain text without them).
 let suggestModule = null;

@@ -55,16 +55,18 @@ export function readPicks(text) {
   return { picks, said, owner };
 }
 
+const homes = (/** @type {number} */ n) => `${n} home${n === 1 ? '' : 's'}`;
 /**
- * Could the estimate have come from this place? The number of homes is the lookup's own: a link never brings a bigger building into range or
- * changes a count on record. An answer the card does not offer here (a condo's garage, say) did not come from it either.
+ * Why the estimate cannot have come from this place; '' when it can. The number of homes is the lookup's own: a link never brings a bigger
+ * building into range or changes a count on record. An answer the card does not offer here (a condo's garage, say) did not come from it either.
  * @param {any} attributes the lookup's own @param {any} picks readPicks() @param {any} own buildSpaces() from the lookup alone
  */
-function couldBeHere(attributes, picks, own) {
+function mismatch(attributes, picks, own) {
   const n = attributes.units?.tag === 'unavailable' ? null : attributes.units?.value ?? null, { said, owner } = picks;
-  if (own.facts.units > MAX_HOMES || (n !== null && owner.units !== undefined && owner.units !== n)) return false;
-  if (own.facts.multi && said.bedrooms > EACH_MAX) return false;
-  return !(own.facts.condo && ['garage', 'driveway', 'pool', 'basement', 'attic'].some((k) => said[k]));
+  if (n !== null && owner.units !== undefined && owner.units !== n) return `your estimate counted ${homes(owner.units)} and the property record here shows ${n}`;
+  if (own.facts.units > MAX_HOMES) return `the property record here shows more than ${MAX_HOMES} homes`;
+  if (own.facts.multi && said.bedrooms > EACH_MAX) return `your estimate has more than ${EACH_MAX} bedrooms in each home`;
+  return own.facts.condo && ['garage', 'driveway', 'pool', 'basement', 'attic'].some((k) => said[k]) ? 'the property record here shows a condo, and your estimate has spaces outside it' : '';
 }
 
 /** The kind of listing and its plain name, or null for a space that is not drafted. @param {any} s @param {any} u */
@@ -81,21 +83,35 @@ function named(s, u) {
   return storage ? { type: 'storage', title: storage } : null;
 }
 
+const geometryOf = (/** @type {any} */ p) => (p.geometry === undefined ? p.profile?.geometry ?? null : p.geometry);
+const mismatchAt = (/** @type {any} */ p) => mismatch(p.profile?.attributes ?? {}, p.picks, buildSpaces({ profile: p.profile, geometry: geometryOf(p), rents: p.rents, city: p.city ?? null }));
+/** The card worked out again here, with the picks and answers that still hold. @param {any} p what draftsFrom takes */
+function rebuilt(p) {
+  const { profile, rents, city = null, picks, liveHere = null } = p, geometry = geometryOf(p);
+  const was = picks.said.liveHere ?? true, now = liveHere ?? was;
+  const use = Object.fromEntries(Object.entries(picks.picks).filter(([id]) => now === was || !LIVED_IN.includes(id)));
+  const attributes = { ...(profile?.attributes ?? {}) };
+  for (const [k, v] of Object.entries(picks.owner)) attributes[k] = { ...attributes[k], value: v, tag: 'owner-confirmed', source: 'Owner' };
+  return { use, now, was, r: buildSpaces({ profile: { attributes }, geometry, rents, city, answers: { ...picks.said, liveHere: now, use } }) };
+}
+/** Why draftsFrom gives no draft for these picks, to finish "Your estimate's spaces were not carried over: ". @param {any} p what draftsFrom takes */
+export function whyNone(p) {
+  const why = mismatchAt(p); if (why) return why;
+  const { r, use } = rebuilt(p);
+  if (r.notice) return 'the property record here does not show a home';
+  return r.spaces.some((/** @type {any} */ s) => use[s.id]) ? 'the lookup here has no price to count for them' : 'the lookup here did not find those spaces';
+}
+
 /**
  * The drafts for a place: one per picked space that has a sourced price here too. Left out, never given a made-up price: a space with no price on
  * file, one the estimate does not count (an unconfirmed second home, a home only free if the owner moves out), and the other half of a pair
  * that cannot run together (pickBest's own rules).
  * @param {{profile:any, geometry?:any, rents:any, city?:any, picks:any, liveHere?:boolean|null}} p picks: readPicks(); liveHere: the owner's present answer, null when not given
- * @returns {Array<{space:string, type:string, title:string, quantity:number, sqft:number|null, sizeNote:string|null, price:number, unit:'month', mark:string|null, basis:string, sources:Array<{text:string,url:string}>, notWith:string[]}>}
+ * @returns {Array<{space:string, type:string, title:string, quantity:number, sqft:number|null, sizeNote:string|null, price:number, unit:'month', mark:string|null, basis:string, sources:Array<{text:string,url:string}>}>}
  */
-export function draftsFrom({ profile, geometry = profile?.geometry ?? null, rents, city = null, picks, liveHere = null }) {
-  if (!picks) return [];
-  if (!couldBeHere(profile?.attributes ?? {}, picks, buildSpaces({ profile, geometry, rents, city }))) return [];
-  const was = picks.said.liveHere ?? true, now = liveHere ?? was;
-  const use = Object.fromEntries(Object.entries(picks.picks).filter(([id]) => now === was || !LIVED_IN.includes(id)));
-  const attributes = { ...(profile?.attributes ?? {}) };
-  for (const [k, v] of Object.entries(picks.owner)) attributes[k] = { ...attributes[k], value: v, tag: 'owner-confirmed', source: 'Owner' };
-  const r = buildSpaces({ profile: { attributes }, geometry, rents, city, answers: { ...picks.said, liveHere: now, use } });
+export function draftsFrom(p) {
+  if (!p.picks || mismatchAt(p)) return [];
+  const { r, use, now, was } = rebuilt(p);
   if (r.notice) return [];
   const mine = r.spaces.filter((/** @type {any} */ s) => use[s.id] || (now !== was && LIVED_IN.includes(s.id))), best = pickBest(mine, /** @type {any} */ (use)).picks;
   return mine.flatMap((/** @type {any} */ s) => {
@@ -104,7 +120,6 @@ export function draftsFrom({ profile, geometry = profile?.geometry ?? null, rent
     const sqft = s.sqft > 0 ? Math.round(s.sqft) : null, sizeNote = sqft ? s.sizeNote ?? null : null;
     const sized = sizeNote && s.id !== 'home' && u.id !== 'parking' && !/inferred/.test(s.tag ?? '') ? `size ${sizeNote}` : ''; // the price rests on that size
     return [{ space: s.id, ...n, quantity: u.count > 1 ? u.count : 1, sqft, sizeNote, price: u.each ?? u.monthly, unit: 'month',
-      mark: [s.tag, sized, u.id === 'parking' ? '' : s.pricedAs, u.unconfirmed ? "rate's effective date not confirmed" : ''].filter(Boolean).join(', ') || null, basis: String(s.basis ?? ''), sources: u.sources.map((/** @type {any} */ x) => ({ text: String(x.text ?? x.publisher ?? ''), url: String(x.url ?? '') })),
-      notWith: [s.id === 'rooms' ? 'home' : s.id === 'home' ? 'rooms' : '', s.notWith ?? '', u.needsDriveway ? 'driveway' : ''].filter(Boolean) }]; // pickBest's rules, kept with the draft for a later visit
+      mark: [s.tag, sized, u.id === 'parking' ? '' : s.pricedAs, u.unconfirmed ? "rate's effective date not confirmed" : ''].filter(Boolean).join(', ') || null, basis: String(s.basis ?? ''), sources: u.sources.map((/** @type {any} */ x) => ({ text: String(x.text ?? x.publisher ?? ''), url: String(x.url ?? '') })) }];
   });
 }

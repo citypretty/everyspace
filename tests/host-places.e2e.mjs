@@ -623,11 +623,9 @@ try {
     b.db.spaces.find((s) => s.category === 'garage').title = 'My workshop';
     const before = JSON.stringify([b.db.properties, b.db.spaces, await kept(page)]);
     await page.goto('about:blank'); await page.goto(PAGE + link); await page.waitForSelector('dialog[open] [data-from-estimate]'); await found(page, 'dialog');
-    check(JSON.stringify(await drafts(page)) === JSON.stringify([['rooms', 'saved'], ['garage', 'saved']]) && /already in your places\. Nothing new to add/.test(await page.locator('.ap [data-ap=summary]').innerText()), `a second visit says they are already there (${JSON.stringify(await drafts(page))}, ${await page.locator('.ap [data-ap=summary]').innerText()})`);
-    await page.locator('dialog [data-ap=live-no]').check();
-    check(JSON.stringify(await drafts(page)) === JSON.stringify([['garage', 'saved']]), 'the whole home is not drafted beside the rooms already there');
-    await page.click('dialog [data-ap=add]'); await closed(page);
-    check(/Nothing was added twice/.test(await toastText(page)) && JSON.stringify([b.db.properties, b.db.spaces, await kept(page)]) === before, 'nothing is added twice and the host\'s own words and price stay');
+    check((await drafts(page)).length === 0 && await page.locator('.ap [data-ap=drafts-none]').count() === 0 && JSON.stringify(await ticked(page)) === JSON.stringify(['Whole home', 'Pool by the hour']), `a second visit offers no drafts: the estimate's ideas are ticked as they always were (${JSON.stringify([await drafts(page), await ticked(page)])})`);
+    await page.click('dialog [data-ap=cancel]'); await closed(page);
+    check(JSON.stringify([b.db.properties, b.db.spaces, await kept(page)]) === before, 'and changes nothing the host has');
     // another account in the same browser
     await noToast(page); await page.click('[data-act=signout]'); const yes = page.locator('dialog[open] [data-act=signoutnow]'); if (await yes.count()) await yes.click(); await page.waitForSelector('#authForm');
     check(Object.keys(await kept(page)).length === 0 && await page.evaluate(() => sessionStorage.getItem('everyspace.pendingPlace')) === null, 'signing out leaves no draft and no pick in the browser');
@@ -641,24 +639,28 @@ try {
       check(JSON.stringify(await drafts(c3.page)) === JSON.stringify([['rooms', true], ['garage', true]]), 'living there: the rooms again');
       await c3.context.close();
     }
-    // the place already has its whole home, listed on a site: the room goes inside it, and a pasted calendar link is kept
+    // the account already has the place: the estimate's picks change nothing, on the page or in what is saved
     {
-      const own = () => new Backend({ ...empty(), properties: [{ id: 'p1', title: 'Example', address: '200 Example St', city: 'Los Angeles', state: 'CA', postal_code: '90012', timezone: 'America/Los_Angeles', created_at: iso(now - 9e9) }],
-        spaces: [{ id: 'h1', property_id: 'p1', parent_space_id: null, category: 'entire_home', title: 'Our house', quantity: 1, created_at: iso(now - 8e9) }],
-        channel_listings: [{ id: 'l1', space_id: 'h1', channel: 'airbnb', status: 'live', booking_mode: 'request', url: 'https://www.airbnb.com/rooms/1', created_at: iso(now - 8e9) }] });
-      const visit = async (b) => { b.fn['calendar-sync'] = async () => ({ body: { synced: 1, results: [{ ok: true }] } }); const c = await open(b); await cityAnswers(c.context); await c.page.goto(PAGE + link); await c.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c.page, 'dialog'); return c; };
-      const b4 = own(), c4 = await visit(b4);
-      check(JSON.stringify(await drafts(c4.page)) === JSON.stringify([['rooms', true], ['garage', true]]), `the rooms are drafted for a place that has its whole home (${JSON.stringify(await drafts(c4.page))})`);
-      await c4.page.click('dialog [data-ap=add]'); await closed(c4.page);
-      check(JSON.stringify(posts(b4, 'spaces').map((s) => [s.category, s.parent_space_id])) === JSON.stringify([['private_room', 'h1'], ['garage', null], ['pool', null]]), `a room is saved inside the whole home that is there, so either booking blocks the other (${JSON.stringify(posts(b4, 'spaces'))})`);
-      await c4.context.close();
-      const b5 = own(), c5 = await visit(b5), ICAL = 'https://www.airbnb.com/calendar/ical/1.ics?s=x';
-      for (const box = c5.page.locator('dialog .ap [data-draft] input:checked, dialog .ap [data-ap=idea] input:checked'); await box.count();) await box.first().click();
-      await c5.page.locator('dialog .ap [data-ap=paste]').fill(ICAL); await c5.page.locator('dialog .ap [data-ap=link] select').selectOption('new:entire_home');
-      await c5.page.click('dialog [data-ap=add]'); await closed(c5.page); const said = await toastText(c5.page);
-      check(JSON.stringify(b5.db.calendar_imports.map((x) => [x.space_id, x.channel, x.url])) === JSON.stringify([['h1', 'airbnb', ICAL]]) && b5.count('POST', '/rest/v1/channel_listings') === 0 && b5.db.spaces.length === 1, `a calendar link pasted for a space already on that site is kept, and the site is not added again (${JSON.stringify(b5.db.calendar_imports)})`);
-      check(said === '1 calendar link added to the place you already have.', `and the note says so (${said})`);
-      await c5.context.close();
+      const visit = async (hash) => {
+        const b4 = new Backend({ ...empty(), properties: [{ id: 'p1', title: 'Example', address: '200 Example St', city: 'Los Angeles', state: 'CA', postal_code: '90012', timezone: 'America/Los_Angeles', created_at: iso(now - 9e9) }],
+          spaces: [{ id: 'r1', property_id: 'p1', parent_space_id: null, category: 'private_room', title: 'Blue room', quantity: 1, created_at: iso(now - 8e9) }],
+          channel_listings: [{ id: 'l1', space_id: 'r1', channel: 'airbnb', status: 'live', booking_mode: 'request', url: 'https://www.airbnb.com/rooms/1', created_at: iso(now - 8e9) }], calendar_imports: [{ space_id: 'r1', channel: 'airbnb', url: 'https://www.airbnb.com/calendar/ical/1.ics?s=x' }] });
+        b4.fn['calendar-sync'] = async () => ({ body: { synced: 1, results: [{ ok: true }] } });
+        const c4 = await open(b4); await cityAnswers(c4.context); await c4.page.goto(PAGE + hash); await c4.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c4.page, 'dialog');
+        await c4.page.locator('dialog .ap [data-ap=paste]').fill('https://www.airbnb.com/calendar/ical/2.ics?s=x'); await c4.page.locator('dialog .ap [data-ap=link] select').selectOption('new:private_room');
+        const shown = await c4.page.locator('dialog .ap').innerText(); await c4.page.click('dialog [data-ap=add]'); await closed(c4.page);
+        const out = [shown, await toastText(c4.page), ...['properties', 'spaces', 'channel_listings', 'calendar_feeds', 'calendar_imports'].map((t) => posts(b4, t)), b4.db.calendar_imports.find((x) => x.space_id === 'r1').url, Object.keys(await kept(c4.page))];
+        await c4.context.close(); return JSON.stringify(out).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, 'ID');
+      };
+      const withPicks = await visit(link), without = await visit(link.replace(/&picks=.*/, ''));
+      check(withPicks === without && /ical\/1\.ics/.test(withPicks), `a place the account has: the same page, the same saves and the same note with the picks as without (${withPicks.slice(-700)})`);
+    }
+    { // the record here disagrees with the estimate's number of homes: no drafts, and one line says why
+      const c5 = await open(new Backend(empty())); await cityAnswers(c5.context);
+      await c5.page.goto(PAGE + link.replace(/&picks=.*/, `&picks=${encodeURIComponent(JSON.stringify({ v: 1, picks: { units: 'lease' }, said: {}, owner: { units: 3 } }))}`)); await found(c5.page, '[data-add-slot]');
+      const line = c5.page.locator('.ap [data-ap=drafts-none]'), said = await line.count() ? await line.innerText() : '';
+      check((await drafts(c5.page)).length === 0 && said === "Your estimate's spaces were not carried over: your estimate counted 3 homes and the property record here shows 1.", `dropped drafts are said, with the reason (${said})`);
+      await shot(c5.page, 'drafts-dropped'); await c5.context.close();
     }
     { // picks held for the sign-in step too long are dropped; the address stays
       const c6 = await open(new Backend(empty()), { signedIn: false }); await cityAnswers(c6.context);
@@ -668,12 +670,6 @@ try {
       check((await drafts(c6.page)).length === 0 && await c6.page.evaluate(() => { const p = JSON.parse(sessionStorage.getItem('everyspace.pendingPlace')); return p.picks === '' && /200 Example/.test(p.address); }), 'picks held over two hours are dropped, the address is not');
       await c6.context.close();
     }
-    // another device: no local mark there, still nothing twice
-    const c2 = await open(b); await cityAnswers(c2.context);
-    await c2.page.goto(PAGE + link); await c2.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c2.page, 'dialog');
-    await c2.page.click('dialog [data-ap=add]'); await closed(c2.page);
-    check(JSON.stringify([b.db.properties, b.db.spaces]) === JSON.stringify(JSON.parse(before).slice(0, 2)) && Object.keys(await kept(c2.page)).length === 0, 'on another device nothing is added twice either');
-    await c2.context.close();
   }
 
   // ---------------------------------------------------------------- 6. header links, and small screens

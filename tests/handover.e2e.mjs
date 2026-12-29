@@ -268,7 +268,9 @@ try {
     check(feasLines.length > 0 && feasLines.every((t) => /^(Can run here|Not feasible here|Not confirmed yet)/.test(t.trim())), `host: every idea says whether it can run here (${feasLines.slice(0, 3).join(' | ')})`);
     check(/parcel was not checked against the county parcel record|One county parcel matches/.test(await text(page, '.ap [data-ap=identity]')), 'host: says whether the parcel was checked against the county record');
     const tickedKeys = await page.locator('.ap [data-ap=idea]:has(input:checked)').evaluateAll((els) => els.map((e) => e.dataset.key));
-    check(JSON.stringify(tickedKeys.sort()) === JSON.stringify([...inTotal].sort()), `host: exactly the options in the estimate's total start ticked (${tickedKeys})`);
+// the spaces picked under "Your spaces" arrive as ticked drafts, and those kinds are not ticked a second time in the ideas
+    const drafted = await page.locator('.ap [data-draft]:has(input:checked)').evaluateAll((els) => els.map((e) => e.dataset.draft)), byDraft = (k) => drafted.length > 0 && /^(entire_home|private_room|adu|garage|parking|driveway|storage|apartment_unit)/.test(k);
+    check(drafted.includes('home') && JSON.stringify(tickedKeys.sort()) === JSON.stringify(inTotal.filter((k) => !byDraft(k)).sort()), `host: exactly the options in the estimate's total start ticked, the whole home as its draft (${JSON.stringify([tickedKeys, drafted, inTotal])})`);
     const hostIdea = (key) => page.locator(`.ap [data-ap=idea][data-key="${key}"]`).locator('xpath=..');
     // 3. every option the estimator ranked has the same status and the same net figure here
     let compared = 0;

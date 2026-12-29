@@ -235,6 +235,20 @@ await scenario('a possible second home with an ADU permit of 2019: the permit is
   assert.equal(await page.locator('[data-space="guest_house"]').count(), 0);
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'second-home.png') });
 }, undefined, { permits: [{ permit_nbr: 'p', permit_type: 'Bldg-Alter/Repair', issue_date: '2019-05-06T00:00:00.000', status_desc: 'Permit Finaled', work_desc: 'CONVERT GARAGE TO ADU' }], change: SECOND });
+const ADU_2021 = { permit_nbr: 'p', adu_changed: '1', issue_date: '2021-02-03T00:00:00.000', status_desc: 'CofO Issued', square_footage: '600', permit_type: 'Bldg-New', work_desc: 'NEW DETACHED ADU' };
+await scenario('a later demolition permit with no unit count: the ADU keeps its price, marked inferred, with a note', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /\$5,216/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  assert.match(await text(page, '[data-space="guest_house"]'), /inferred \$2,550 \/month .*A 2023 permit may have removed or changed it — confirm it is still there/);
+  assert.equal(await page.locator('#ys-unconfirmed').count(), 1);
+  if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'adu-in-doubt.png') });
+}, undefined, { permits: [ADU_2021, { permit_nbr: 'l', issue_date: '2023-05-06T00:00:00.000', status_desc: 'Permit Finaled', permit_type: 'Bldg-Demolition', work_desc: 'DEMOLISH ALL STRUCTURES' }] });
+await scenario("a later permit that lowers the City's ADU count: the ADU is not priced, and the page says why", async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-adu-gone');
+  assert.match(await text(page, '#ys-adu-gone'), /ADU permit 2021; a 2023 permit removed it \(City unit count\)\. Not in the total\./);
+  assert.equal(await page.locator('[data-space="guest_house"]').count(), 0);
+}, undefined, { permits: [ADU_2021, { permit_nbr: 'l', adu_changed: '-1', issue_date: '2023-05-06T00:00:00.000', status_desc: 'Permit Finaled', permit_type: 'Bldg-Demolition', work_desc: 'DEMOLISH ALL STRUCTURES' }] });
 await scenario('a church with bedrooms on record is not a home', async (page) => {
   await open(page, FX.house.address);
   assert.match(await text(page, '#ys-notice'), /does not say this is a home/);

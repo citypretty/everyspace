@@ -1827,6 +1827,13 @@ function earnHtml(view) {
   </div>`;
 }
 
+/** The spaces picked under "Your spaces" (their names and the owner's answers, no figure), so each becomes a draft listing. Read again at the press: rents can arrive after the link is drawn. */
+const picksPart = () => { const t = yourSpaces?.picks() ?? ''; return t ? `&picks=${encodeURIComponent(t)}` : ''; };
+for (const ev of ['pointerdown', 'focusin', 'click']) document.addEventListener(ev, (e) => {
+  const a = e.target.closest?.('#add-to-host'); if (!a) return;
+  a.setAttribute('href', a.getAttribute('href').replace(/&picks=[^&]*/, '') + picksPart());
+}, true);
+
 /**
  * The button that carries this property to the Host Console's "Add a place" form: the address and the ideas in the total,
  * in the link's fragment (the part after #, which browsers do not send to a server). It is only a link: nothing is added
@@ -1861,7 +1868,7 @@ function hostHandoffHtml(view) {
   const key = S.identity?.status === 'matched' ? S.identity.property?.key ?? null : null;
   const scope = scopeWord(part, view.view ?? null), unit = part.unit;
   const idPart = `${key ? `&parcel=${encodeURIComponent(key)}` : ''}${scope ? `&scope=${scope}` : ''}${unit ? `&unit=${encodeURIComponent(String(unit))}` : ''}${feasFlag ? `&feas=${feasFlag}` : ''}`;
-  const href = `../host/#add=1&address=${encodeURIComponent(address)}${idPart}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}`;
+  const href = `../host/#add=1&address=${encodeURIComponent(address)}${idPart}${spaces ? `&spaces=${encodeURIComponent(spaces)}` : ''}${ideas ? `&ideas=${encodeURIComponent(ideas)}` : ''}${listing ? `&listing=${encodeURIComponent(listing)}` : ''}${S.residence === 'yes' || S.residence === 'no' ? `&live=${S.residence}` : ''}${assume ? `&assume=${encodeURIComponent(assume)}` : ''}${picksPart()}`;
   return `<section class="card earn-handoff" id="earn-handoff" aria-labelledby="h-handoff">
     <div><h2 id="h-handoff">Ready to rent some of this out?</h2>
       <p class="small" id="listing-line" data-state="${esc(status.state)}"><strong>${esc(status.headline)}.</strong> <span class="muted">${esc(status.detail)}</span></p>

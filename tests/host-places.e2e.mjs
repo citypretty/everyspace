@@ -208,6 +208,8 @@ const FAKE_SCAN = (mapResult) => {
     if (mapResult) return { ...mapResult, address, parts: split(address) };
     // a lot with several homes: the REAL estimate/quick-scan.js, run by the test over synthetic county records (tests/support/apartments-world.mjs)
     if (/fixture way/i.test(address)) return window.__realScan(address, { unit: opts.unit ?? null, ownerType: opts.ownerType ?? null, residence: opts.residence ?? null, rulePlace: opts.rulePlace ?? '' });
+    // the invented example house of the "Your spaces" tests, with its record and outlines, as the real scan gives them
+    if (/200 Example St/i.test(address)) { const f = (await (await fetch('/core/tests/fixtures/spaces-recorded.json')).json()).house, P = (await import('/core/profile.js')).createProfile(); return { ok: true, needsUnit: null, address, parts: split(address), type: 'house', part: { scope: 'whole_said', unit: null, source: 'one_home' }, facts: [fact('bedrooms', 'Bedrooms', '3')], ideas: HOUSE, income: { residenceMatters: true }, profile: { ...P, attributes: { ...P.attributes, ...f.attributes }, geometry: f.geometry } }; }
     const evil = address.includes('<');
     return { ok: true, needsUnit: null, address, parts: split(address), type: 'house', part: { scope: 'whole_said', unit: null, source: 'one_home' }, // as the real scan says of one home on its lot
       facts: [fact('lot_area_sqft', 'Lot size', evil ? '<i>6,200</i> sq ft<img src=x onerror=window.__x=3>' : '6,200 sq ft'), fact('bedrooms', 'Bedrooms', '3')],
@@ -585,6 +587,66 @@ try {
     await page.goto(PAGE + '#add=1&address=%20%20'); await page.waitForSelector('.tabs'); await page.waitForTimeout(300);
     check(await page.locator('dialog[open]').count() === 0 && await page.evaluate(() => sessionStorage.length) === 0 && (await scans(page)).length === 0, 'a link with no address does nothing');
     await context.close();
+  }
+
+  // ---------------------------------------------------------------- 5b. the spaces picked under "Your spaces" arrive as drafts
+  {
+    const EXAMPLE = '200 Example St, Los Angeles, CA 90012', picks = JSON.stringify({ v: 1, picks: { rooms: 'lease', garage: 'storage' }, said: {}, owner: {} });
+    const link = `#add=1&address=${encodeURIComponent(EXAMPLE)}&spaces=${encodeURIComponent('entire_home:Whole home|pool:Pool')}&picks=${encodeURIComponent(picks)}`;
+    const drafts = (page) => page.locator('.ap [data-draft]').evaluateAll((els) => els.map((e) => [e.dataset.draft, e.querySelector('input')?.checked ?? 'saved']));
+    const kept = (page) => page.evaluate(() => Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith('everyspace.listing.')).map((k) => [k.slice('everyspace.listing.'.length), JSON.parse(localStorage.getItem(k))])));
+    const cityAnswers = async (context) => { await context.route('https://data.lacity.org/**', (r) => r.fulfill({ contentType: 'application/json', headers: CORS_H, body: '[]' })); await context.route(PHOTO_REQUEST, (route) => mockPhoto(route)); };
+    const b = new Backend(empty()); const { context, page } = await open(b, { signedIn: false, viewport: { width: 390, height: 844 } }); await cityAnswers(context);
+    await page.goto(PAGE + link); await page.waitForSelector('#authForm');
+    check((await kept(page), Object.keys(await kept(page)).length) === 0 && JSON.stringify(await page.evaluate(() => [Object.keys(sessionStorage), JSON.parse(sessionStorage.getItem('everyspace.pendingPlace')).picks])) === JSON.stringify([['everyspace.pendingPlace'], picks]), 'signed out: the picks wait in the hand-over this tab already keeps, and nowhere else');
+    await page.reload(); await page.fill('#authForm [name=email]', EMAIL); await page.fill('#authForm [name=password]', PASSWORD); await page.click('#authForm [type=submit]');
+    await found(page, '[data-add-slot]');
+    check(JSON.stringify(await drafts(page)) === JSON.stringify([['rooms', true], ['garage', true]]) && JSON.stringify(await ticked(page)) === JSON.stringify(['Pool by the hour']), `after sign-in the picked spaces are offered as drafts; the whole home is not ticked beside its rooms (${JSON.stringify([await drafts(page), await ticked(page)])})`);
+    const card = await page.locator('.ap [data-draft=garage]').innerText();
+    check(/Back building/.test(card) && /\$\d+ a month \(inferred/.test(card) && /About [\d,]+ sq ft/.test(card), `a draft shows its name, price with its mark, and size (${card.replace(/\n/g, ' / ')})`);
+    check(await hscroll(page) <= 0 && b.count('POST', '/rest/v1/spaces') === 0, 'phone: nothing scrolls sideways, and arriving saves nothing');
+    await shot(page, 'drafts-panel-390');
+    await page.click('.ap [data-ap=add]'); await page.waitForSelector('[data-estimate-draft]');
+    const sp = posts(b, 'spaces'), saved = await kept(page), idOf = (c) => b.db.spaces.find((s) => s.category === c).id;
+    check(JSON.stringify(sp.map((s) => [s.category, s.title, s.quantity])) === JSON.stringify([['private_room', 'Spare bedroom', 2], ['garage', 'Back building', 1], ['pool', 'Pool by the hour', 1]]), `one space each is saved (${JSON.stringify(sp)})`);
+    check(b.count('POST', '/rest/v1/channel_listings') === 0 && b.count('POST', '/rest/v1/calendar_feeds') === 0, 'drafts only: put on no site');
+    check(Number(saved[idOf('private_room')].price) > 0, 'the suggested price is filled in');
+    check(saved[idOf('garage')].estimate.space === 'garage' && /^About/.test(saved[idOf('garage')].description) && saved[idOf('pool')] === undefined, 'the size and where the figure came from are kept; a space with no price gets no details');
+    const cards = page.locator('[data-estimate-draft]');
+    check(await cards.count() === 2 && /Draft from your estimate — review before publishing/.test(await cards.nth(0).innerText()) && /Suggested price from your estimate.*Source: HUD/.test(await cards.nth(0).innerText()), `each draft says so, with the source of its price (${await cards.nth(0).innerText()})`);
+    check(await hscroll(page) <= 0, 'phone: the saved drafts do not scroll sideways');
+    await shot(page, 'drafts-saved-390');
+    // the host changes one, then comes back from the estimator with the same link
+    await noToast(page); await page.click(`[data-act=editspace][data-id="${idOf('garage')}"]`);
+    await page.fill('dialog form[data-form=details] [name=price]', '321'); await page.click('dialog form[data-form=details] [type=submit]'); await page.click('dialog [data-act=close]'); await closed(page);
+    check(await page.locator(`#space-${idOf('garage')} [data-estimate-draft]`).count() === 0 && await page.locator('[data-estimate-draft]').count() === 1, 'once saved by the host it is no longer marked as a draft from the estimate');
+    b.db.spaces.find((s) => s.category === 'garage').title = 'My workshop';
+    const before = JSON.stringify([b.db.properties, b.db.spaces, await kept(page)]);
+    await page.goto('about:blank'); await page.goto(PAGE + link); await page.waitForSelector('dialog[open] [data-from-estimate]'); await found(page, 'dialog');
+    check(JSON.stringify(await drafts(page)) === JSON.stringify([['rooms', 'saved'], ['garage', 'saved']]) && /already in your places\. Nothing new to add/.test(await page.locator('.ap [data-ap=summary]').innerText()), `a second visit says they are already there (${JSON.stringify(await drafts(page))}, ${await page.locator('.ap [data-ap=summary]').innerText()})`);
+    await page.locator('dialog [data-ap=live-no]').check();
+    check(JSON.stringify(await drafts(page)) === JSON.stringify([['garage', 'saved']]), 'the whole home is not drafted beside the rooms already there');
+    await page.click('dialog [data-ap=add]'); await closed(page);
+    check(/Nothing was added twice/.test(await toastText(page)) && JSON.stringify([b.db.properties, b.db.spaces, await kept(page)]) === before, 'nothing is added twice and the host\'s own words and price stay');
+    // another account in the same browser
+    await noToast(page); await page.click('[data-act=signout]'); const yes = page.locator('dialog[open] [data-act=signoutnow]'); if (await yes.count()) await yes.click(); await page.waitForSelector('#authForm');
+    check(Object.keys(await kept(page)).length === 0 && await page.evaluate(() => sessionStorage.getItem('everyspace.pendingPlace')) === null, 'signing out leaves no draft and no pick in the browser');
+    await context.close();
+    { // the answer to "Do you live here?" decides between the rooms and the whole home
+      const c3 = await open(new Backend(empty())); await cityAnswers(c3.context);
+      await c3.page.goto(PAGE + link); await found(c3.page, '[data-add-slot]');
+      await c3.page.locator('.ap [data-ap=live-no]').check();
+      check(JSON.stringify(await drafts(c3.page)) === JSON.stringify([['home', true], ['garage', true]]), `not living there: the whole home is drafted instead of its rooms (${JSON.stringify(await drafts(c3.page))})`);
+      await c3.page.locator('.ap [data-ap=live-yes]').check();
+      check(JSON.stringify(await drafts(c3.page)) === JSON.stringify([['rooms', true], ['garage', true]]), 'living there: the rooms again');
+      await c3.context.close();
+    }
+    // another device: no local mark there, still nothing twice
+    const c2 = await open(b); await cityAnswers(c2.context);
+    await c2.page.goto(PAGE + link); await c2.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c2.page, 'dialog');
+    await c2.page.click('dialog [data-ap=add]'); await closed(c2.page);
+    check(JSON.stringify([b.db.properties, b.db.spaces]) === JSON.stringify(JSON.parse(before).slice(0, 2)) && Object.keys(await kept(c2.page)).length === 0, 'on another device nothing is added twice either');
+    await c2.context.close();
   }
 
   // ---------------------------------------------------------------- 6. header links, and small screens

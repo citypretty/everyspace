@@ -652,8 +652,8 @@ let modsLoading = null;
 const LISTED_PRICES = (() => { try { const q = new URLSearchParams(location.search).getAll('listed'); return q.length === 1 && q[0] === 'insideairbnb'; } catch { return false; } })();
 function loadMods() {
   modsLoading ??= Promise.all(['../core/advisor.js', '../core/data/channel-capabilities.js', '../core/listing-kit.js', '../core/data/site-help.js', '../core/setup-plan.js', './setup-guide.js', './photos.js', '../core/photo-tags.js', '../core/value-cards.js', LISTED_PRICES ? '../core/data/feature-values-la.js' : null,
-    '../core/owner-ops.js', ...(LISTED_PRICES ? ['../core/asking-prices.js', '../core/data/asking-prices-la.js'] : [null, null]), '../core/geometry.js'].map((u) => (u ? import(u).catch(() => null) : null)))
-    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo]) => { Object.assign(MODS, { advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo, ready: true }); if (S.user && S.ready && !dlg().open) render(); });
+    '../core/owner-ops.js', ...(LISTED_PRICES ? ['../core/asking-prices.js', '../core/data/asking-prices-la.js'] : [null, null]), '../core/geometry.js', '../core/draft-details.js'].map((u) => (u ? import(u).catch(() => null) : null)))
+    .then(([advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo, dd]) => { Object.assign(MODS, { dd, advisor, caps, kit, siteHelp, plan, guide, photos, tags, vc, fv, ops, ask, askData, geo, ready: true }); if (S.user && S.ready && !dlg().open) render(); });
   return modsLoading;
 }
 // Questions in the host's own words and "Suggest next steps" use the `assistant` and `optimizer` server functions (docs/assistant.md,
@@ -773,6 +773,8 @@ function pendingFrom(address, spacesText) {
 }
 // The estimator's place of rules, typed numbers and settings, as the JSON text it sent. Kept as text and read strictly by core/handover.js when the panel opens.
 function assumeText(v) { const t = String(v ?? ''); return t.length > 0 && t.length <= 4000 && t.startsWith('{') ? t : ''; }
+// The spaces picked under "Your spaces" and the answers behind them (no figure), read strictly by core/space-drafts.js once the address is scanned.
+function picksText(v) { const t = String(v ?? ''); return t.length <= 1500 && t.startsWith('{') ? t : ''; }
 // The listing link the estimator carried over ("Already renting it out?"): kept only if it is a plain web address.
 function listingFrom(v) { const t = clean(v, 600); return /^https?:\/\/[^\s]+$/i.test(t) ? t : ''; }
 // Which parcel and what the owner controls, from the estimator's shared identity: a property key, 'whole' or 'unit', and the unit label.
@@ -790,7 +792,7 @@ function readPending() {
     const hp = new URLSearchParams(location.hash.slice(1));
     if (hp.get('add')) {
       const p = pendingFrom(hp.get('address'), hp.get('spaces'));
-      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); p.residence = ['yes', 'no'].includes(hp.get('live')) ? hp.get('live') : null; p.assume = assumeText(hp.get('assume')); Object.assign(p, identityFrom((k) => hp.get(k))); }
+      if (p) { p.ideas = ideasFrom(hp.get('ideas')); p.listing = listingFrom(hp.get('listing')); p.residence = ['yes', 'no'].includes(hp.get('live')) ? hp.get('live') : null; p.assume = assumeText(hp.get('assume')); p.picks = picksText(hp.get('picks')); Object.assign(p, identityFrom((k) => hp.get(k))); }
       history.replaceState(null, '', location.pathname + location.search); // the address does not stay in the address bar
       if (p) { try { sessionStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* private window: kept for this page view only */ } return p; }
     }
@@ -799,7 +801,7 @@ function readPending() {
     if (!address) return null;
     const spaces = (Array.isArray(kept.spaces) ? kept.spaces : []).filter((x) => x && SPACE_TYPES[x.type]).slice(0, 12).map((x) => ({ type: x.type, title: clean(x.title, 60) || SPACE_TYPES[x.type] }));
     const keys = [...new Set((Array.isArray(kept.keys) ? kept.keys : []).filter((k) => typeof k === 'string' && OPTION_ID.test(k)))].slice(0, 12);
-    return { address, spaces, keys, ...identityFrom((k) => kept[k] ?? null), assume: assumeText(kept.assume), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24).map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key })) };
+    return { address, spaces, keys, ...identityFrom((k) => kept[k] ?? null), assume: assumeText(kept.assume), picks: picksText(kept.picks), residence: ['yes', 'no'].includes(kept.residence) ? kept.residence : null, listing: listingFrom(kept.listing), ideas: (Array.isArray(kept.ideas) ? kept.ideas : []).filter((x) => x && OPTION_ID.test(x.key ?? '')).slice(0, 24).map((x) => ({ key: x.key, label: clean(x.label, 60) || x.key })) };
   } catch { return null; }
 }
 function clearPending() { S.pending = null; try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ } }
@@ -1408,10 +1410,11 @@ function spaceCard(s) {
   const open = S.openSpace === s.id;
   const st = listingStatus(s);
   const d = readDraft(s.id); const headline = clean(d.headline, 120); const price = priceLine(d);
+  const fresh = d.estimate && !d.estimate.reviewed && !ls.length && MODS.dd ? `<div class="small" style="margin-top:6px" data-estimate-draft><span class="chip warn" style="white-space:normal">${esc(MODS.dd.DRAFT_NOTE)}</span>${MODS.dd.priceNote(d) ? `<div class="tiny muted" style="margin-top:4px" data-price-note>${esc(MODS.dd.priceNote(d))}</div>` : ''}</div>` : '';
   return `<div class="step lcard" id="space-${s.id}">
     <div class="thumb" aria-hidden="true">${icon(KIND_ICONS[s.category] ?? KIND_ICONS.other)}</div>
     <div class="lbody"><h3>${esc(s.title)}</h3>${headline ? `<div class="lhead" data-card-headline>${esc(headline)}</div>` : ''}${price ? `<div class="lprice" data-card-price>${esc(price)}</div>` : ''}<div class="small muted">${esc(SPACE_TYPES[s.category] ?? s.category)}${parent ? ` · inside “${esc(parent.title)}”` : ''}${s.quantity > 1 ? ` · ${s.quantity} available` : ''}</div>
-      <div class="lstatus" data-status="${st.key}">${esc(st.text)}${st.more ? `<span>${esc(st.more)}</span>` : ''}</div></div>
+      <div class="lstatus" data-status="${st.key}">${esc(st.text)}${st.more ? `<span>${esc(st.more)}</span>` : ''}</div>${fresh}</div>
     <div class="row lacts">${doors.length ? `<span class="chip accent">Instant: ${doors.map((d) => siteName(d.channel)).join(', ')}</span>` : ls.length ? '<span class="chip">All request-to-book</span>' : ''}
         <button class="btn sm" data-act="editspace" data-id="${s.id}">Edit listing</button><button class="btn sm" data-act="addsite" data-id="${s.id}">Add a site</button><button class="btn sm ghost danger" data-act="delspace" data-id="${s.id}">Remove</button></div>
     <div class="lsites">${ls.length ? `<div class="list">${ls.map((l) => siteRow(s, l, open)).join('')}</div>` : '<p class="small muted" style="margin:0">Already listed somewhere? Use “Add a site”. Not listed yet? “Edit listing” has its details and prepares it for each site.</p>'}</div>
@@ -2075,11 +2078,29 @@ function handedAssumptions(m, pending) {
     return { assumptions, assumptionNotes: m.handover.describeAssumptions(assumptions) };
   } catch { return {}; }
 }
+const spacesAt = (placeId) => S.spaces.filter((s) => s.property_id === placeId).map((s) => { const e = readDraft(s.id).estimate; return { id: s.id, category: s.category, title: s.title, from: e?.place === placeId ? e.space : null, notWith: e?.place === placeId && Array.isArray(e.notWith) ? e.notWith : [] }; });
+// The spaces picked in the estimate, worked out again from this page's own scan (core/spaces.js, the same prices and rules): the answer gets
+// `estimate`, the drafts to offer. Anything missing (another address, no rents, a lot whose part is not said) leaves the scan as it was.
+async function withDrafts(pending, address, res, residence) {
+  if (!pending?.picks || address !== pending.address || !res?.ok || res.needsUnit || !res.profile || res.part?.scope === 'whole_unsaid') return res;
+  try {
+    const [D, DD, R, C] = await Promise.all([import('../core/space-drafts.js'), import('../core/draft-details.js'), import('../core/providers/hud-safmr.js'), import('../core/providers/la-city-property.js')]);
+    const picks = D.readPicks(pending.picks); if (!picks) return res;
+    const at = res.profile.attributes ?? {}, parcel = at.parcel_id?.value, deps = { fetch: (u, i) => fetch(u, i), now: new Date().toISOString(), timeoutMs: 8000 };
+    const [rents, city] = await Promise.all([R.zipRents(res.parts?.zip ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(res.address ?? address)?.[1] ?? '', deps).catch(() => null),
+      parcel && at.jurisdiction?.value?.city === 'Los Angeles' ? C.laCityFacts({ apn: String(parcel) }, deps).catch(() => ({ permitsFailed: true })) : null]);
+    const sp = splitAddress(res.address ?? address), place = DD.savedPlace(S.properties, { address: res.parts?.street ?? sp.street, city: res.parts?.city ?? sp.city, postal_code: res.parts?.zip ?? sp.zip });
+    const there = place ? spacesAt(place.id) : [];
+    const list = (liveHere) => { const ds = D.draftsFrom({ profile: res.profile, rents, city, picks, liveHere }), have = DD.alreadyThere(ds.map((d) => ({ ref: d.space, type: d.type, title: d.title, draft: d })), there); return ds.map((d) => ({ ...d, saved: have.has(d.space) })).filter((d) => d.saved || !DD.rivalThere(d, there)); };
+    const said = (v) => (v === 'yes' ? true : v === 'no' ? false : null);
+    return { ...res, estimate: { drafts: list(picks.said.liveHere ?? said(residence)), again: (v) => list(said(v)), covered: D.COVERED_TYPES, saved: place ? { types: there.map((x) => x.category) } : null } };
+  } catch (e) { console.warn('drafts from the estimate', e); return res; }
+}
 /** @param {HTMLElement} root @param {{pending?: object|null, onCancel?: (() => void)|null}} how  `pending` = the place handed over from the estimator */
 function mountAdd(root, { pending = null, onCancel = null, recheck = null } = {}) {
   const m = ADD.mods;
   const handle = m.panel.mountAddProperty(root, {
-    scan: (address, opts) => (scanSeam() ?? m.scan?.scanProperty)(address, { ...opts, listedPrices: LISTED_PRICES }),
+    scan: async (address, opts) => withDrafts(pending, address, await (scanSeam() ?? m.scan?.scanProperty)(address, { ...opts, listedPrices: LISTED_PRICES }), opts?.residence ?? null),
     summarizeScanProfile: m.scan?.summarizeScanProfile, answerScan: m.scan?.answerScan, typedUnitOf: m.scan?.typedUnitOf, oneUnit: m.scan?.oneUnit,
     ...(typeof m.suggest?.attachAddressSuggest === 'function' ? { attachSuggest: m.suggest.attachAddressSuggest } : {}),
     siteNames: SITES, spaceTypes: SPACE_TYPES, ideaTypes: IDEA_TYPES,
@@ -2216,18 +2237,24 @@ async function saveProperty(result, pending = null) {
   const pl = result?.place ?? {};
   const street = clean(pl.address, 200), st = clean(pl.state, 2).toUpperCase(), state = /^[A-Z]{2}$/.test(st) ? st : null;
   const row = { host_id: S.user.id, title: clean(pl.title, 120) || street.slice(0, 120) || 'My place', address: street || null, city: clean(pl.city, 80) || null, ...(state ? { state } : {}), postal_code: clean(pl.zip, 10) || null, timezone: zoneForState(state) };
-  let place;
-  try { place = must(await sb.from('properties').insert(row).select('id').single()); }
+  let place = null; // an estimate brought here again goes to the place it already made, however the first visit ended
+  const DD = pending?.picks ? await import('../core/draft-details.js') : null;
+  if (DD) { try { await loadAll(); } catch (e) { if (isAuthError(e)) await sessionOver(); throw e; } place = DD.savedPlace(S.properties, row); }
+  const known = Boolean(place);
+  try { place ??= must(await sb.from('properties').insert(row).select('id').single()); }
   catch (e) { if (isAuthError(e)) await sessionOver(); throw e; } // the panel shows the message and its button works again
   // b. what is rented there, the whole home first so that rooms can sit inside it
   const spaces = (Array.isArray(result.spaces) ? result.spaces : []).filter((x) => x && typeof x.ref === 'string')
-    .map((x) => { const category = Object.hasOwn(SPACE_TYPES, x.type) ? x.type : 'other'; return { ref: x.ref, category, title: clean(x.title, 120) || SPACE_TYPES[category] }; })
+    .map((x) => { const category = Object.hasOwn(SPACE_TYPES, x.type) ? x.type : 'other'; return { ref: x.ref, category, title: clean(x.title, 120) || SPACE_TYPES[category], type: category, quantity: x.draft && x.quantity > 1 ? Math.min(500, x.quantity) : 1, draft: x.draft ?? null }; })
     .sort((x, y) => (y.category === 'entire_home') - (x.category === 'entire_home'));
-  const idOf = new Map(), noSpace = [], noSite = [], noCalendar = []; let home = null;
+  const there = known ? DD.alreadyThere(spaces, spacesAt(place.id)) : new Map(), madeIds = [];
+  const idOf = new Map(there), noSpace = [], noSite = [], noCalendar = []; let home = null;
   for (const x of spaces) {
-    const r = await sb.from('spaces').insert({ property_id: place.id, title: x.title, category: x.category, parent_space_id: x.category === 'private_room' ? home : null, quantity: 1 }).select('id').single();
+    if (there.has(x.ref)) continue; // it stays exactly as the host has it
+    const r = await sb.from('spaces').insert({ property_id: place.id, title: x.title, category: x.category, parent_space_id: x.category === 'private_room' ? home : null, quantity: x.quantity }).select('id').single();
     if (r.error) { if (isAuthError(r.error)) await sessionOver(); noSpace.push(x.title); continue; } // skipped and named at the end; the rest go on
-    idOf.set(x.ref, r.data.id); if (x.category === 'entire_home' && !home) home = r.data.id;
+    idOf.set(x.ref, r.data.id); madeIds.push(r.data.id); if (x.category === 'entire_home' && !home) home = r.data.id;
+    if (x.draft && DD && !leaving) saveDraft(r.data.id, DD.detailsFrom(x.draft, place.id)); // a space made just now has no details of the host's to lose
   }
   // c0. a listing link handed over from the estimate is connected to the whole home (or the first space), as if pasted
   const handed = pending?.listing ? (await import('../core/site-links.js').catch(() => null))?.recogniseLink(pending.listing) : null;
@@ -2240,6 +2267,7 @@ async function saveProperty(result, pending = null) {
   for (const l of links) {
     const space_id = idOf.get(l?.spaceRef), channel = l?.channel, url = typeof l?.url === 'string' ? l.url : '';
     if (!space_id || typeof channel !== 'string' || !Object.hasOwn(SITES, channel) || !['listing', 'calendar'].includes(l.kind) || !/^https?:\/\//i.test(url)) continue;
+    if (there.has(l.spaceRef) && S.listings.some((x) => x.space_id === space_id && x.channel === channel)) continue; // already connected
     const pair = `${space_id} ${channel}`;
     if (!pairs.has(pair)) {
       const r = await sb.from('channel_listings').insert({ space_id, channel, status: 'live', booking_mode: 'request', ...(l.kind === 'listing' ? { url } : {}) });
@@ -2264,13 +2292,15 @@ async function saveProperty(result, pending = null) {
   // figure. When there was no scan here (nothing found), the estimate's ideas are kept by name only: never a figure from the link,
   // and never when this page's scan ran (its answer, e.g. "not permitted" after "Do you live here?", is the one that counts).
   const ideas = scanIdeas(result);
-  saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
-  saveAbout(place.id, result.about);
+  if (!known) {
+    saveIdeas(place.id, ideas.length || result.scanned ? ideas : (pending?.ideas ?? []).map((x) => ({ key: x.key, label: x.label })));
+    saveAbout(place.id, result.about);
+  }
   // e. show it
   delete dlg().dataset.pending; clearPending();
   if (ADD.inline) ADD.inline.key = ''; // the panel that is saving stays until the new place is on the page
   if (dlg().open) closeDialog();
-  S.tab = 'places'; S.justAdded = [...idOf.values()]; S.guide = { placeId: place.id, skipped: new Set() };
+  S.tab = 'places'; S.justAdded = madeIds; S.guide = { placeId: place.id, skipped: new Set() };
   const show = async () => {
     try { await loadAll(); }
     catch (e) {
@@ -2288,11 +2318,12 @@ async function saveProperty(result, pending = null) {
   }
   // g. say what was added
   const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
-  const added = idOf.size ? ` with ${count(idOf.size, 'space')}${sites.size ? ` and ${count(sites.size, 'site')}` : ''}` : '';
+  const added = madeIds.length ? ` with ${count(madeIds.length, 'space')}${sites.size ? ` and ${count(sites.size, 'site')}` : ''}` : '';
   const missed = [...noSpace, ...noSite, ...noCalendar];
   const how = [noSpace.length ? '“Add a space”' : '', noSite.length ? '“Add a site”' : ''].filter(Boolean).join(' and ');
-  if (missed.length) toast(`Property added${added}, but ${andList(missed)} couldn't be added.${how ? ` Use ${how}.` : ''}${noCalendar.length ? ' Paste the calendar link under “Calendar connection”.' : ''}`, true);
-  else toast(idOf.size ? `Property added${added}.` : 'Property added. Now add what you rent there.', false, true);
+  if (known && !missed.length) toast(madeIds.length ? `${count(madeIds.length, 'space')} added to the place you already have.` : 'Already in your listings. Nothing was added twice.', false, true);
+  else if (missed.length) toast(`${known ? 'Place updated' : 'Property added'}${added}, but ${andList(missed)} couldn't be added.${how ? ` Use ${how}.` : ''}${noCalendar.length ? ' Paste the calendar link under “Calendar connection”.' : ''}`, true);
+  else toast(madeIds.length ? `Property added${added}.` : 'Property added. Now add what you rent there.', false, true);
 }
 // The address field gets the estimator's suggestions (loaded on first use; the field works as plain text without them).
 let suggestModule = null;
@@ -2376,7 +2407,7 @@ function detailsOf(f) {
 }
 // Details are kept in this browser. Returns false when the browser would not keep them (a private window, storage switched off).
 function keepDetails(f) {
-  const id = f.dataset.space; const d = { ...readDraft(id), ...detailsOf(f) };
+  const id = f.dataset.space, was = readDraft(id); const d = { ...was, ...detailsOf(f), ...(was.estimate ? { estimate: { ...was.estimate, reviewed: true } } : {}) };
   saveDraft(id, d);
   const back = readDraft(id);
   return ['headline', 'description', 'price', 'unit', 'rules', 'availability'].every((k) => (back[k] ?? '') === d[k]);
@@ -2478,7 +2509,8 @@ function kitChanged() {
   const p = S.properties.find((x) => x.id === s.property_id) ?? {};
   const fd = new FormData(f); const channels = fd.getAll('channel').map(String);
   const draft = { headline: String(fd.get('headline') ?? ''), description: String(fd.get('description') ?? ''), price: String(fd.get('price') ?? ''), unit: String(fd.get('unit') ?? ''), rules: String(fd.get('rules') ?? ''), availability: String(fd.get('availability') ?? ''), channels };
-  saveDraft(s.id, draft);
+  const was = readDraft(s.id);
+  saveDraft(s.id, MODS.dd ? MODS.dd.keepOrigin(was, draft) : { ...draft, ...(was.estimate ? { estimate: was.estimate } : {}) });
   const dollars = Number(draft.price);
   const kit = MODS.kit.buildListingKit({ space: { title: s.title, category: s.category, quantity: s.quantity }, place: { city: p.city ?? null, state: p.state ?? null },
     details: { headline: draft.headline, description: draft.description, priceCents: draft.price !== '' && Number.isFinite(dollars) && dollars > 0 ? Math.round(dollars * 100) : null, priceUnit: draft.unit, rules: draft.rules.split('\n').map((x) => x.trim()).filter(Boolean), availability: draft.availability },

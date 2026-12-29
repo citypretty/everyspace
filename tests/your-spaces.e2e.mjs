@@ -74,6 +74,12 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'recorded-house.png') });
 });
+await scenario('the Host Console link carries the picked spaces, never a figure, and follows a change', async (page) => {
+  await open(page, FX.house.address); await page.waitForFunction(() => /\$3,231/.test(document.getElementById('ys-total')?.textContent ?? ''));
+  await page.click('#next-earn'); await page.waitForSelector('#add-to-host');
+  const picks = async () => { await page.focus('#add-to-host'); return JSON.parse(new URLSearchParams((await page.getAttribute('#add-to-host', 'href')).split('#')[1]).get('picks')); };
+  assert.deepEqual(await picks(), { v: 1, picks: { rooms: 'lease', garage: 'storage' }, said: {}, owner: {} });
+});
 const near = (lat, lng) => ({ location: { value: { lat, lng }, tag: 'measured', source: 'test' } });
 const ready = (page) => page.waitForFunction(() => /\$\d/.test(document.getElementById('ys-total')?.textContent ?? ''));
 await scenario('what to add: a parking space with its price, every rate behind it and why it is not in the total', async (page) => {

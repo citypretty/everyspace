@@ -1,6 +1,7 @@
 // "Your spaces": address in, answer out. Draws the card from core/spaces.js: the lot with its spaces, what each makes a month, the best
 // set that can run together, and what to add. Not loaded with ?spaces=0. Answers live in memory and are dropped with the address.
 import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES, notIncluded } from '../core/spaces.js';
+import { encodePicks } from '../core/space-drafts.js';
 import { zipRents } from '../core/providers/hud-safmr.js';
 import { laCityFacts } from '../core/providers/la-city-property.js';
 import { frameFor, frameProject, NAIP_BACKDROP } from './lot-map.js';
@@ -238,5 +239,6 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   mount.addEventListener('toggle', (ev) => { const id = ev.target.dataset?.ysSrc; if (id) { if (ev.target.open) open.add(id); else open.delete(id); } }, true);
   const hot = (ev, on) => { const id = ev.target.closest?.('[data-space],[data-add]'); if (id) mount.querySelectorAll(`.ys-area[data-map="${id.dataset.space ?? id.dataset.add}"]`).forEach((p) => p.classList.toggle('is-hot', on)); };
   mount.addEventListener('pointerover', (ev) => hot(ev, true)); mount.addEventListener('pointerout', (ev) => hot(ev, false));
-  return { update: () => paint() };
+  // the picked spaces and the answers behind them, for the Host Console link; '' while there is nothing to draft
+  return { update: () => paint(), picks: () => (last ? encodePicks(last, answers, getProfile()) : '') };
 }

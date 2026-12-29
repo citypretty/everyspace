@@ -246,6 +246,7 @@ export function mountAddProperty(root, deps) {
     byHand: false,                // the host goes on with a unit that is not on file: nothing of any record is used
     openMoney: new Set(),         // idea keys whose "how this is worked out" is open
     ticked: new Set(),            // idea keys
+    drafts: [], draftsOff: new Set(), // the spaces picked in the estimate, each to be saved as a draft; the ones the host unticked
     kinds: new Set(),             // standard kinds of space ticked by hand
     place: { city: '', state: '', zip: '' },
     linksText: '',
@@ -328,7 +329,7 @@ export function mountAddProperty(root, deps) {
       deps.recheck ? null : h('button', { type: 'button', class: 'ap-btn ap-quiet', 'data-ap': 'change', onclick: () => { if (!S.busy) changeAddress(); } }, 'Change address'));
   }
   function changeAddress() {
-    S.result = null; S.identity = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.carried = []; S.linkChoice.clear(); S.done = false;
+    S.result = null; S.identity = null; S.facts = []; S.ideas = []; S.income = null; S.residence = null; S.rulePlace = ''; S.ownerEdits = Object.create(null); S.openMoney.clear(); S.ticked.clear(); S.kinds.clear(); S.drafts = []; S.draftsOff.clear(); S.carried = []; S.linkChoice.clear(); S.done = false;
     renderAsk({ focus: true });
   }
 
@@ -423,7 +424,9 @@ export function mountAddProperty(root, deps) {
     if (!['house', 'building'].includes(extra.ownerType)) S.ownerEdits = Object.create(null);
     S.facts = facts; S.income = income; S.openMoney.clear();
     keepTicked(ideas, before);
-    for (const i of ideas) if (prefillKeys.has(i.key)) S.ticked.add(i.key); // only what the owner chose earlier; nothing else starts ticked
+    setDrafts(S.result?.estimate?.drafts);
+    const taken = new Set([...(S.drafts.length ? S.result.estimate.covered ?? [] : []), ...(S.result?.estimate?.saved?.types ?? [])]); // kinds the drafts speak for, or the saved place has
+    for (const i of ideas) if (prefillKeys.has(i.key) && !taken.has(typeOfIdea(i.key)) && !(S.drafts.length && i.key.startsWith('apartment_unit'))) S.ticked.add(i.key); // only what the owner chose earlier; nothing else starts ticked
     if (found && Object.keys(S.ownerEdits).length) recompute();
     if (deps.recheck) { renderRecheck(); return; }
     if (!found) startByHand();
@@ -434,6 +437,11 @@ export function mountAddProperty(root, deps) {
     S.place = { city: sp.city, state: sp.state, zip: sp.zip };
     for (const key of prefillKeys) { const t = typeOfIdea(key); if (t !== 'other' && t in spaceTypes) S.kinds.add(t); }
   }
+  /** The estimate's picked spaces as the page worked them out again (`estimate` on the scan's answer). */
+  function setDrafts(list) {
+    S.drafts = (Array.isArray(list) ? list : []).filter((d) => d && typeof d.space === 'string' && d.type in spaceTypes && Number.isFinite(d.price) && d.price > 0);
+  }
+  const draftsNow = () => S.drafts.filter((d) => !d.saved && !S.draftsOff.has(d.space));
   const tickedNow = () => S.ideas.filter((i) => S.ticked.has(i.key));
   /** The scan's ideas, then what the host ticked before and this scan does not offer: still ticked and still added, with no figure. */
   function keepTicked(ideas, ticked) {
@@ -612,7 +620,7 @@ export function mountAddProperty(root, deps) {
 
   /** What a link can point at: the things ticked above, then the standard kinds as a new space. */
   function targetsNow() {
-    const mine = [];
+    const mine = draftsNow().map((d) => ({ value: `draft:${d.space}`, label: d.title, type: d.type }));
     for (const i of S.ideas) if (S.ticked.has(i.key)) mine.push({ value: `idea:${i.key}`, label: i.label, type: typeOfIdea(i.key) });
     for (const k of kindKeys) if (S.kinds.has(k)) mine.push({ value: `kind:${k}`, label: spaceTypes[k], type: k });
     const fresh = kindKeys.filter((k) => !S.kinds.has(k)).map((k) => ({ value: `new:${k}`, label: spaceTypes[k], type: k }));
@@ -630,6 +638,7 @@ export function mountAddProperty(root, deps) {
   function collect() {
     const spaces = [], refOf = new Map();
     const add = (target, type, title, fromIdea) => { const ref = `s${spaces.length + 1}`; spaces.push({ ref, type, title, fromIdea }); refOf.set(target, ref); return ref; };
+    for (const d of draftsNow()) { add(`draft:${d.space}`, d.type, d.title, null); Object.assign(spaces[spaces.length - 1], { quantity: d.quantity, draft: d }); }
     for (const i of S.ideas) if (S.ticked.has(i.key)) add(`idea:${i.key}`, typeOfIdea(i.key), i.label, i.key);
     for (const k of kindKeys) if (S.kinds.has(k)) add(`kind:${k}`, k, spaceTypes[k], null);
     const T = targetsNow(), links = [];
@@ -752,7 +761,8 @@ export function mountAddProperty(root, deps) {
       }
       const r = collect();
       const sites = new Set(r.links.map((l) => l.channel)).size;
-      const text = r.spaces.length
+      const text = S.result?.estimate?.saved ? `This address is already in your places. ${r.spaces.length ? `${plural(r.spaces.length, 'space')} will be added to it` : 'Nothing new to add'}`
+        : r.spaces.length
         ? `${plural(r.spaces.length, 'space')}${sites ? ` and ${plural(sites, 'site')}` : ''} will be added`
         : 'The property will be added on its own. Tick anything you rent to add it too.';
       writeText(summary, text);
@@ -778,6 +788,22 @@ export function mountAddProperty(root, deps) {
         box.addEventListener('change', () => { if (box.checked) S.kinds.add(k); else S.kinds.delete(k); sync(); });
         return h('label', { class: 'ap-kind' }, box, h('span', {}, spaceTypes[k]));
       })));
+
+    const draftList = h('div', { class: 'ap-ideas' });
+    const draftSection = h('section', { class: 'ap-part', 'data-ap': 'drafts', 'aria-labelledby': `${id}-drafts-h` },
+      h('h3', { id: `${id}-drafts-h` }, 'Drafts from your estimate'),
+      h('p', { class: 'ap-muted' }, 'Each ticked space is saved as a draft with its name, size and suggested price. Nothing is published. Review each one first.'),
+      draftList);
+    function draftCard(d) {
+      const each = `$${d.price.toLocaleString('en-US')} a month${d.quantity > 1 ? ' each' : ''}${d.mark ? ` (${d.mark})` : ''}`;
+      const name = h('span', { class: 'ap-idea-name' }, d.quantity > 1 ? `${d.title} × ${d.quantity}` : d.title);
+      if (d.saved) return h('div', { class: 'ap-idea', 'data-draft': d.space, 'data-saved': true }, h('span', { class: 'ap-idea-body' }, name, h('span', { class: 'ap-idea-why' }, 'Already in your listings')));
+      const box = h('input', { type: 'checkbox', class: 'ap-check' });
+      box.checked = !S.draftsOff.has(d.space);
+      box.addEventListener('change', () => { if (box.checked) S.draftsOff.delete(d.space); else S.draftsOff.add(d.space); sync(); });
+      return h('label', { class: 'ap-idea', 'data-draft': d.space }, box, h('span', { class: 'ap-idea-body' }, name,
+        h('span', { class: 'ap-idea-range' }, each), d.sqft ? h('span', { class: 'ap-idea-why' }, `About ${d.sqft.toLocaleString('en-US')} sq ft`) : null));
+    }
 
     function factTile(f) {
       const label = clean(f.label, 60);
@@ -892,6 +918,7 @@ export function mountAddProperty(root, deps) {
       input.addEventListener('change', () => {
         if (!input.checked) return;
         S.residence = value === 'yes' || value === 'no' ? value : null;
+        if (S.result?.estimate) setDrafts(S.result.estimate.again(S.residence)); // rooms or the whole home: that answer decides
         if (recompute()) { syncFindings(); sync(); }
         say(S.residence === 'no' ? 'Showing figures for a home you do not live in.' : S.residence === 'yes' ? 'Showing figures for your primary residence.' : 'Showing both cases.');
       });
@@ -951,7 +978,9 @@ export function mountAddProperty(root, deps) {
       syncChildren(easyList, easy);
       syncChildren(moreList, more);
       writeText(moreSummary, 'More ideas (' + more.length + ')');
+      draftList.replaceChildren(...S.drafts.map(draftCard));
       syncChildren(groups, [
+        S.drafts.length ? draftSection : null,
         easy.length ? easySection : null,
         more.length ? moreSection : null,
         kindKeys.length && (!found || !S.ideas.length || S.kinds.size) ? kindsSection : null,

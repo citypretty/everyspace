@@ -43,9 +43,9 @@ export function labelPoint(ring) {
 /** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean}} o isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
 export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, wholeLotNote = (homes, keepsOne) => null }) {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
-  let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null;
+  let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null, askHome = false; // askHome: the owner tapped "change" on what the map says
 
-  function forget() { key = null; answers = { ...ANSWERS, use: {} }; rents = null; city = null; cityKey = ''; open = new Set(); }
+  function forget() { key = null; answers = { ...ANSWERS, use: {} }; rents = null; city = null; cityKey = ''; open = new Set(); askHome = false; }
   // a rent lookup that fails or cannot start ends as "no price", never as a wait without end
   const waiting = () => Boolean(rents?.pending);
   function load(profile) {
@@ -183,7 +183,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const profile = getProfile();
     if (profile) load(profile);
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
-    const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers });
+    const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers, askHome: askHome || isLoading() }); // the map answers only once the record had its say
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
     const lot = wholeLotNote(r.facts.units, r.facts.liveHere && r.facts.multi); // liveHere: the best mix leaves out the home the owner keeps
     const now = JSON.stringify([key, r, early, isPoolPending(), lot, [...open]]);
@@ -196,8 +196,9 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       if (focus) document.getElementById('ys-is-home')?.focus({ preventScroll: true });
       return;
     }
+    const taken = r.takenAs ? `<p class="small" id="ys-taken">Taken as a house (${esc(r.takenAs.source)}) — <button type="button" class="ys-chip" id="ys-taken-change" data-ys="askHome:1" aria-label="Change: is it a home?">change</button></p>` : '';
     if (F.units > MAX_HOMES) {
-      mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>
+      mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>${taken}
         <p class="ys-total" id="ys-total" aria-live="polite">${r.perHome ? `${usd(r.perHome)} <small>a month for one home</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
         <p class="small muted" id="ys-big">EverySpace covers homes and buildings of up to ${MAX_HOMES} homes. This one has ${F.units}${F.unitsAtLeast ? ' or more' : ''}, so only the rent of one home is shown.${rents?.failed ? ' <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p>
         <ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul></section>`;
@@ -208,7 +209,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const more = F.condo || F.land ? '' : `<p class="small" style="margin-top:14px" id="ys-also">Something missing or wrong? Tap to change it.</p><div class="ys-chips" role="group" aria-labelledby="ys-also">
       ${[['garage', 'Garage', F.garage], ['driveway', 'Driveway', F.driveway], ['pool', 'Pool', F.pool], ['basement', 'Basement', answers.basement], ['attic', 'Attic', answers.attic]].map(([k, t, on]) => chip(`ys-has-${k}`, `${k}:${!on}`, on, t)).join('')}${F.kindKnown && answers.isHome !== true ? '' : chip('ys-is-home', 'isHome:false', true, 'It is a home')}</div>${F.poolUnchecked && !isPoolPending() ? `<p class="small muted" id="ys-pool-unchecked" style="margin-top:6px">${esc(F.poolNote)}.</p>` : ''}${F.poolAsk ? `<p class="small" id="ys-pool-ask" style="margin-top:6px">${esc(F.poolAsk)}</p><div class="ys-chips" role="group" aria-labelledby="ys-pool-ask">${chip('ys-yes-pool', 'pool:true', false, 'Yes, I have this')}${chip('ys-no-pool', 'pool:false', false, 'I do not')}</div>` : ''}`;
     const W = r.withAdditions;
-    mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>
+    mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>${taken}
         <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
         ${r.best.total && lot ? `<p class="small" id="ys-whole-lot"><strong>${esc(lot)}.</strong></p>` : ''}
         ${r.best.total ? leftOut(r, 'ys-left-out') : ''}
@@ -229,6 +230,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (!b || !last) return;
     const [k, a, c] = b.dataset.ys.split(':');
     if (k === 'retry') rents = null;
+    else if (k === 'askHome') askHome = true;
     else if (k === 'permits') { city = null; cityKey = ''; }
     else if (k === 'use') { const use = { ...answers.use }; if (b.getAttribute('aria-pressed') === 'true') delete use[a]; else use[a] = c; answers = { ...answers, use }; }
     else if (k === 'bedrooms' || k === 'bedroomsUsed') answers = { ...answers, [k]: Number(a) };

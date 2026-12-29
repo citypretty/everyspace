@@ -16,7 +16,7 @@ const pick = "const FX = await fetch('/core/tests/fixtures/spaces-recorded.json'
 const STUBS = {
   '/core/property-identity.js': `export * from './property-identity.js?real'; ${pick} export async function resolveProperty(i) { return FX[pick(i)].identity; }`,
   '/estimate/county-path.js': `import { createProfile } from '../core/profile.js'; export * from './county-path.js?real'; ${pick}
-    export async function runCountyPath(typed) { const f = FX[pick(typed)], p = createProfile(); return { kind: 'ok', pending: [], profile: { ...p, geometry: f.geometry, attributes: { ...p.attributes, ...f.attributes, ...(window.__change ?? {}), address: { value: f.address, tag: 'measured', source: 'test' } } } }; }`,
+    export async function runCountyPath(typed) { const f = FX[pick(typed)], p = createProfile(); return { kind: 'ok', pending: [], profile: { ...p, geometry: window.__mapHouse ? { ...f.geometry, mapHouse: window.__mapHouse } : f.geometry, attributes: { ...p.attributes, ...f.attributes, ...(window.__change ?? {}), address: { value: f.address, tag: 'measured', source: 'test' } } } }; }`,
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
@@ -297,6 +297,30 @@ await scenario('several homes and a unit typed in the address, as the real core 
   assert.match(await text(page, '[data-space="units"]'), /2 homes to rent/);
   assert.match(await text(page, '#ys-whole-lot'), /^For the whole lot except one home/);
 }, undefined, { change: { units: { value: 3, tag: 'measured', source: 'LA County Assessor' }, property_type: { value: 'multi_family', tag: 'measured', source: 'LA County Assessor' }, unit_label: { value: '2', tag: 'owner-confirmed', source: 'Owner (typed with the address)' } } });
+const OUTSIDE = { jurisdiction: { value: { country: 'US', state: 'CA', countyFips: '06059', county: 'Orange County', city: 'Example City' }, tag: 'measured', source: 'example' }, use_code: gone, property_type: gone };
+await scenario('outside Los Angeles County a house on the map is taken as one; "change" asks as before, and the answer given then stays', async (page) => {
+  await page.addInitScript(() => { window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });
+  await open(page, FX.house.address);
+  await page.waitForSelector('[data-space="rooms"]');
+  assert.equal(await text(page, '#ys-taken'), 'Taken as a house (OpenStreetMap building tag via Overture Maps) — change');
+  assert.equal(await page.locator('#ys-notice').count(), 0);
+  if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'taken-as-a-house.png') });
+  const total = await text(page, '#ys-total');
+  await page.click('#ys-taken-change');
+  assert.match(await text(page, '#ys-notice'), /does not say this is a home/);
+  assert.equal(await page.locator('[data-space], [data-add], #ys-total').count(), 0);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'ys-is-home');
+  await page.click('#ys-is-home'); await page.waitForSelector('[data-space="rooms"]');
+  assert.equal(await text(page, '#ys-total'), total);
+  assert.equal(await page.locator('#ys-taken').count(), 0, 'now it is the owner who said so');
+  await page.click('#ys-is-home');
+  assert.match(await text(page, '#ys-notice'), /You said this is not a home/);
+}, undefined, { change: OUTSIDE });
+await scenario('outside Los Angeles County with no class on the map the page asks as before', async (page) => {
+  await open(page, FX.house.address);
+  await stillNotAHome(page);
+  assert.equal(await page.locator('#ys-taken').count(), 0);
+}, undefined, { change: OUTSIDE });
 await scenario('two manual entries in a row: "It is a home" stays with its own address, and no address keeps no answer', async (page) => {
   const manual = async (address) => {
     if (!(await page.locator('#manual-start').isVisible())) await page.goto(`${ORIGIN}/estimate/`);

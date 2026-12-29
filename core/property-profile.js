@@ -42,7 +42,7 @@ import { estimateLot, METHOD as LOT_ESTIMATE_METHOD } from './lot-estimate.js';
 import { yardZoneAt } from './yard.js';
 import { displayImage } from './providers/naip-aerial.js';
 import { detectDriveway, drivewayAreaSqft } from './driveway.js';
-import { kindFromSource } from './building-kind.js';
+import { kindFromSource, houseOnMap } from './building-kind.js';
 import { footprintAreaSqft } from './measure.js';
 
 /** Los Angeles County (the first jurisdiction with richer providers). Kept as an export; the assembler no longer assumes it. */
@@ -609,6 +609,8 @@ export async function buildPropertyProfile(query, ctx) {
 
     // ---- geometry for a map: everything measured, in WGS84 GeoJSON, so a page can draw it and the owner can adjust it (core/measure.js) ----
     const yardRefArgs = yardRef === 'centreline' && sref ? { streets: sref.streets, streetName: sref.streetName } : null;
+    // the map's word that the main building is a house, outside Los Angeles County only. With no parcel on record the building must hold the point
+    const mapHouse = isCondo || !main || !J?.countyFips || J.countyFips === LA_COUNTY.countyFips || !(boundary || main.onParcel) ? null : houseOnMap(buildings, mainIdx);
     geometry = {
       parcel: lotPoly, parcelSource: boundary ? 'record' : estLot ? 'estimated' : null,
       // the outlines failed or look incomplete (above): a page re-measuring this bundle leaves the usable yard unmeasured too, until the
@@ -616,6 +618,7 @@ export async function buildPropertyProfile(query, ctx) {
       ...(outlinesWhy ? { outlinesWhy } : {}),
       shared: isCondo, // true: the lot and the outlines belong to everyone in the building, not to the owner of one unit
       buildings: buildings.map((b, i) => ({ polygon: b.polygon, main: i === mainIdx && !isCondo, kind: kinds[i].kind, kindSource: kinds[i].source, areaSqft: Math.round(footprintAreaSqft(b.polygon)) })),
+      ...(mapHouse ? { mapHouse } : {}),
       driveway: drive && driveArea !== null ? { polygon: drive.polygon, areaSqft: driveArea, source: drive.source, confidence: drive.confidence } : null,
       frontEdge: Array.isArray(yard?.frontEdge?.edges) && yard.frontEdge.edges.length ? { coordinates: yard.frontEdge.edges.reduce((/** @type {number[][]} */ acc, /** @type {any} */ e, /** @type {number} */ k) => { if (k === 0) acc.push([e.from.lng, e.from.lat]); acc.push([e.to.lng, e.to.lat]); return acc; }, []) } : null,
       reference: yardRef,

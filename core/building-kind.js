@@ -27,3 +27,19 @@ export function kindFromSource(b) {
 
 /** A kind an owner or a page may set: one of BUILDING_KINDS or null. @param {any} k */
 export const validKind = (k) => (typeof k === 'string' && BUILDING_KINDS.includes(k) ? k : null);
+
+/** Another building at least this share of the main one's size counts as a main building too (as core/spaces.js reads a second building of homes). */
+const MAIN_SHARE = 0.6;
+/**
+ * What the map says the lot's main building is, only when that is a house and every other building of about its size is one too; else null
+ * (no class, a class not listed above, not a home, or buildings that disagree). Never a "no".
+ * @param {any[]} buildings a footprint provider's records on the lot @param {number} mainIndex
+ * @returns {{kind:'house', value:string, source:string}|null}
+ */
+export function houseOnMap(buildings, mainIndex) {
+  const main = buildings?.[mainIndex];
+  if (!main || !buildings.every((b) => b === main || b.areaSqft < main.areaSqft * MAIN_SHARE || kindFromSource(b).kind === 'house')) return null;
+  const k = kindFromSource(main);
+  if (k.kind !== 'house' || !k.value) return null;
+  return { kind: 'house', value: k.value, source: !main.buildingClass ? 'OpenStreetMap building tag' : main.dataset === 'OpenStreetMap' ? 'OpenStreetMap building tag via Overture Maps' : 'Overture Maps building class' };
+}

@@ -123,10 +123,28 @@ export function alleyBehind(geo) {
 }
 
 /**
- * @param {{profile:any, geometry:any, rents:any, city?:any, answers?:any}} input
+ * @param {{profile:any, geometry:any, rents:any, city?:any, answers?:any, askHome?:boolean}} input
  *   profile: attribute map of core/profile.js; geometry: the lookup's outlines; rents: zipRents(); city: laCityFacts() or null ({permitsFailed:true} = they could not be read)
+ *   askHome: ask "is it a home?" even when the map says house. The result's `takenAs` is there only when the map answered it
  */
 export function buildSpaces(input) {
+  const map = houseByMap(input);
+  return map ? { ...workOut({ ...input, answers: { ...input.answers, isHome: true } }), takenAs: map } : workOut(input);
+}
+
+/**
+ * The map's own word that the main building is a house (`houseOnMap` in core/building-kind.js, kept on the lookup's outlines), read as a yes to
+ * "is it a home?" until the owner answers. Outside Los Angeles County only, where no list of use codes is read; never against a record that
+ * says something else, and never read as a no. @param {any} input
+ */
+function houseByMap({ profile, geometry, answers, askHome }) {
+  const at = profile?.attributes ?? {}, fips = val(at, 'jurisdiction')?.countyFips, rec = val(at, 'property_type'), map = geometry?.mapHouse;
+  if (askHome || (answers?.isHome ?? null) !== null || !fips || fips === '06037' || geometry?.shared || (rec && rec !== 'single_family')) return null;
+  return map?.kind === 'house' && map.source ? { source: String(map.source) } : null;
+}
+
+/** @param {any} input what buildSpaces takes */
+function workOut(input) {
   const at = input.profile?.attributes ?? {}, ans = { ...ANSWERS, ...(input.answers ?? {}) }, rents = input.rents, city = input.city ?? null;
   const jur = val(at, 'jurisdiction') ?? {}, inLa = jur.countyFips === '06037', inCa = jur.state === 'CA';
   const loc = val(at, 'location');

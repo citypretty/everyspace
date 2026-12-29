@@ -60,7 +60,7 @@ export async function buildPropertyProfile(query, ctx) {
   const ain = String(q.apn ?? '').replace(/-/g, '');
   const p = BY_AIN[ain];
   // outside the county: a house made from the point and the address handed over
-  if (!p && /Santa Ana/.test(q.address ?? '') && Number.isFinite(q.lat)) {
+  if (!p && /Santa Ana|Exampleton/.test(q.address ?? '') && Number.isFinite(q.lat)) {
     const out = { fields: { address: m(q.address), lat: m(q.lat), lng: m(q.lng), property_type: e('single_family'), beds: m(/^100 /.test(q.address) ? 7 : 2) }, details: { jurisdiction: { country: 'US', state: 'CA', countyFips: '06059', county: 'Orange County' }, buildings: [] } };
     try { ctx.onPartial?.(out, { stage: 'address' }); ctx.onPartial?.(out, { stage: 'final' }); } catch {}
     return out;
@@ -97,8 +97,19 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 const failures = [];
 let passed = 0;
+/** In the page itself (not in its frames): every script and frame ever added, and every message heard. */
+const WATCH = () => {
+  if (window !== window.top) return;
+  window.__scripts = []; window.__frames = []; window.__said = [];
+  window.addEventListener('message', (e) => window.__said.push(e.data));
+  new MutationObserver((l) => { for (const n of l.flatMap((x) => [...x.addedNodes])) for (const x of n.querySelectorAll ? [n, ...n.querySelectorAll('script, iframe')] : []) {
+    if (x.tagName === 'SCRIPT') window.__scripts.push(x.src);
+    if (x.tagName === 'IFRAME') window.__frames.push([x.getAttribute('sandbox'), x.getAttribute('referrerpolicy'), x.srcdoc.includes(location.host)]);
+  } }).observe(document, { childList: true, subtree: true });
+};
 async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, outside = null } = {}) {
   const ctx = await browser.newContext({ viewport, identity: true, census: true, ...(outside ? { spaces: true } : {}) });
+  if (outside?.census) await ctx.addInitScript(WATCH);
   const page = await ctx.newPage();
   page.setDefaultTimeout(20000);
   const rec = { external: [], pageErrors: [], consoleErrors: [], identity: [], census: [] };
@@ -115,6 +126,7 @@ async function scenario(name, fn, { viewport = { width: 1280, height: 900 }, out
     if (isCensusRequest(url)) {
       rec.census.push(url);
       const a = outside?.census?.() ?? { result: { addressMatches: [] } };
+      if (typeof a === 'function') return a(route);
       return a === 'never' ? undefined : censusAnswer(route, a);
     }
     if (url.startsWith('data:')) return route.continue();
@@ -238,7 +250,8 @@ const EX = '300 Example Ave, Santa Ana, CA 92701';
 const cm = (line = '300 EXAMPLE AVE', city = 'SANTA ANA', state = 'CA', zip = '92701') => ({ matchedAddress: `${line}, ${city}, ${state}, ${zip}`, coordinates: CENSUS_PT, addressComponents: { city, state, zip }, tigerLine: { side: 'L', tigerLineId: '1' } });
 const answers = (...addressMatches) => () => ({ result: { addressMatches } });
 const world = (census, o = {}) => ({ outside: { search: () => [0, []], fips: '06059', census, ...o } });
-const cleaned = async (page) => assert.deepEqual(await page.evaluate(() => [Object.keys(window).filter((k) => k.startsWith('esCensus')), document.querySelectorAll('script[src*="census"]').length]), [[], 0], 'function and script are gone');
+const cleaned = async (page) => assert.deepEqual(await page.evaluate(() => [Object.keys(window).filter((k) => /census/i.test(k)), window.__scripts.filter((u) => /census\.gov/.test(u)), document.querySelectorAll('script[src*="census"], iframe').length, window.__frames]),
+  [[], [], 0, [['allow-scripts', 'no-referrer', false]]], 'the script was never in the page; it had one sandboxed frame, which is gone');
 const LABEL = /Address matched by the US Census Bureau geocoder — the map point is placed along the street, so check the building outlined is yours/;
 
 await scenario('Census: one agreeing match asks which building, opens nothing until one is pressed, then the same lookup goes on from inside it', async (page, rec) => {
@@ -273,10 +286,52 @@ for (const [name, census, o] of [['no match', answers()], ['another house number
     await page.waitForSelector('#not-found');
     assert.equal(await page.locator('#not-found').innerText(), TODAY);
     assert.equal(await page.locator('#building-step, #census-label, #identity-line').count(), 0);
-    assert.equal(rec.census.length, 1); if (name !== 'no answer in time') await cleaned(page);
-    else assert.equal(await page.locator('script[src*="census"]').count(), 0);
+    assert.equal(rec.census.length, 1); await cleaned(page);
   }, world(census, o));
 }
+
+const js = (body) => () => (route) => route.fulfill({ status: 200, contentType: 'application/javascript', body });
+await scenario('Census: a hostile answer can read neither the sign-in nor the address of the page, and gives no match', async (page) => {
+  await page.goto(at(EX, '', '&secret=1'));
+  await page.evaluate(() => localStorage.setItem('token', 'x'));
+  await page.waitForSelector('#not-found');
+  const [seen] = await page.evaluate(() => window.__said);
+  assert.deepEqual([seen.storage, seen.page], ['SecurityError', 'SecurityError'], JSON.stringify(seen));
+  assert.doesNotMatch(JSON.stringify(seen), /secret|127\.0\.0\.1:\d+\/|estimate/, JSON.stringify(seen));
+  await cleaned(page);
+}, world(js(`const no = (f) => { try { return String(f()); } catch (e) { return e.name; } };
+  const bases = [document.baseURI]; document.querySelectorAll('base').forEach((b) => b.remove()); bases.push(document.baseURI);
+  censusAnswer({ storage: no(() => localStorage.token), page: no(() => top.document.title), bases, at: location.href, from: document.referrer });`)));
+
+await scenario('Census: a message from the page or another frame is not the answer', async (page, rec) => {
+  await page.goto(at(EX));
+  await page.waitForFunction(() => window.__frames.length === 1);
+  await page.evaluate((a) => {
+    window.postMessage(a, '*');
+    const f = document.createElement('iframe'); f.id = 'other'; f.setAttribute('sandbox', 'allow-scripts'); f.srcdoc = `<script>parent.postMessage(${JSON.stringify(a)}, '*')<\/script>`; document.body.append(f);
+  }, { result: { addressMatches: [cm()] } });
+  await page.waitForFunction(() => window.__said.length === 2);
+  await page.waitForSelector('#not-found');
+  assert.equal(await page.locator('#building-step').count(), 0); assert.equal(rec.census.length, 1);
+  assert.equal(await page.locator('iframe:not(#other)').count(), 0);
+}, world(() => 'never'));
+
+await scenario('Census: another address typed meanwhile gives the request up at once', async (page, rec) => {
+  await page.goto(at(EX));
+  await page.waitForFunction(() => window.__frames.length === 1);
+  await page.locator('#address').fill('300 Example Ave, Santa Ana, CA 92709');
+  await cleaned(page);
+  await new Promise((r) => setTimeout(r, 1800));
+  assert.equal(await page.locator('#building-step, #not-found').count(), 0); assert.equal(rec.census.length, 1);
+}, world(() => async (route) => { await new Promise((r) => setTimeout(r, 1200)); return censusAnswer(route, { result: { addressMatches: [cm()] } }).catch(() => {}); }));
+
+await scenario('Census: "Saint" typed and "ST" matched is the same city, also after a building is picked', async (page) => {
+  await page.goto(at('300 Example Ave, Saint Exampleton, CA 92701'));
+  await page.waitForSelector('#building-step');
+  await page.click('#bld-pick-0');
+  await page.waitForSelector('#facts');
+  assert.doesNotMatch(await page.locator('main').innerText(), /Outside the area on file/);
+}, world(answers(cm(undefined, 'ST EXAMPLETON'))));
 
 await scenario('Census: another state the address search does not hold is asked too', async (page, rec) => {
   await page.goto(at('300 Example Ave, Springfield, IL 62799'));

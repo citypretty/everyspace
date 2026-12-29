@@ -230,10 +230,13 @@ async function placeOutsideLA(text) {
     return { exact, near: exact ? null : same[0]?.text ?? null }; // near: only a direction (N/S/E/W) differs, to be confirmed
   } catch { return { exact: null, near: null }; }
 }
+let censusAsk = null; // the request under way: a newer lookup, or a cleared page, gives it up
 /** The address search does not hold the address: the Census Bureau's match with the buildings to choose from, or null (core/census-address.js). */
 async function askCensus(text) {
   if (!spacesOn || S.picked || S.handParcel || S.noCensus) return null;
-  try { return await (await import('../core/census-address.js')).censusPlace(text, { fetch: lookupFetch, now: nowIso() }); } catch { return null; }
+  censusAsk = new AbortController();
+  const { signal } = censusAsk;
+  try { return await (await import('../core/census-address.js')).censusPlace(text, { fetch: lookupFetch, now: nowIso(), signal }); } catch { return null; }
 }
 /** Its point is only somewhere along the street, so no building is taken: the owner chooses, then the same lookup goes on from that building. */
 function askBuilding(census) {
@@ -314,7 +317,7 @@ const progress = {
 // ---------------------------------------------------------------------------------------------------------------
 async function lookup(extra = {}) {
   if (S.busy) return;
-  const run = ++S.run;
+  const run = ++S.run; censusAsk?.abort();
   const t0 = Date.now();
   dropNotes(); // the totals are about to be another question's: nothing said or remembered about the old ones still holds
   S.hostRun = S.askedRun === -1 ? -1 : run;
@@ -655,6 +658,7 @@ const autoNoteHtml = () => (S.autoNotes.length ? `<div class="callout ok">${S.au
     <button class="btn sm" id="late-pool-dismiss" type="button" data-act="dismiss-auto">Dismiss</button></div>` : '');
 
 function resetSession() {
+  censusAsk?.abort();
   dropNotes(); S.hostEdit = false; S.askedRun = -1; S.hostRun = -1;
   S.result = null; S.confirmed = false; S.base = null; S.extra = {}; S.owner = {}; S.geometry = null; S.profile = null; S.loading = new Set(); S.latePool = 0; S.notFound = false; S.serviceDown = false; S.hints = {};
   S.overrides = {}; S.editInput = null; S.phase = 'address'; S.error = ''; S.dirty = false; S.discardOk = false;
@@ -694,7 +698,7 @@ function listingForHandoff() {
 // the address changed while the last one is still being found: that lookup is dropped, so its answer never appears under another address
 els.input.addEventListener('input', () => {
   if (!S.busy || S.phase !== 'address' || els.input.value.trim() === S.address) return;
-  S.run++; S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy');
+  S.run++; censusAsk?.abort(); S.busy = false; els.submit.disabled = false; els.submit.classList.remove('busy');
   progress.done(); announce('');
 });
 els.form.addEventListener('submit', (ev) => {

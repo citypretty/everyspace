@@ -2,10 +2,12 @@
 // An address outside Los Angeles County that the page's own address search does not hold: asked once of the US Census Bureau geocoder.
 // Its answers carry no Access-Control-Allow-Origin header, so a browser cannot fetch them; it documents a JSONP output instead (a script that
 // calls one function with the answer), checked live 2026-12-29 on public buildings in three states: application/javascript, about 0.4 s, and an
-// empty list when there is no match. The host serves no robots.txt (404). The point is interpolated along a street's range of house numbers:
+// empty list when there is no match. That script never runs in the page, whose origin holds the Host Console's sign-in: it runs in a sandboxed
+// frame of no origin, and only its data comes back, as a message. The host serves no robots.txt (404). The point is interpolated along a street's range of house numbers:
 // it is NOT on the roof, so it never picks a building. The nearest outlines are shown and the owner chooses.
 // Nothing is guessed: any doubt gives null, and the page then does what it did before.
-import { normalizeWords } from './parcel.js';
+import { addressMismatch, normalizeWords, parseStreet } from './parcel.js';
+import { cityKey } from './place-check.js';
 import { STATE_ABBR } from './providers/photon-address.js';
 import { countyAt } from './providers/county-lookup.js';
 import { overtureBuildings } from './providers/overture-buildings.js';
@@ -24,12 +26,16 @@ const STATES = new Set(Object.values(STATE_ABBR));
 const SHORT = /** @type {Record<string,string>} */ ({ NORTHEAST: 'NE', NORTHWEST: 'NW', SOUTHEAST: 'SE', SOUTHWEST: 'SW', BEND: 'BND', CANYON: 'CYN', COVE: 'CV', CREEK: 'CRK', CROSSING: 'XING', GLEN: 'GLN', GROVE: 'GRV',
   HEIGHTS: 'HTS', HILL: 'HL', HILLS: 'HLS', HOLLOW: 'HOLW', KNOLL: 'KNL', LAKE: 'LK', MANOR: 'MNR', MEADOWS: 'MDWS', POINT: 'PT', RIDGE: 'RDG', TRACE: 'TRCE', VALLEY: 'VLY', VIEW: 'VW', VILLAGE: 'VLG', VISTA: 'VIS' });
 const streetWords = (/** @type {string} */ line) => normalizeWords(line).map((w) => (Object.hasOwn(SHORT, w) ? SHORT[w] : w)).join(' ');
-const cityWords = (/** @type {string} */ c) => c.toUpperCase().replace(/[^A-Z]+/g, ' ').trim().replace(/^SAINT /, 'ST ').replace(/^FORT /, 'FT ').replace(/^MOUNT /, 'MT ');
+/** The line for addressMismatch, which tells a street named "E" from one named "EAST": the short words above, but a direction that is the whole name stays as written. */
+const streetLine = (/** @type {string} */ line) => {
+  const name = parseStreet(line)?.core ?? [], alone = name.length === 1 && /^(?:NORTH|SOUTH)(?:EAST|WEST)$/.test(name[0]) ? name[0] : null;
+  return line.toUpperCase().replace(/'/g, '').replace(/[.,#]/g, ' ').split(/\s+/).filter(Boolean).map((w) => (w !== alone && Object.hasOwn(SHORT, w) ? SHORT[w] : w)).join(' ');
+};
 
 /**
  * What was typed, or null when it cannot be checked against an answer: a street line with a house number, then a city or a ZIP.
  * @param {string} typed the address without its unit
- * @returns {{street:string, city:string|null, state:string|null, zip:string|null}|null}
+ * @returns {{street:string, line:string, city:string|null, state:string|null, zip:string|null}|null}
  */
 export function readTyped(typed) {
   const t = String(typed ?? '').replace(/\s+/g, ' ').trim();
@@ -46,8 +52,8 @@ export function readTyped(typed) {
     const name = Object.keys(STATE_ABBR).filter((n) => new RegExp(`(?:^|\\s)${n}$`, 'i').test(rest)).sort((a, b) => b.length - a.length)[0];
     if (name) { state = STATE_ABBR[name]; rest = rest.slice(0, -name.length).trim(); }
   }
-  const city = cityWords(rest) || null;
-  return streetWords(line).split(' ').length < 2 || /\d/.test(rest) || !(city || zip) ? null : { street: streetWords(line), city, state, zip };
+  const city = cityKey(rest) || null;
+  return streetWords(line).split(' ').length < 2 || /\d/.test(rest) || !(city || zip) ? null : { street: streetWords(line), line: streetLine(line), city, state, zip };
 }
 
 const title = (/** @type {string} */ s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/'S\b/g, "'s").replace(/\b(NE|NW|SE|SW)\b/gi, (d) => d.toUpperCase());
@@ -66,31 +72,64 @@ export function matchFrom(typed, answer) {
   if (!isText(m?.matchedAddress, 200) || !isText(c?.city, 60) || typeof c.state !== 'string' || !STATES.has(c.state) || typeof c.zip !== 'string' || !/^\d{5}$/.test(c.zip)) return null;
   if (typeof lat !== 'number' || typeof lng !== 'number' || !(lat >= 17 && lat <= 72) || !(lng >= -180 && lng <= -64)) return null; // the United States
   const parts = m.matchedAddress.split(',').map((/** @type {string} */ x) => x.trim());
-  if (parts.length !== 4 || cityWords(parts[1]) !== cityWords(c.city) || parts[2] !== c.state || parts[3] !== c.zip) return null;
-  if (streetWords(parts[0]) !== t.street || (t.city && t.city !== cityWords(c.city)) || (t.state && t.state !== c.state) || (t.zip && t.zip !== c.zip)) return null;
+  if (parts.length !== 4 || cityKey(parts[1]) !== cityKey(c.city) || parts[2] !== c.state || parts[3] !== c.zip) return null;
+  if (streetWords(parts[0]) !== t.street || addressMismatch(t.line, streetLine(parts[0])) || (t.city && t.city !== cityKey(c.city)) || (t.state && t.state !== c.state) || (t.zip && t.zip !== c.zip)) return null;
   return { text: `${title(parts[0])}, ${title(parts[1])}, ${c.state} ${c.zip}`, lat, lng, state: c.state };
 }
 
+/** A value written into an inline script: no "<" is left to end the script, and no line separator. @param {string} v */
+const inScript = (v) => JSON.stringify(v).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 /**
- * One JSONP request. Resolves to whatever the script handed over, or null (error, nothing handed over, no answer in time). Never rejects.
- * The script element goes as soon as there is an outcome, and so does the function it calls; after a timeout that function does nothing until
- * the late script has ended, so a late answer is neither used nor an error on the page.
- * @param {string} url without the callback @param {{doc?:any, win?:any, timeoutMs?:number}} [env]
+ * The document of the sandboxed frame; the request's URL is all it is given. A srcdoc document can read the base URL of the one that holds it
+ * (here the page's, with its query), and a <base> of its own can be removed again by the script it loads. So that script runs one frame further
+ * in: there the URL to be read is the outer frame's <base>. The outer frame runs none of the host's code and only passes the message on.
+ * @param {string} url without the callback
+ */
+export function frameHtml(url) {
+  const inner = `<!doctype html><meta name="referrer" content="no-referrer"><script>
+const send = (v) => parent.postMessage(JSON.parse(JSON.stringify(v ?? null)), '*');
+function censusAnswer(v) { send(v); }
+const s = document.createElement('script');
+s.onload = s.onerror = () => send(null);
+s.src = ${inScript(`${url}&callback=censusAnswer`)};
+document.head.append(s);
+</script>`;
+  return `<!doctype html><base href="${new URL(CENSUS_URL).origin}/"><meta name="referrer" content="no-referrer"><body><script>
+const f = document.createElement('iframe');
+f.setAttribute('sandbox', 'allow-scripts');
+f.referrerPolicy = 'no-referrer';
+addEventListener('message', (e) => { if (e.source === f.contentWindow) parent.postMessage(e.data, '*'); });
+f.srcdoc = ${inScript(inner)};
+document.body.append(f);
+</script>`;
+}
+
+/**
+ * One JSONP request, in a frame of its own that cannot reach the page (sandboxed, without allow-same-origin). Resolves to the first message of
+ * that frame, or null (error, nothing handed over, no answer in time, given up through `signal`). Never rejects. The frame and the listener go
+ * as soon as there is an outcome; nothing said later, or by anyone else, is heard.
+ * @param {string} url without the callback @param {{doc?:any, win?:any, timeoutMs?:number, signal?:AbortSignal}} [env]
  * @returns {Promise<any>}
  */
-export function jsonp(url, { doc = globalThis.document, win = globalThis, timeoutMs = TIMEOUT_MS } = {}) {
+export function jsonp(url, { doc = globalThis.document, win = globalThis, timeoutMs = TIMEOUT_MS, signal } = {}) {
   return new Promise((resolve) => {
-    let name;
-    do name = `esCensus${Math.random().toString(36).slice(2, 12)}`; while (name in win);
-    const script = doc.createElement('script');
-    const forget = () => { delete win[name]; };
-    const finish = (/** @type {any} */ v) => { clearTimeout(timer); script.remove(); resolve(v); };
-    const timer = setTimeout(() => { win[name] = () => {}; finish(null); }, timeoutMs);
-    win[name] = (/** @type {any} */ v) => { forget(); finish(v ?? null); };
-    script.onload = script.onerror = () => { forget(); finish(null); };
-    script.async = true; script.referrerPolicy = 'no-referrer';
-    script.src = `${url}&callback=${name}`;
-    doc.head.append(script);
+    if (signal?.aborted) { resolve(null); return; }
+    const frame = doc.createElement('iframe');
+    const finish = (/** @type {any} */ v) => {
+      clearTimeout(timer); win.removeEventListener('message', heard); signal?.removeEventListener('abort', stop); frame.remove(); resolve(v);
+    };
+    const heard = (/** @type {any} */ e) => { if (frame.contentWindow && e.source === frame.contentWindow && e.origin === 'null') finish(e.data ?? null); };
+    const stop = () => finish(null);
+    const timer = setTimeout(stop, timeoutMs);
+    win.addEventListener('message', heard);
+    signal?.addEventListener('abort', stop);
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.setAttribute('aria-hidden', 'true');
+    frame.hidden = true;
+    frame.srcdoc = frameHtml(url);
+    doc.body.append(frame);
   });
 }
 
@@ -120,13 +159,13 @@ export const nearestBuildings = (buildings, pt) => buildings.filter((b) => b?.ar
  * The address typed, matched by the Census Bureau, with the buildings near its point for the owner to choose from; or null: the page then goes
  * on exactly as without it. Los Angeles County (which has its own records) and a county that cannot be told give null too. Never throws.
  * @param {string} typed the address without its unit
- * @param {{fetch:any, now:string, doc?:any, win?:any, timeoutMs?:number, county?:any, outlines?:any}} deps
+ * @param {{fetch:any, now:string, doc?:any, win?:any, timeoutMs?:number, signal?:AbortSignal, county?:any, outlines?:any}} deps
  */
-export async function censusPlace(typed, { fetch, now, doc, win, timeoutMs, county = countyAt, outlines = overtureBuildings.lookup }) {
+export async function censusPlace(typed, { fetch, now, doc, win, timeoutMs, signal, county = countyAt, outlines = overtureBuildings.lookup }) {
   try {
     if (!readTyped(typed)) return null;
     const q = new URLSearchParams({ address: typed, benchmark: 'Public_AR_Current', format: 'jsonp' });
-    const match = matchFrom(typed, await jsonp(`${CENSUS_URL}?${q}`, { ...(doc ? { doc } : {}), ...(win ? { win } : {}), ...(timeoutMs ? { timeoutMs } : {}) }));
+    const match = matchFrom(typed, await jsonp(`${CENSUS_URL}?${q}`, { ...(doc ? { doc } : {}), ...(win ? { win } : {}), ...(timeoutMs ? { timeoutMs } : {}), signal }));
     if (!match) return null;
     const at = { lat: match.lat, lng: match.lng };
     const c = await county(at, { fetch, now, timeoutMs: 5000 });

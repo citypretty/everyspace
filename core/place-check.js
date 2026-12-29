@@ -4,11 +4,13 @@
 //
 // One alias is accepted, and only one: an owner who types "Los Angeles" for an address the county records under a Los Angeles County
 // community name (Venice, Van Nuys, ...) is not refused when the match is in Los Angeles County (FIPS 06037) and its house number and
-// street are the ones typed; the county's own name for the place is what is shown. No other city is treated as the same as another.
+// street are the ones typed; the county's own name for the place is what is shown. No other city is treated as the same as another; "Saint Louis"
+// and "St Louis" are one name written two ways (cityKey).
 
 const STATE_RE = /^(?:[A-Za-z]{2}|California)(?:\s+\d{5}(?:-\d{4})?)?$/;
 const ZIP_RE = /^\d{5}(?:-\d{4})?$/;
-const norm = (/** @type {string} */ s) => s.toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+/** A city's name written one way: letters only, upper case, a leading Saint, Fort or Mount the short way ("Saint Louis" -> "ST LOUIS"). @param {string} c */
+export const cityKey = (c) => c.toUpperCase().replace(/[^A-Z]+/g, ' ').trim().replace(/^SAINT /, 'ST ').replace(/^FORT /, 'FT ').replace(/^MOUNT /, 'MT ');
 
 /**
  * The city the owner typed: the comma-separated part after the street and before a state or ZIP ("1 Main St, Santa Ana, CA 92704" ->
@@ -47,8 +49,8 @@ export function cityConflict(typed, matched, { countyFips = null, sameStreet = f
   if (!t) return null;
   const m = matchedCity(matched);
   if (!m) return sameStreet ? null : { typed: t, matched: null }; // no city in the match: fine only when its house number and street are the typed ones
-  if (norm(m) === norm(t)) return null;
-  if (m && norm(t) === 'los angeles' && countyFips === '06037' && sameStreet) return null; // the one alias: see the header
+  if (cityKey(m) === cityKey(t)) return null;
+  if (m && cityKey(t) === 'LOS ANGELES' && countyFips === '06037' && sameStreet) return null; // the one alias: see the header
   return { typed: t, matched: m };
 }
 

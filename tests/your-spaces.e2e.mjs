@@ -69,6 +69,9 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.match(await text(page, '[data-add="shed"]'), /Cost \$5\.8k to \$9\.8k/);
   assert.ok(await page.locator('.ys-map [data-map="garage"]').count() && await page.locator('.ys-map [data-map="adu"]').count());
   assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Pays back/);
+  await page.waitForSelector('[data-add="adu"] [data-declared]');
+  assert.match(await text(page, '[data-add="adu"] [data-declared]'), /^New detached ADUs permitted .* declared a median \$[\d,]+ \(middle half \$[\d,]+ to \$[\d,]+; [\d,]+ permits; median size [\d,]+ sq ft\)\..* Declared on the permit, which is usually below the final cost\. Source: City of Los Angeles building permits\.$/);
+  assert.equal(await page.locator('[data-add="shed"] [data-declared]').count(), 0);
   await page.locator('[data-ys-src="s-rooms"] summary').click();
   assert.match(await text(page, '[data-ys-src="s-rooms"]'), /HUD/);
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');

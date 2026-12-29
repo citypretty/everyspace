@@ -7,6 +7,7 @@ import { NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from './provenance.js';
 import { possibleSecondDwelling, SECOND_DWELLING_IS } from './identity-profile.js';
 import { lotLayout, CAR_LENGTH_M, MAX_ADU_SQFT } from './space-layout.js';
 import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING } from './data/space-prices.js';
+import { declaredCost } from './adu-declared-costs.js';
 import { PUBLIC_STORAGE_LA_2025 } from './commercial-prices.js';
 
 const HOMES = ['single_family', 'multi_family', 'condo'];
@@ -125,8 +126,9 @@ export function alleyBehind(geo) {
 }
 
 /**
- * @param {{profile:any, geometry:any, rents:any, city?:any, answers?:any, askHome?:boolean}} input
+ * @param {{profile:any, geometry:any, rents:any, city?:any, answers?:any, askHome?:boolean, zip?:string|null, declared?:any}} input
  *   profile: attribute map of core/profile.js; geometry: the lookup's outlines; rents: zipRents(); city: laCityFacts() or null ({permitsFailed:true} = they could not be read)
+ *   zip, declared: the address's ZIP code and the table core/data/adu-declared-costs.json, for what ADUs were declared to cost in the City of Los Angeles; without the table there is no such line
  *   askHome: ask "is it a home?" even when the map says house. The result's `takenAs` is there only when the map answered it
  */
 export function buildSpaces(input) {
@@ -330,7 +332,7 @@ function workOut(input) {
   // and no other counted space beyond the home and its rooms. A kind of space added later blocks it too, until it is listed here.
   const garageOnFile = Boolean(garage || (city?.garagePermit && ans.garage !== false)), driveOnFile = spots > 0 || Boolean(dwPoly && ans.driveway !== false);
   const taken = multi || garageOnFile || driveOnFile || hasAdu || spaces.some((s) => !['home', 'rooms', 'attic', 'yard', 'pool'].includes(s.id));
-  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
+  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', zip: input.zip ?? null, declared: input.declared ?? null, bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
     facts: { permitsFailed: Boolean(city?.permitsFailed), units: onLot, bedrooms: beds, bedroomsEach: ans.bedrooms ?? (multi && liveHere ? second?.beds : null) ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: poolNote === NOT_CHECKED || poolNote === NO_POOL_PERMIT, poolNote: poolNote === NOT_CHECKED ? 'Could not check the map for a pool' : poolNote === NO_POOL_PERMIT ? poolNote : null, poolAsk: Object.values(POOL_ASKS).includes(poolNote) ? poolNote : null, condo, land, multi },
@@ -387,8 +389,8 @@ function addOptions(c) {
   /** @type {any[]} */ const out = [];
   /** group: only one of a group is ever counted. bench: a published figure that is not this income, shown under benchLabel and never added up. @param {any} o */
   const add = (o) => {
-    const cost = o.cost, a = o.monthly;
-    out.push({ ...o, addedMonthly: a, payback: a > 0 && cost ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
+    const cost = o.cost, a = o.monthly, declared = c.inCity ? declaredCost(c.declared, o.id, c.zip) : null;
+    out.push({ ...o, ...(declared ? { declared } : {}), addedMonthly: a, payback: a > 0 && cost ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
   };
   // a cost is used only where its source covers the place: city permits in the City of Los Angeles, the owner survey in California
   const cost = (/** @type {string} */ k, /** @type {number} */ sqft) => {

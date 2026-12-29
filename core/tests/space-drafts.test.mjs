@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { buildSpaces } from '../spaces.js';
 import { encodePicks, readPicks, draftsFrom, MAX_PICKS_CHARS } from '../space-drafts.js';
 import { alreadyThere, detailsFrom, DRAFT_NOTE, keepOrigin, priceNote, rivalThere, savedPlace } from '../draft-details.js';
+import * as D from '../space-drafts.js';
+import * as DD from '../draft-details.js';
 import { ownerConfirmed } from '../provenance.js';
 
 const { _credit, ...R } = JSON.parse(readFileSync(new URL('./fixtures/spaces-recorded.json', import.meta.url), 'utf8'));
@@ -77,7 +79,7 @@ test('spaces that cannot run together are never both drafted, whatever the link 
 test('a later visit does not draft the other half of a pair the place already has', () => {
   const home = by(carry('house', { liveHere: false }).drafts, 'home'), rooms = by(carry('house').drafts, 'rooms'), garage = by(carry('house').drafts, 'garage');
   assert.equal(rivalThere(home, [{ category: 'other', from: 'rooms' }]), true); assert.equal(rivalThere(home, [{ category: 'private_room', from: null }]), true);
-  assert.equal(rivalThere(rooms, [{ category: 'entire_home', from: null }]), true); assert.equal(rivalThere(garage, [{ category: 'private_room', from: 'rooms' }]), false);
+  assert.equal(rivalThere(rooms, [{ category: 'entire_home', from: null }]), false, 'a room is saved inside the whole home that is there'); assert.equal(rivalThere(rooms, [{ category: 'entire_home', from: 'home', notWith: ['rooms'] }]), false); assert.equal(rivalThere(garage, [{ category: 'private_room', from: 'rooms' }]), false);
   assert.equal(rivalThere({ space: 'driveway', notWith: [] }, [{ category: 'parking_spot', from: 'garage', notWith: ['driveway'] }]), true);
 });
 
@@ -85,7 +87,7 @@ test('the details carry the figure\'s source and its assumed or inferred mark un
   const d = by(carry('house').drafts, 'garage'), saved = detailsFrom(d, 'p1');
   assert.equal(DRAFT_NOTE, 'Draft from your estimate \u2014 review before publishing');
   assert.deepEqual([saved.headline, saved.price, saved.unit, saved.estimate.place, saved.estimate.space], ['Back building', String(d.price), 'month', 'p1', 'garage']);
-  assert.match(saved.description, /^About [\d,]+ sq ft\.$/);
+  assert.match(saved.description, /^About [\d,]+ sq ft \(inferred from the outline\)\.$/);
   assert.match(priceNote(saved), /^Suggested price from your estimate \(inferred.*\)\. Source: Public Storage/);
   const { estimate, ...form } = saved;
   assert.equal(keepOrigin(saved, form).estimate.reviewed, undefined, 'opening it is not reviewing it');
@@ -105,4 +107,41 @@ test('a second visit finds the place and every space it already has', () => {
   assert.deepEqual([...alreadyThere(want, [{ id: 'a', category: 'other', title: 'Workshop, renamed', from: 'garage' }, { id: 'b', category: 'private_room', title: 'Blue room', from: null }])], [['garage', 'a'], ['rooms', 'b']]);
   const two = [{ ref: 'x', type: 'parking_spot', title: 'Driveway parking', draft: { space: 'driveway' } }, { ref: 'y', type: 'parking_spot', title: 'Garage parking', draft: { space: 'garage' } }];
   assert.deepEqual([...alreadyThere(two, [{ id: 'a', category: 'parking_spot', title: 'Garage parking', from: 'garage' }])], [['y', 'a']], 'one space there answers for one, not for both');
+});
+
+test('an inferred size and an assumed price are marked in the draft as on the card', () => {
+  const city = (sqft) => ({ aduPermit: { permit: 'p1', date: '2024-02-03', built: true, sqft, fromGarage: false, garageStays: false } });
+  const guessed = carry('house', { city: city(null) }), g = by(guessed.drafts, 'guest_house'), card = guessed.card.spaces.find((s) => s.id === 'guest_house');
+  assert.match(card.detail, /sq ft \(inferred from the outline\), priced as a one-bedroom/);
+  assert.equal(detailsFrom(g, 'p1').description, `About ${g.sqft.toLocaleString('en-US')} sq ft (inferred from the outline).`);
+  assert.equal(g.mark, 'size inferred from the outline, priced as a one-bedroom'); assert.match(priceNote(detailsFrom(g, 'p1')), /\(size inferred from the outline, priced as a one-bedroom\)/);
+  const onPermit = by(carry('house', { city: city(700) }).drafts, 'guest_house');
+  assert.deepEqual([detailsFrom(onPermit, 'p1').description, onPermit.mark], ['About 700 sq ft.', 'priced as a one-bedroom'], 'a size on the permit is not inferred');
+  const yes = by(carry('house', { change: { ...second, adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }) }, hostChange: second }).drafts, 'second_home');
+  assert.match(detailsFrom(yes, 'p1').description, /^About 600 sq ft \(inferred from .+ figures\)\.$/);
+  const said = by(carry('smallHouse', { answers: { garage: true, attic: true } }).drafts, 'garage'), attic = by(carry('smallHouse', { answers: { attic: true } }).drafts, 'attic');
+  assert.deepEqual([said.sqft, said.mark, attic.mark], [null, 'size assumed', 'priced as 100 sq ft']);
+  for (const k of Object.keys(R)) for (const d of carry(k).drafts) { const s = carry(k).card.spaces.find((x) => x.id === d.space); if (s.tag) assert.ok(d.mark.startsWith(s.tag), `${k} ${d.space}`); }
+});
+
+test('rooms are saved inside the whole home the place already has', () => {
+  const rows = [{ id: 'x', property_id: 'p2', category: 'entire_home' }, { id: 'r', property_id: 'p1', category: 'pool' }, { id: 'h', property_id: 'p1', category: 'entire_home' }];
+  assert.deepEqual([DD.homeAt(rows, 'p1'), DD.homeAt(rows, 'p3')], ['h', null]);
+});
+
+test('held picks end after two hours, and with another address or parcel', () => {
+  const at = 1e12, held = { at, address: '200 Example St', parcel: 'lac-ain:0000000001' }, here = { address: '200 Example St', parcel: '0000-000-001' }, H = 3600e3;
+  assert.equal(D.picksHold(held, here, at + 2 * H), true); assert.equal(D.picksHold(held, { address: here.address }, at), true, 'no parcel found: the address decides');
+  assert.equal(D.picksHold(held, here, at + 2 * H + 1), false); assert.equal(D.picksHold({ ...held, at: null }, here, at), false); assert.equal(D.picksHold(held, here, at - 1), false);
+  assert.equal(D.picksHold(held, { ...here, address: '201 Example St' }, at), false); assert.equal(D.picksHold(held, { ...here, parcel: '0000-000-002' }, at), false);
+});
+
+test('a changed link makes no draft the estimate would not make here', () => {
+  const from = (k, picks) => draftsFrom({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city: R[k].city, picks: readPicks(JSON.stringify({ v: 1, said: {}, owner: {}, ...picks })) }).map((d) => d.space);
+  assert.deepEqual(from('apartments', { picks: { units: 'lease' }, owner: { units: 4 } }), [], '28 homes on record: a link cannot make it four');
+  assert.deepEqual(from('house', { picks: { units: 'lease' }, owner: { units: 4 } }), [], 'nor a house into four homes');
+  assert.deepEqual(from('duplex', { picks: { units: 'lease' }, owner: { units: 4 } }), []); assert.deepEqual(from('duplex', { picks: { units: 'lease' } }), ['units']);
+  assert.deepEqual(from('duplex', { picks: { units: 'lease' }, said: { bedrooms: 9 } }), [], 'more bedrooms in each home than the card offers');
+  assert.deepEqual(from('house', { picks: { shed: 'storage', garage: 'lease', units: 'lease' } }), [], 'spaces and uses that are not there');
+  assert.equal(readPicks('{"v":1,"picks":{"rooms":"lease"},"said":{"bedrooms":10}}').said.bedrooms, undefined);
 });

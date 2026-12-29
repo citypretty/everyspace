@@ -802,7 +802,7 @@ export function mountAddProperty(root, deps) {
       box.checked = !S.draftsOff.has(d.space);
       box.addEventListener('change', () => { if (box.checked) S.draftsOff.delete(d.space); else S.draftsOff.add(d.space); sync(); });
       return h('label', { class: 'ap-idea', 'data-draft': d.space }, box, h('span', { class: 'ap-idea-body' }, name,
-        h('span', { class: 'ap-idea-range' }, each), d.sqft ? h('span', { class: 'ap-idea-why' }, `About ${d.sqft.toLocaleString('en-US')} sq ft`) : null));
+        h('span', { class: 'ap-idea-range' }, each), d.sqft ? h('span', { class: 'ap-idea-why' }, `About ${d.sqft.toLocaleString('en-US')} sq ft${d.sizeNote ? ` (${d.sizeNote})` : ''}`) : null));
     }
 
     function factTile(f) {

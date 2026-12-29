@@ -641,6 +641,33 @@ try {
       check(JSON.stringify(await drafts(c3.page)) === JSON.stringify([['rooms', true], ['garage', true]]), 'living there: the rooms again');
       await c3.context.close();
     }
+    // the place already has its whole home, listed on a site: the room goes inside it, and a pasted calendar link is kept
+    {
+      const own = () => new Backend({ ...empty(), properties: [{ id: 'p1', title: 'Example', address: '200 Example St', city: 'Los Angeles', state: 'CA', postal_code: '90012', timezone: 'America/Los_Angeles', created_at: iso(now - 9e9) }],
+        spaces: [{ id: 'h1', property_id: 'p1', parent_space_id: null, category: 'entire_home', title: 'Our house', quantity: 1, created_at: iso(now - 8e9) }],
+        channel_listings: [{ id: 'l1', space_id: 'h1', channel: 'airbnb', status: 'live', booking_mode: 'request', url: 'https://www.airbnb.com/rooms/1', created_at: iso(now - 8e9) }] });
+      const visit = async (b) => { b.fn['calendar-sync'] = async () => ({ body: { synced: 1, results: [{ ok: true }] } }); const c = await open(b); await cityAnswers(c.context); await c.page.goto(PAGE + link); await c.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c.page, 'dialog'); return c; };
+      const b4 = own(), c4 = await visit(b4);
+      check(JSON.stringify(await drafts(c4.page)) === JSON.stringify([['rooms', true], ['garage', true]]), `the rooms are drafted for a place that has its whole home (${JSON.stringify(await drafts(c4.page))})`);
+      await c4.page.click('dialog [data-ap=add]'); await closed(c4.page);
+      check(JSON.stringify(posts(b4, 'spaces').map((s) => [s.category, s.parent_space_id])) === JSON.stringify([['private_room', 'h1'], ['garage', null], ['pool', null]]), `a room is saved inside the whole home that is there, so either booking blocks the other (${JSON.stringify(posts(b4, 'spaces'))})`);
+      await c4.context.close();
+      const b5 = own(), c5 = await visit(b5), ICAL = 'https://www.airbnb.com/calendar/ical/1.ics?s=x';
+      for (const box = c5.page.locator('dialog .ap [data-draft] input:checked, dialog .ap [data-ap=idea] input:checked'); await box.count();) await box.first().click();
+      await c5.page.locator('dialog .ap [data-ap=paste]').fill(ICAL); await c5.page.locator('dialog .ap [data-ap=link] select').selectOption('new:entire_home');
+      await c5.page.click('dialog [data-ap=add]'); await closed(c5.page); const said = await toastText(c5.page);
+      check(JSON.stringify(b5.db.calendar_imports.map((x) => [x.space_id, x.channel, x.url])) === JSON.stringify([['h1', 'airbnb', ICAL]]) && b5.count('POST', '/rest/v1/channel_listings') === 0 && b5.db.spaces.length === 1, `a calendar link pasted for a space already on that site is kept, and the site is not added again (${JSON.stringify(b5.db.calendar_imports)})`);
+      check(said === '1 calendar link added to the place you already have.', `and the note says so (${said})`);
+      await c5.context.close();
+    }
+    { // picks held for the sign-in step too long are dropped; the address stays
+      const c6 = await open(new Backend(empty()), { signedIn: false }); await cityAnswers(c6.context);
+      await c6.page.goto(PAGE + link); await c6.page.waitForSelector('#authForm');
+      await c6.page.evaluate(() => { const k = 'everyspace.pendingPlace', p = JSON.parse(sessionStorage.getItem(k)); p.at = Date.now() - 3 * 3600e3; sessionStorage.setItem(k, JSON.stringify(p)); });
+      await c6.page.reload(); await c6.page.fill('#authForm [name=email]', EMAIL); await c6.page.fill('#authForm [name=password]', PASSWORD); await c6.page.click('#authForm [type=submit]'); await found(c6.page, '[data-add-slot]');
+      check((await drafts(c6.page)).length === 0 && await c6.page.evaluate(() => { const p = JSON.parse(sessionStorage.getItem('everyspace.pendingPlace')); return p.picks === '' && /200 Example/.test(p.address); }), 'picks held over two hours are dropped, the address is not');
+      await c6.context.close();
+    }
     // another device: no local mark there, still nothing twice
     const c2 = await open(b); await cityAnswers(c2.context);
     await c2.page.goto(PAGE + link); await c2.page.waitForSelector('dialog[open] [data-from-estimate]'); await found(c2.page, 'dialog');

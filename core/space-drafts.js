@@ -2,16 +2,26 @@
 // From "Your spaces" to draft listings. The estimator's link carries which spaces were picked and the owner's own answers behind them, never a
 // figure: anyone can write a link. The Host Console works the same spaces out again from its own lookup (core/spaces.js) and drafts only what
 // comes out of that, so a price here always has its source. Pure: no I/O, no clock, no storage.
-import { ANSWERS, buildSpaces, pickBest } from './spaces.js';
+import { ANSWERS, buildSpaces, MAX_HOMES, pickBest } from './spaces.js';
 
 export const MAX_PICKS_CHARS = 1500;
+/** How long picks wait for the host to sign in. */
+export const PICKS_KEPT_MS = 2 * 60 * 60 * 1000;
+/**
+ * Are picks held in this tab still for what is being added? Not when they have no arrival time, are over two hours old, or came with another
+ * address or another parcel. @param {any} held {at, address, parcel} @param {{address:any, parcel?:any}} here @param {number} now
+ */
+export function picksHold(held, here, now) {
+  const id = (/** @type {any} */ v) => String(v ?? '').replace(/^lac-ain:/, '').replace(/[^0-9a-z]/gi, ''), a = id(held?.parcel), b = id(here.parcel), age = now - held?.at;
+  return typeof held?.at === 'number' && age >= 0 && age <= PICKS_KEPT_MS && held.address === here.address && (!a || !b || a === b);
+}
 /** Kinds of space "Your spaces" speaks for: with drafts at hand, the estimate's other list does not tick these too, so nothing is there twice. */
 export const COVERED_TYPES = Object.freeze(['entire_home', 'private_room', 'adu', 'garage', 'parking_spot', 'storage', 'studio']);
 
 const SPACE_ID = /^(rooms|home|units|second_home|guest_house|garage|shed|driveway|basement|attic)$/, USE_ID = /^(lease|storage|parking)$/;
 /** What living here or not decides: these are picked afresh when that answer changes. */
 const LIVED_IN = ['rooms', 'home', 'units'];
-const COUNTS = Object.freeze({ bedrooms: 20, bedroomsUsed: 20 }), YES_NO = ['liveHere', 'garage', 'pool', 'driveway', 'basement', 'attic', 'isHome'];
+const COUNTS = Object.freeze({ bedrooms: 9, bedroomsUsed: 9 }), EACH_MAX = 5 /* the card's own steppers: a house, and each home of several */, YES_NO = ['liveHere', 'garage', 'pool', 'driveway', 'basement', 'attic', 'isHome'];
 /** Facts the owner typed over the record that the spaces are worked out from, with the largest value taken. */
 const OWNER_FACTS = Object.freeze({ bedrooms: 60, living_area_sqft: 100000, floors: 10, units: 4, driveway_area_sqft: 20000, adu_area_sqft: 5000, adu_bedrooms: 10 });
 const whole = (/** @type {any} */ v, /** @type {number} */ max) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
@@ -45,6 +55,18 @@ export function readPicks(text) {
   return { picks, said, owner };
 }
 
+/**
+ * Could the estimate have come from this place? The number of homes is the lookup's own: a link never brings a bigger building into range or
+ * changes a count on record. An answer the card does not offer here (a condo's garage, say) did not come from it either.
+ * @param {any} attributes the lookup's own @param {any} picks readPicks() @param {any} own buildSpaces() from the lookup alone
+ */
+function couldBeHere(attributes, picks, own) {
+  const n = attributes.units?.tag === 'unavailable' ? null : attributes.units?.value ?? null, { said, owner } = picks;
+  if (own.facts.units > MAX_HOMES || (n !== null && owner.units !== undefined && owner.units !== n)) return false;
+  if (own.facts.multi && said.bedrooms > EACH_MAX) return false;
+  return !(own.facts.condo && ['garage', 'driveway', 'pool', 'basement', 'attic'].some((k) => said[k]));
+}
+
 /** The kind of listing and its plain name, or null for a space that is not drafted. @param {any} s @param {any} u */
 function named(s, u) {
   if (s.id === 'rooms') return { type: 'private_room', title: 'Spare bedroom' };
@@ -64,10 +86,11 @@ function named(s, u) {
  * file, one the estimate does not count (an unconfirmed second home, a home only free if the owner moves out), and the other half of a pair
  * that cannot run together (pickBest's own rules).
  * @param {{profile:any, geometry?:any, rents:any, city?:any, picks:any, liveHere?:boolean|null}} p picks: readPicks(); liveHere: the owner's present answer, null when not given
- * @returns {Array<{space:string, type:string, title:string, quantity:number, sqft:number|null, price:number, unit:'month', mark:string|null, basis:string, sources:Array<{text:string,url:string}>, notWith:string[]}>}
+ * @returns {Array<{space:string, type:string, title:string, quantity:number, sqft:number|null, sizeNote:string|null, price:number, unit:'month', mark:string|null, basis:string, sources:Array<{text:string,url:string}>, notWith:string[]}>}
  */
 export function draftsFrom({ profile, geometry = profile?.geometry ?? null, rents, city = null, picks, liveHere = null }) {
   if (!picks) return [];
+  if (!couldBeHere(profile?.attributes ?? {}, picks, buildSpaces({ profile, geometry, rents, city }))) return [];
   const was = picks.said.liveHere ?? true, now = liveHere ?? was;
   const use = Object.fromEntries(Object.entries(picks.picks).filter(([id]) => now === was || !LIVED_IN.includes(id)));
   const attributes = { ...(profile?.attributes ?? {}) };
@@ -78,8 +101,10 @@ export function draftsFrom({ profile, geometry = profile?.geometry ?? null, rent
   return mine.flatMap((/** @type {any} */ s) => {
     const u = best[s.id], n = u && named(s, u);
     if (!n) return [];
-    return [{ space: s.id, ...n, quantity: u.count > 1 ? u.count : 1, sqft: s.sqft > 0 ? Math.round(s.sqft) : null, price: u.each ?? u.monthly, unit: 'month',
-      mark: [s.tag, u.unconfirmed ? "rate's effective date not confirmed" : ''].filter(Boolean).join(', ') || null, basis: String(s.basis ?? ''), sources: u.sources.map((/** @type {any} */ x) => ({ text: String(x.text ?? x.publisher ?? ''), url: String(x.url ?? '') })),
+    const sqft = s.sqft > 0 ? Math.round(s.sqft) : null, sizeNote = sqft ? s.sizeNote ?? null : null;
+    const sized = sizeNote && s.id !== 'home' && u.id !== 'parking' && !/inferred/.test(s.tag ?? '') ? `size ${sizeNote}` : ''; // the price rests on that size
+    return [{ space: s.id, ...n, quantity: u.count > 1 ? u.count : 1, sqft, sizeNote, price: u.each ?? u.monthly, unit: 'month',
+      mark: [s.tag, sized, u.id === 'parking' ? '' : s.pricedAs, u.unconfirmed ? "rate's effective date not confirmed" : ''].filter(Boolean).join(', ') || null, basis: String(s.basis ?? ''), sources: u.sources.map((/** @type {any} */ x) => ({ text: String(x.text ?? x.publisher ?? ''), url: String(x.url ?? '') })),
       notWith: [s.id === 'rooms' ? 'home' : s.id === 'home' ? 'rooms' : '', s.notWith ?? '', u.needsDriveway ? 'driveway' : ''].filter(Boolean) }]; // pickBest's rules, kept with the draft for a later visit
   });
 }

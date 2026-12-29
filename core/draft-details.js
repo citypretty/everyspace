@@ -4,8 +4,10 @@
 
 export const DRAFT_NOTE = 'Draft from your estimate \u2014 review before publishing';
 
+/** A draft's size as the estimate's card says it, an inferred one marked so; '' when no size is known. @param {any} d */
+export const sizeText = (d) => (d.sqft ? `About ${d.sqft.toLocaleString('en-US')} sq ft${d.sizeNote ? ` (${d.sizeNote})` : ''}` : '');
 /** The listing details a draft starts with. `estimate` says where they came from and which space of which place it is. @param {any} d @param {string} placeId */
-export const detailsFrom = (d, placeId) => ({ headline: d.title, description: d.sqft ? `About ${d.sqft.toLocaleString('en-US')} sq ft.` : '', price: String(d.price), unit: d.unit, rules: '', availability: '',
+export const detailsFrom = (d, placeId) => ({ headline: d.title, description: d.sqft ? `${sizeText(d)}.` : '', price: String(d.price), unit: d.unit, rules: '', availability: '',
   estimate: { place: placeId, space: d.space, price: String(d.price), mark: d.mark, basis: d.basis, sources: d.sources, notWith: d.notWith } });
 
 const FIELDS = ['headline', 'description', 'price', 'unit', 'rules', 'availability'];
@@ -33,11 +35,15 @@ export function savedPlace(places, row) {
 }
 
 /**
- * Is a space there already that cannot run together with this draft (rooms and the whole home, say)? Then the draft is not offered beside it.
+ * Is a space there already that cannot run together with this draft (the whole home beside rooms that stand on their own, say)? Then the draft is
+ * not offered. Rooms where the whole home is already listed are offered: they are saved inside that home, so a booking of either blocks the other.
  * @param {any} d a draft @param {Array<{category:string, from?:string|null, notWith?:string[]}>} existing
  */
-export const rivalThere = (d, existing) => existing.some((e) => d.notWith.includes(e.from) || (e.notWith ?? []).includes(d.space)
-  || (d.space === 'rooms' && e.category === 'entire_home') || (d.space === 'home' && e.category === 'private_room'));
+export const rivalThere = (d, existing) => existing.some((e) => !(d.space === 'rooms' && e.category === 'entire_home') && (d.notWith.includes(e.from) || (e.notWith ?? []).includes(d.space)
+  || (d.space === 'home' && e.category === 'private_room')));
+
+/** The listing of the whole home a place already has, for rooms to be saved inside; null when there is none. @param {any[]} spaces saved rows, oldest first @param {string} placeId */
+export const homeAt = (spaces, placeId) => spaces.find((s) => s.property_id === placeId && s.category === 'entire_home')?.id ?? null;
 
 /**
  * Which wanted spaces the place already has: the same space of the estimate, else one of the same kind that no other wanted space has taken

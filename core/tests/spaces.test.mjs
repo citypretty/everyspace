@@ -652,7 +652,7 @@ test('homes with no recorded second dwelling and no ADU permit: exactly what 120
   const ANSWERS_TRIED = [{}, HOME, { liveHere: false }, { garage: true }, { garage: false }, { backBuilding: 'guest' }, { bedrooms: 2 }, { driveway: true, pool: true }];
   const CITIES = [null, { aduPermit: null, garagePermit: null }, { aduPermit: null, garagePermit: { date: '2022-01-02' } }, { aduPermit: null, garagePermit: null, permitsFailed: true }];
   const out = Object.keys(R).flatMap((k) => ANSWERS_TRIED.flatMap((answers) => CITIES.map((city) => buildSpaces({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city, answers }))));
-  for (const r of out) for (const s of r.spaces) delete s.sqft; // the size, added on its own later for draft listings; everything else is as it was
+  for (const r of out) for (const s of r.spaces) { delete s.sqft; delete s.sizeNote; delete s.pricedAs; } // the size and what the price assumes, added on its own later for draft listings; everything else is as it was
   assert.equal(createHash('sha256').update(JSON.stringify(out)).digest('hex'), 'e90d4cbc977a043505eb6545f3faa7baa59739ed970ad0a97e556f3c057c93a6');
   const drawn = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }), adu_area_sqft: ownerConfirmed(500, { at: '2026-12-28T00:00:00.000Z' }) };
   assert.deepEqual(lot(drawn), lot({}), 'only the county figures make one');

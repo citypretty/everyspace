@@ -108,8 +108,8 @@ export const notIncluded = (names) => (names.length ? `Not included: ${names.joi
 /** An ADU permit that a later permit undid, in words. @param {any} g laCityFacts().aduGone */
 export function goneSays(g) {
   if (!g) return '';
-  const y = (/** @type {any} */ d) => /^\d{4}/.exec(String(d ?? ''))?.[0] ?? null, did = g.how === 'removed' ? 'removed' : 'converted', by = y(g.by);
-  return `ADU permit ${y(g.date) ?? 'year not given'}; a ${by ?? 'later'} permit ${g.done ? `${did} it` : `to ${did === 'removed' ? 'remove' : 'convert'} it is not finalled`}`;
+  const y = (/** @type {any} */ d) => /^\d{4}/.exec(String(d ?? ''))?.[0];
+  return `ADU permit ${y(g.date) ?? 'year not given'}; a ${y(g.by) ?? 'later'} permit removed or converted it`;
 }
 
 /** Does a mapped alley run along the lot, away from its street edge? Then a back garage does not need the driveway. @param {any} geo */
@@ -146,15 +146,16 @@ export function buildSpaces(input) {
   const filed = condo || land ? null : city?.aduPermit ?? null;
   const permit = filed?.built ? filed : null; // only a finished one is a home today; an issued permit changes nothing but the note
   // the possible second home of the county's figures is an estimate. Unconfirmed it is shown, and nothing else changes: the total does not count
-  // it. Once the owner, or a finished ADU permit of about its size, says there is one, it is a space of its own, and the main home's figures are
-  // the record's totals less its own; a house whose two homes are the house and it is one house here, still two on the lot (`facts.units`)
+  // it. A finished ADU permit is priced from its own facts and the outlines, never from the estimate. With no such permit, once the owner says
+  // there is one and a building of about its size (or none at all) is on the map, it is a space of its own, and the main home's figures are the
+  // record's totals less its own; a house whose two homes are the house and it is one house here, still two on the lot (`facts.units`). When no
+  // building is of about its size, the homes stay as the record lists them
   const maybe = condo || land || onLot > 2 ? null : possibleSecondDwelling(at), possible = maybe && maybe.sqft >= MIN_ADU_SQFT ? maybe : null;
   const backs = main ? lay.buildings.filter((/** @type {any} */ b, /** @type {number} */ i) => i !== lay.mainIndex && b.areaSqft >= 160) : [];
   const near = (/** @type {number} */ a, /** @type {number} */ b) => Math.max(a, b) <= 2 * Math.min(a, b);
   const sizeFits = Boolean(possible && (possible.sqftSaid || !backs.length || backs.some((/** @type {any} */ b) => near(b.areaSqft, possible.sqft)))); // no building of about its size: which is right is not known
   const saidGuest = ans.backBuilding === 'guest' && ans.garage !== false && backs.some((/** @type {any} */ b) => b.areaSqft >= BIG_SQFT);
-  const ownerSays = Boolean(possible?.confirmed || saidGuest), permitSays = Boolean(possible && permit && sizeFits && near(permit.sqft ?? possible.sqft, possible.sqft));
-  const second = permitSays || (ownerSays && !permit) ? possible : null;
+  const ownerSays = Boolean(possible?.confirmed || saidGuest), second = ownerSays && sizeFits && !permit ? possible : null;
   const units = second && kind === 'single_family' ? 1 : onLot, multi = units > 1, counted = second ? 1 : units; // counted: homes priced from those figures
   const unitsAssumed = kind === 'multi_family' && !recUnits;
   const home = isHomeOnRecord(at, ans.isHome);
@@ -190,14 +191,14 @@ export function buildSpaces(input) {
     // which back building the ADU permit is for: the one nearest its permitted size, else the biggest
     const back = others.filter((b) => b.areaSqft >= 160);
     const fit = permit ? [...back].sort((a, b) => (permit.sqft ? Math.abs(a.areaSqft - permit.sqft) - Math.abs(b.areaSqft - permit.sqft) : 0))[0] : null;
-    // the second home is the one other building, or the one a permit's size points to, when the sizes agree; else any could be it. A building the
+    // the second home is the one other building, when the sizes agree; else any could be it. A building the
     // owner calls a guest house keeps its own line, so the tap can be undone; only one of the two is counted
-    const its = !second || saidGuest ? null : [permit?.sqft ? fit : back.length === 1 ? back[0] : null].find((b) => b && near(b.areaSqft, second.sqft)) ?? null;
+    const its = !second || saidGuest ? null : back.length === 1 && near(back[0].areaSqft, second.sqft) ? back[0] : null;
     if (its) secondAt = geo.buildings[its.i].polygon;
     unsure = Boolean(second && !its && back.length);
     others.forEach((b) => {
       if (b === its) return;
-      if (!second && b === fit && !(multi && missing > b.areaSqft * 0.4)) { adu = { guessed: !permit.sqft, sqft: permit.sqft ?? Math.round(b.areaSqft * 0.9), polygon: geo.buildings[b.i].polygon }; if (missing > b.areaSqft * 0.4) missing -= b.areaSqft; return; }
+      if (b === fit && !(multi && missing > b.areaSqft * 0.4)) { adu = { guessed: !permit.sqft, sqft: permit.sqft ?? Math.round(b.areaSqft * 0.9), polygon: geo.buildings[b.i].polygon }; if (missing > b.areaSqft * 0.4) missing -= b.areaSqft; return; }
       if (units > 1 && b.areaSqft >= main.areaSqft * 0.6) return; // a second building of homes
       if (missing > b.areaSqft * 0.4 || (multi && !living)) { missing -= b.areaSqft * floors; return; }
       if (b.areaSqft >= 160 && !garage) garage = { maybeSecond: unsure, sqft: Math.round(b.areaSqft * 0.9), cars: b.areaSqft < 320 ? 1 : 2, polygon: geo.buildings[b.i].polygon, detached: true, front: b.front, big: b.areaSqft >= BIG_SQFT, basis: 'A separate building in the outlines that no record counts as living area' };
@@ -209,7 +210,7 @@ export function buildSpaces(input) {
       if (extra >= 240) garage = { sqft: Math.min(extra, 400 * units), cars: Math.min(extra >= 360 ? 2 : 1, 2) * (extra >= 700 ? units : 1), polygon: null, detached: false, front: main.front, big: false, basis: `The building is about ${extra.toLocaleString('en-US')} sq ft bigger than its recorded living area` };
     }
   }
-  if (permit && !adu && !multi && !second) adu = { sqft: permit.sqft, polygon: null };
+  if (permit && !adu && !multi) adu = { sqft: permit.sqft, polygon: null };
   if (permit?.fromGarage && garage && !garage.detached) garage = null;
   if (ans.garage === false) garage = null;
   else if (ans.garage === true && !garage) garage = { sqft: STORAGE_UNIT_SQFT, cars: 1, polygon: null, detached: false, front: 0, big: false, basis: 'You said there is a garage' };
@@ -260,27 +261,34 @@ export function buildSpaces(input) {
     spaces.push({ id: 'home', type: 'home', tag: bedTag, label: 'Whole home', detail: `${beds} bedroom${beds === 1 ? '' : 's'}${living ? `, ${living.toLocaleString('en-US')} sq ft` : ''}`, basis, where, onlyIfAway: liveHere, uses: [use('lease', 'Monthly rent', homeRent(rents, beds)), na('mid', 'Furnished, 1 to 12 months', null, { why: NO_FURNISHED }), nightly(liveHere ? 'main' : 'other')] });
   }
   const yearOf = (/** @type {any} */ p) => /^\d{4}/.exec(String(p?.date ?? ''))?.[0] ?? 'year not given';
-  const permitted = permit ? `permitted as an ADU, ${yearOf(permit)} (City of Los Angeles permit)` : '', pending = filed && !filed.built ? `ADU permit issued ${yearOf(filed)}, not finalled` : goneSays(city?.aduGone);
-  if (possible) {
-    const said = [possible.bedsSaid || (second && multi && ans.bedrooms !== null) ? 'bedrooms' : '', possible.sqftSaid ? 'size' : ''].filter(Boolean), guessed = ['size', possible.beds === null ? '' : 'bedrooms'].filter((k) => k && !said.includes(k)).join(' and ');
-    const b = second && multi && ans.bedrooms !== null ? ans.bedrooms : possible.beds, small = possible.sqft < STUDIO_MAX_SQFT; // no count: priced by size, as a permitted ADU is
-    const sure = Boolean(second && sizeFits), what = `${possible.sqft.toLocaleString('en-US')} sq ft, ${b === null ? 'bedrooms not known' : b === 0 ? 'studio' : `${b} bedroom${b === 1 ? '' : 's'}`}`;
+  const asAdu = (/** @type {any} */ p) => (!p ? '' : p.built ? `permitted as an ADU, ${yearOf(p)} (City of Los Angeles permit)` : `ADU permit issued ${yearOf(p)}, not finalled`);
+  const older = condo || land ? null : city?.aduOlder ?? null; // issued before 2020: a label on what is there, never a home of its own and no confirmation
+  const label = asAdu(permit) || asAdu(older?.built ? older : filed ?? older) || (condo || land ? '' : goneSays(city?.aduGone));
+  const sizeOf = (/** @type {number} */ n) => n.toLocaleString('en-US'), bedsOf = (/** @type {number} */ b) => (b === 0 ? 'studio' : `${b} bedroom${b === 1 ? '' : 's'}`);
+  // the permitted ADU's own line already is this home, unless the two sizes differ too much to tell
+  const sameHome = Boolean(possible && adu && near(permit.sqft ?? possible.sqft, possible.sqft));
+  if (possible && !sameHome) {
+    const said = [possible.bedsSaid || (second && multi && ans.bedrooms !== null) ? 'bedrooms' : '', possible.sqftSaid ? 'size' : ''].filter(Boolean);
+    const permitSize = !adu && !possible.sqftSaid ? permit?.sqft ?? null : null, sqft = permitSize ?? possible.sqft; // a size on the permit beats the estimate
+    const guessed = [permitSize ? '' : 'size', possible.beds === null ? '' : 'bedrooms'].filter((k) => k && !said.includes(k)).join(' and ');
+    const b = second && multi && ans.bedrooms !== null ? ans.bedrooms : possible.beds, small = sqft < STUDIO_MAX_SQFT; // no count: priced by size, as a permitted ADU is
     const saidTo = `${ownerSays ? 'you said there is one' : ''}${ownerSays && said.length ? '; ' : ''}${said.length ? `${said.join(' and ')} set by you` : ''}`;
-    spaces.push({ id: 'second_home', type: 'home', label: `${sure ? 'Second home on the lot' : 'Possible second home'} \u2014 ${what}${saidTo ? ` (${saidTo})` : ''}`,
-      tag: !sure ? 'inferred' : [guessed && `${guessed} inferred`, b === null ? 'bedrooms not known' : ''].filter(Boolean).join(', ') || null,
-      ...(sure ? {} : { notCounted: permit && !second ? 'Not in the total: the ADU on the permit may be this home' : sizeFits ? 'Not in the total until you confirm "Guest house or ADU"' : 'Not in the total: no building on the map is about this size' }),
-      detail: [permitted || pending, secondAt ? 'the back building on the map' : backs.length ? 'which building it is, is not known' : 'no building of its own in the outlines', b === null && sizeFits ? `priced as a ${small ? 'studio' : 'one-bedroom'}` : ''].filter(Boolean).join('; '),
-      basis: [ownerSays ? 'You said there is a second home' : '', permitSays ? `City of Los Angeles building permit for an ADU, ${permit.date}` : '', `${SECOND_DWELLING_IS}: ${guessed ? `${guessed} estimated` : 'estimated'} from ${possible.source} figures${sure ? '' : '. Confirm it'}`].filter(Boolean).join('. '), where: secondAt ? [secondAt] : [],
-      uses: sizeFits ? [use('lease', 'Monthly rent', homeRent(rents, b ?? (small ? 0 : 1))), nightly(permitSays ? 'adu' : 'other')] : [] });
+    spaces.push({ id: 'second_home', type: 'home', label: `${second ? 'Second home on the lot' : 'Possible second home'} \u2014 ${sizeOf(sqft)} sq ft, ${b === null ? 'bedrooms not known' : bedsOf(b)}${saidTo ? ` (${saidTo})` : ''}`,
+      tag: !second ? 'inferred' : [guessed && `${guessed} inferred`, b === null ? 'bedrooms not known' : ''].filter(Boolean).join(', ') || null,
+      ...(second ? {} : { notCounted: permit ? 'Not in the total: the ADU on the permit may be this home' : sizeFits ? 'Not in the total until you confirm "Guest house or ADU"' : 'Not in the total: no building on the map is about this size' }),
+      detail: [label, permitSize ? 'size from the permit' : '', secondAt ? 'the back building on the map' : backs.length ? 'which building it is, is not known' : 'no building of its own in the outlines', b === null && sizeFits ? `priced as a ${small ? 'studio' : 'one-bedroom'}` : ''].filter(Boolean).join('; '),
+      basis: [ownerSays ? 'You said there is a second home' : '', permit ? `City of Los Angeles building permit for an ADU, ${permit.date}` : '', `${SECOND_DWELLING_IS}: ${guessed ? `${guessed} estimated` : 'estimated'} from ${possible.source} figures${ownerSays ? '' : '. Confirm it'}`].filter(Boolean).join('. '), where: secondAt ? [secondAt] : [],
+      uses: sizeFits ? [use('lease', 'Monthly rent', homeRent(rents, b ?? (small ? 0 : 1))), nightly('other')] : [] });
   }
   if (adu) {
-    const small = !adu.sqft || adu.sqft < STUDIO_MAX_SQFT;
-    spaces.push({ id: 'guest_house', type: 'home', tag: !adu.sqft ? 'size not on record' : adu.guessed ? 'size inferred' : null, label: 'Guest house (ADU)', detail: `${adu.sqft ? `about ${adu.sqft.toLocaleString('en-US')} sq ft, ` : ''}priced as a ${small ? 'studio' : 'one-bedroom'}; ${permitted}`, basis: `City of Los Angeles building permit for an ADU, ${permit.date}`, where: adu.polygon ? [adu.polygon] : [], uses: [use('lease', 'Monthly rent', homeRent(rents, small ? 0 : 1)), nightly('adu')] });
+    // priced from the permit and the outlines; what neither gives is filled in from the estimate, said as inferred and not priced
+    const small = !adu.sqft || adu.sqft < STUDIO_MAX_SQFT, fills = sameHome ? [adu.sqft ? '' : `about ${sizeOf(possible.sqft)} sq ft`, possible.beds === null ? '' : bedsOf(possible.beds)].filter(Boolean).join(', ') : '';
+    spaces.push({ id: 'guest_house', type: 'home', tag: adu.sqft ? null : 'size not on record', label: 'Guest house (ADU)', detail: `${adu.sqft ? `about ${sizeOf(adu.sqft)} sq ft${adu.guessed ? ' (inferred from the outline)' : ''}, ` : ''}priced as a ${small ? 'studio' : 'one-bedroom'}; ${label}${fills ? `; ${fills} (inferred from ${possible.source} figures)` : ''}`, basis: `City of Los Angeles building permit for an ADU, ${permit.date}`, where: adu.polygon ? [adu.polygon] : [], uses: [use('lease', 'Monthly rent', homeRent(rents, small ? 0 : 1)), nightly('adu')] });
   }
   if (garage) {
     const uses = guest ? [use('lease', 'Monthly rent', homeRent(rents, garage.sqft >= STUDIO_MAX_SQFT ? 1 : 0)), nightly('adu')]
       : [use('storage', 'Storage', storageRate(garage.sqft, inLa)), use('parking', `Parking, ${garage.cars} car${garage.cars > 1 ? 's' : ''}`, times(park, garage.cars), { needsDriveway: garage.detached && !alley })];
-    spaces.push({ id: 'garage', type: 'garage', tag: [garageSaid || guest ? '' : unchecked ? 'inferred, could not check permits' : 'inferred', garage.maybeSecond ? 'may be the second home' : ''].filter(Boolean).join(', ') || null, ...(garage.maybeSecond ? { notWith: 'second_home' } : {}), label: guest ? 'Guest house' : garage.big ? 'Back building (garage or workshop)' : garage.detached ? 'Detached garage' : 'Garage', detail: `about ${garage.sqft.toLocaleString('en-US')} sq ft${pending && garage.detached && !second ? `; ${pending}` : ''}`, basis: garageSaid ?? garage.basis, where: garage.polygon ? [garage.polygon] : [], canBeGuest: garage.big, uses });
+    spaces.push({ id: 'garage', type: 'garage', tag: [garageSaid || guest ? '' : unchecked ? 'inferred, could not check permits' : 'inferred', garage.maybeSecond ? 'may be the second home' : ''].filter(Boolean).join(', ') || null, ...(garage.maybeSecond ? { notWith: 'second_home' } : {}), label: guest ? 'Guest house' : garage.big ? 'Back building (garage or workshop)' : garage.detached ? 'Detached garage' : 'Garage', detail: `about ${garage.sqft.toLocaleString('en-US')} sq ft${label && !permit && garage.detached && backs.length === 1 && !second ? `; ${label}` : ''}`, basis: garageSaid ?? garage.basis, where: garage.polygon ? [garage.polygon] : [], canBeGuest: garage.big, uses });
   }
   sheds.slice(0, 1).forEach((s, i) => spaces.push({ id: `shed${i || ''}`, type: 'garage', tag: s.maybeSecond ? 'inferred, may be the second home' : 'inferred', ...(s.maybeSecond ? { notWith: 'second_home' } : {}), label: 'Shed', detail: `about ${s.sqft} sq ft`, basis: 'A small building in the outlines', where: [s.polygon], uses: [use('storage', 'Storage', storageRate(s.sqft, inLa))] }));
   if (spots > 0) spaces.push({ id: 'driveway', type: 'parking', tag: ans.driveway === true ? null : 'inferred', label: freeSpots ? `${freeSpots} driveway parking spot${freeSpots === 1 ? '' : 's'}` : 'Driveway', detail: `room for ${spots} car${spots === 1 ? '' : 's'}${kept ? ', one kept for the home' : perHome ? ', one kept per home' : ''}`, basis: ans.driveway === true ? 'You said there is a driveway' : dwBasis, where: dwPoly ? [dwPoly] : [], uses: freeSpots ? [use('parking', 'Monthly parking', times(park, freeSpots))] : [] });

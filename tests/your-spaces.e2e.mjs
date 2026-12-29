@@ -225,15 +225,14 @@ await scenario('a possible second home: inferred and not in the total until the 
   assert.match(await text(page, '[data-space="second_home"]'), /^Second home on the lot — 600 sq ft, 1 bedroom \(you said there is one\) size and bedrooms inferred \$2,550/);
   assert.equal(await page.locator('#ys-unconfirmed').count(), 1);
 }, undefined, { change: SECOND });
-await scenario('a possible second home with an ADU permit of 2019: one space, and the lot still asks which part is yours', async (page) => {
+await scenario('a possible second home with an ADU permit of 2019: the permit is a label, and the total is what it was without it', async (page) => {
   await open(page, FX.house.address);
   await page.waitForFunction(() => /permitted as an ADU, 2019/.test(document.querySelector('[data-space="second_home"]')?.textContent ?? ''));
-  assert.match(await text(page, '[data-space="second_home"]'), /Second home on the lot — 600 sq ft, 1 bedroom size and bedrooms inferred \$2,550 \/month permitted as an ADU, 2019 \(City of Los Angeles permit\)/);
-  assert.match(await text(page, '[data-space="rooms"]'), /2 spare bedrooms \$2,666/);
-  assert.match(await text(page, '#ys-total'), /\$5,216/);
-  assert.match(await text(page, '#ys-whole-lot'), /^For the whole lot — tell us which part is yours/);
-  assert.equal(await page.locator('[data-space="garage"], [data-space="guest_house"], [data-space="units"], [data-add="garage_home"], [data-add="adu"]').count(), 0);
-  assert.equal(await page.locator('.ys-map [data-map="second_home"]').count(), 1);
+  assert.match(await text(page, '[data-space="second_home"]'), /^Possible second home — 600 sq ft, 1 bedroom inferred \$2,550 \/month permitted as an ADU, 2019 \(City of Los Angeles permit\)/);
+  assert.match(await text(page, '[data-space="garage"]'), /permitted as an ADU, 2019/);
+  assert.match(await text(page, '#ys-total'), /\$3,715/);
+  assert.match(await text(page, '#ys-whole-lot'), /^For the whole lot except one home/);
+  assert.equal(await page.locator('[data-space="guest_house"]').count(), 0);
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'second-home.png') });
 }, undefined, { permits: [{ permit_nbr: 'p', permit_type: 'Bldg-Alter/Repair', issue_date: '2019-05-06T00:00:00.000', status_desc: 'Permit Finaled', work_desc: 'CONVERT GARAGE TO ADU' }], change: SECOND });
 await scenario('a church with bedrooms on record is not a home', async (page) => {

@@ -191,7 +191,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     sig = now; last = r;
     const F = r.facts, focus = mount.contains(document.activeElement) ? document.activeElement.id : null;
     if (r.notice) {
-      mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>${early ? '<p id="ys-early" class="muted" style="margin-top:8px">Looking up the property record</p>' : `<p id="ys-notice" style="margin-top:8px">${esc(r.notice)}</p><div class="ys-chips">${chip('ys-is-home', 'isHome:true', false, 'It is a home')}</div>`}</section>`;
+      mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>${early ? '<p id="ys-early" class="muted" style="margin-top:8px">Looking up the property record</p>' : `<p id="ys-notice" style="margin-top:8px">${esc(r.notice)}</p><div class="ys-chips">${chip('ys-is-home', 'isHome:true', false, 'It is a home')}${askHome && answers.isHome === null ? chip('ys-not-home', 'isHome:false', false, 'It is not a home') : ''}</div>`}</section>`;
       mount.hidden = false;
       if (focus) document.getElementById('ys-is-home')?.focus({ preventScroll: true });
       return;

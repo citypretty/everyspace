@@ -310,11 +310,30 @@ await scenario('outside Los Angeles County a house on the map is taken as one; "
   assert.match(await text(page, '#ys-notice'), /does not say this is a home/);
   assert.equal(await page.locator('[data-space], [data-add], #ys-total').count(), 0);
   assert.equal(await page.evaluate(() => document.activeElement.id), 'ys-is-home');
+  assert.deepEqual(await page.locator('#your-spaces .ys-chip').allInnerTexts(), ['It is a home', 'It is not a home']);
   await page.click('#ys-is-home'); await page.waitForSelector('[data-space="rooms"]');
   assert.equal(await text(page, '#ys-total'), total);
   assert.equal(await page.locator('#ys-taken').count(), 0, 'now it is the owner who said so');
   await page.click('#ys-is-home');
   assert.match(await text(page, '#ys-notice'), /You said this is not a home/);
+}, undefined, { change: OUTSIDE });
+await scenario('"It is not a home" clears the spaces and the picks, and holds when the same address is looked up again and its parcel comes late', async (page) => {
+  await page.addInitScript(() => { window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });
+  // the app fills the Host Console link in at the press: a link of that name, pressed, shows what it would carry
+  const carried = () => page.evaluate(() => { const a = Object.assign(document.createElement('a'), { id: 'add-to-host' }); a.setAttribute('href', '#add=1'); document.body.append(a); a.dispatchEvent(new Event('pointerdown', { bubbles: true })); const t = new URLSearchParams(a.getAttribute('href').slice(1)).get('picks'); a.remove(); return t && JSON.parse(t); });
+  const saidNo = async () => { assert.match(await page.locator('#ys-notice').textContent(), /You said this is not a home/); assert.equal(await page.locator('[data-space], [data-add], #ys-total').count(), 0); };
+  await open(page, FX.house.address);
+  await page.waitForSelector('[data-space="rooms"]');
+  const before = await carried();
+  assert.ok(before.picks.rooms); assert.equal(before.said.isHome, true, 'the map\'s yes goes along as a tapped one');
+  await page.click('#ys-taken-change'); await page.click('#ys-not-home'); await saidNo();
+  assert.equal(await carried(), null);
+  const again = async (parcel) => {
+    await page.evaluate(([p, a]) => { window.__change = { ...window.__change, parcel_id: p }; document.getElementById('address').value = a; document.getElementById('address-submit').click(); }, [parcel, FX.house.address]);
+    await page.waitForTimeout(1500); await page.waitForSelector('#ys-notice', { state: 'attached' });
+  };
+  await again(gone); await saidNo();
+  await again(FX.house.attributes.parcel_id); await saidNo();
 }, undefined, { change: OUTSIDE });
 await scenario('outside Los Angeles County with no class on the map the page asks as before', async (page) => {
   await open(page, FX.house.address);

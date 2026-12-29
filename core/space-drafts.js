@@ -35,6 +35,7 @@ export function encodePicks(result, answers, profile) {
   const picks = Object.entries(result?.best?.picks ?? {}).filter(([id, u]) => SPACE_ID.test(id) && USE_ID.test(u.id) && u.monthly > 0).map(([id, u]) => [id, u.id]);
   if (result?.notice || !picks.length) return '';
   const said = Object.fromEntries(Object.keys(ANSWERS).filter((k) => k !== 'use' && answers?.[k] !== undefined && answers[k] !== /** @type {any} */ (ANSWERS)[k]).map((k) => [k, answers[k]]));
+  if (result.takenAs) said.isHome = true; // the map's yes, carried as a tapped one: the lookup there may come back without outlines
   const owner = Object.fromEntries([...Object.keys(OWNER_FACTS), 'adu_present'].map((k) => [k, profile?.attributes?.[k]]).filter(([, a]) => a?.tag === 'owner-confirmed').map(([k, a]) => [k, typeof a.value === 'number' ? Math.round(a.value) : a.value]));
   return JSON.stringify({ v: 1, picks: Object.fromEntries(picks), said, owner });
 }

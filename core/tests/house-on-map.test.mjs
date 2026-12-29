@@ -23,6 +23,14 @@ test('only a class that building-kind lists as a house answers; missing, unsure,
   assert.equal(K.houseOnMap([], -1), null);
 });
 
+test('a mixed lot is asked about: another use of at least half the house\'s footprint', () => {
+  for (const c of ['apartments', 'retail', 'commercial', 'office', 'industrial']) {
+    assert.equal(K.houseOnMap([b(1500, 'house'), b(750, c)], 0), null, c);
+    assert.ok(K.houseOnMap([b(1500, 'house'), b(740, c)], 0), c);
+  }
+  for (const c of ['garage', 'house', undefined]) assert.ok(K.houseOnMap([b(1500, 'house'), b(800, c)], 0), String(c));
+});
+
 const run = (k, { map = { kind: 'house', value: 'house', source: OSM }, answers = {}, change = {}, askHome = false } = {}) => buildSpaces({ profile: { attributes: { ...R[k].attributes, ...change } }, geometry: { ...R[k].geometry, ...(map ? { mapHouse: map } : {}) }, rents: R[k].rents, city: R[k].city, answers, askHome });
 test('a mapped house gives exactly what a hand-tapped yes gives, plus where it came from', () => {
   const { takenAs, ...r } = run('noRecord');
@@ -54,6 +62,11 @@ test('the Host Console drafts the same from a mapped house as from a tapped yes'
   const profile = { attributes: R.noRecord.attributes, geometry: { ...R.noRecord.geometry, mapHouse: { kind: 'house', source: OSM } } };
   const drafts = (answers) => { const picks = readPicks(encodePicks(buildSpaces({ profile, geometry: profile.geometry, rents: R.noRecord.rents, answers }), answers, profile)); return draftsFrom({ profile, rents: R.noRecord.rents, picks }); };
   assert.ok(drafts({}).length); assert.deepEqual(drafts({}), drafts({ isHome: true }));
+});
+test('the Host Console lookup comes back without outlines: a mapped house still drafts what a tapped yes does', () => {
+  const { attributes } = R.noRecord, rents = R.noRecord.rents, here = { attributes, geometry: { ...R.noRecord.geometry, mapHouse: { kind: 'house', source: OSM } } };
+  const drafts = (answers) => draftsFrom({ profile: { attributes, geometry: null }, rents, picks: readPicks(encodePicks(buildSpaces({ profile: here, geometry: here.geometry, rents, answers }), answers, here)) });
+  assert.ok(drafts({ isHome: true }).length); assert.deepEqual(drafts({}), drafts({ isHome: true }));
 });
 
 // ---- through the lookup's own assembler

@@ -589,7 +589,11 @@ test('answers belong to one property: never to an empty key, never to the next a
   assert.equal(propertyKey(a, { address: '1 Example St, Los Angeles', parcel: '0000-000-001' }).kept, true, 'its parcel arrives');
   const p = propertyKey(a, { address: '1 Example St, Los Angeles', parcel: '0000-000-001' });
   assert.equal(propertyKey(p, { address: '1 Example St, Los Angeles', parcel: '0000000002' }).kept, false, 'another parcel');
-  assert.equal(propertyKey(p, { address: '1 Example St, Los Angeles' }).kept, false);
+  const again = propertyKey(p, { address: '1 Example St, Los Angeles' });
+  assert.deepEqual([again.kept, again.parcel], [true, '0000000001'], 'looked up again, its parcel not back yet');
+  assert.equal(propertyKey(again, { address: '1 Example St, Los Angeles', parcel: '0000000001' }).kept, true);
+  assert.equal(propertyKey(again, { address: '1 Example St, Los Angeles', parcel: '0000000002' }).kept, false, 'and then another parcel');
+  assert.deepEqual(propertyKey(p, { address: '2 Example St, Los Angeles' }), { address: '2 example st los angeles', parcel: '', kept: false }, 'another address takes no parcel along');
   assert.equal(propertyKey(p, { address: '2 Example St, Los Angeles', parcel: '0000000001' }).kept, false, 'another address');
   for (const none of [{}, { address: '' }, { address: '  , ', parcel: '' }]) assert.equal(propertyKey(null, none), null);
   assert.equal(propertyKey(null, { address: '1 Example St' }).kept, false);

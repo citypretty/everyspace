@@ -47,14 +47,16 @@ const num = (/** @type {any} */ at, /** @type {string} */ k) => { const v = val(
 
 /**
  * Which property the owner's answers belong to: the address asked about, and its parcel once known. Null when there is neither, and then no
- * answer is kept. `kept` is false for another address or another parcel; a parcel number that only arrives later is still the same property.
+ * answer is kept. `kept` is false for another address or another parcel; a parcel number that only arrives later is still the same property,
+ * and so is the same address looked up again before its parcel is back: the parcel known before is kept to compare with.
  * @param {{address:string, parcel:string}|null} before @param {{address?:any, parcel?:any}} now
  * @returns {null|{address:string, parcel:string, kept:boolean}}
  */
 export function propertyKey(before, now) {
   const address = String(now.address ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), parcel = String(now.parcel ?? '').replace(/[^0-9a-z]/gi, '');
   if (!address && !parcel) return null;
-  return { address, parcel, kept: Boolean(before) && before?.address === address && (before?.parcel === parcel || !before?.parcel) };
+  const same = Boolean(before) && before?.address === address, known = parcel || (same && address ? before?.parcel ?? '' : '');
+  return { address, parcel: known, kept: same && (before?.parcel === known || !before?.parcel) };
 }
 
 /** Rent of a home with this many bedrooms (HUD, by ZIP). @param {any} rents @param {number} beds */

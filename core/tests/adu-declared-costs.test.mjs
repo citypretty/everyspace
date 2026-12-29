@@ -111,9 +111,11 @@ test('the table says what was left out and how many', () => {
   for (const k of Object.keys(TABLE.kinds)) { assert.match(TABLE.kinds[k], /other work are left out/); assert.ok(TABLE.rows.otherWorkToo[k] > 0, k); }
 });
 
-test('the cost range and the declared line of one card say what each is, and agree where they rest on the same permits', () => {
-  const r = run(null), of = (id) => r.additions.find((a) => a.id === id);
-  for (const id of ADUS) assert.match(of(id).cost.note, /^low end: median .* on City of Los Angeles permits since December 2024, permit-declared values \(often lower than real cost\); high end: \$250 per sq ft, California owner survey, 2021$/, id);
-  assert.deepEqual([of('jadu').cost.low, of('jadu').cost.high], [20000, 75000]);
+test('cost and payback are as at 35a18c7: the declared median of junior units alone does not make payback look faster', () => {
+  const r = run('90066'), of = (id) => r.additions.find((a) => a.id === id);
+  assert.deepEqual(['adu', 'garage_home', 'jadu'].map((id) => [of(id).cost.low, of(id).cost.high, of(id).payback.low.toFixed(3), of(id).payback.high.toFixed(3)]),
+    [[100800, 200000, '3.294', '6.536'], [40000, 200000, '1.679', '8.396'], [40000, 75000, '3.483', '6.531']], 'recorded from 35a18c7');
+  assert.deepEqual([r.withAdditions.costLow, r.withAdditions.costHigh], [180800, 475000], 'recorded from 35a18c7');
+  assert.match(of('jadu').cost.note, /^low end: an earlier, broader permit-declared figure/);
   assert.match(of('jadu').declared, /declared a median \$20,000 /);
 });

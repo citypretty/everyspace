@@ -68,15 +68,14 @@ export const RENT_RULES = Object.freeze({
 const PERMITS = { publisher: 'City of Los Angeles building permits (LADBS), CC BY 4.0: permit-declared values (often lower than real cost)', url: 'https://data.lacity.org/d/pi9x-tg5x' };
 const SURVEY = { publisher: 'UC Berkeley ADU owner survey, April 2021 ($250 per sq ft, statewide median)', url: 'https://ternercenter.berkeley.edu/blog/cci-adu-survey' };
 const DECLARED = 'permit-declared values (often lower than real cost)';
-const lowEnd = (/** @type {string} */ what) => `low end: ${what} on City of Los Angeles permits since December 2024, ${DECLARED}; high end: $250 per sq ft, California owner survey, 2021`;
 const STATE = { perSqft: 250, note: 'California owner survey, 2021', sources: [SURVEY] };
 /** What additions cost. Permit figures are for the City of Los Angeles only; `state` is what may be used in the rest of California.  Permit figures: values declared on one- and two-family permits issued 1 Dec 2024 to 26 Dec 2026 (scripts/build-space-costs.py). */
 export const ADD_COSTS = Object.freeze({
   // low = median declared permit value; high = the owner survey's $250 per sq ft (declared values leave out design, fees and some finishes)
-  adu: { lowPerSqft: 126, highPerSqft: 250, permits: 2505, state: STATE, note: lowEnd('median per sq ft of new detached ADUs'), sources: [PERMITS, SURVEY] },
-  garage_conversion: { low: 40000, highPerSqft: 250, permits: 2110, state: STATE, note: lowEnd('median of garages turned into ADUs'), sources: [PERMITS, SURVEY] },
-  // only permits for a junior unit made from part of the house and no other work (scripts/build-adu-declared-costs.py); $40,000 before, when new houses, additions and garages were in it
-  jadu: { low: 20000, highPerSqft: 250, permits: 201, note: lowEnd('median of junior ADUs made from part of a house'), sources: [PERMITS, SURVEY] },
+  adu: { lowPerSqft: 126, highPerSqft: 250, permits: 2505, state: STATE, note: `low end: ${DECLARED}`, sources: [PERMITS, SURVEY] },
+  garage_conversion: { low: 40000, highPerSqft: 250, permits: 2110, state: STATE, note: `low end: ${DECLARED}`, sources: [PERMITS, SURVEY] },
+  // the junior low end is every permit the City counts as a junior unit, new houses, additions and garages among them; the median of junior units alone ($20,000, scripts/build-adu-declared-costs.py) is not used, so payback does not look faster
+  jadu: { low: 40000, highPerSqft: 250, permits: 1391, note: 'low end: an earlier, broader permit-declared figure, kept because declared values for junior ADUs alone usually understate the final cost', sources: [PERMITS, SURVEY] },
   bedroom: { lowPerSqft: 177, highPerSqft: 300, permits: 179, note: DECLARED, sources: [PERMITS] }, // median and upper quartile
   rv_pad: { low: 5000, high: 10600, permits: 552, note: DECLARED, sources: [PERMITS] }, // fence and wall permits, middle half; paving not included
   ev_charger: { covers: 'us', note: 'national figure', low: 1680, high: 1990, sources: [{ publisher: 'US Department of Energy, Alternative Fuels Data Center (charger $380 to $690, installation about $1,300, before labor and permits)', url: 'https://afdc.energy.gov/fuels/electricity_infrastructure_development.html' }] },

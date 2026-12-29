@@ -657,16 +657,8 @@ test('homes with no recorded second dwelling and no ADU permit: exactly what 120
   const CITIES = [null, { aduPermit: null, garagePermit: null }, { aduPermit: null, garagePermit: { date: '2022-01-02' } }, { aduPermit: null, garagePermit: null, permitsFailed: true }];
   const out = Object.keys(R).flatMap((k) => ANSWERS_TRIED.flatMap((answers) => CITIES.map((city) => buildSpaces({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city, answers }))));
   for (const r of out) for (const s of r.spaces) { delete s.sqft; delete s.sizeNote; delete s.pricedAs; } // the size and what the price assumes, added on its own later for draft listings; everything else is as it was
-  // changed on purpose since: the junior unit's low end ($40,000 to $20,000) and the words of the three ADU cost notes. Put back here, so the digest still holds everything else
-  let juniors = 0;
-  for (const r of out) for (const a of r.additions) if (a.cost?.note.startsWith('low end: median ')) {
-    a.cost.note = 'low end: permit-declared values (often lower than real cost)';
-    if (a.id !== 'jadu') continue;
-    assert.equal(a.cost.low, 20000); juniors++;
-    a.cost.low = 40000; if (a.payback) a.payback.low = 40000 / a.addedMonthly / 12;
-    if (r.withAdditions.ids.includes('jadu')) r.withAdditions.costLow += 20000;
-  }
-  assert.ok(juniors > 0);
+  // the junior unit's cost note was reworded on purpose since; its old words are put back so the digest holds everything else, every figure among it
+  for (const r of out) for (const a of r.additions) if (a.id === 'jadu' && a.cost) a.cost.note = 'low end: permit-declared values (often lower than real cost)';
   assert.equal(createHash('sha256').update(JSON.stringify(out)).digest('hex'), 'e90d4cbc977a043505eb6545f3faa7baa59739ed970ad0a97e556f3c057c93a6');
   const drawn = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }), adu_area_sqft: ownerConfirmed(500, { at: '2026-12-28T00:00:00.000Z' }) };
   assert.deepEqual(lot(drawn), lot({}), 'only the county figures make one');

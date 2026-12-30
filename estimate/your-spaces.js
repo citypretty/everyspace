@@ -1,6 +1,6 @@
 // "Your spaces": address in, answer out. Draws the card from core/spaces.js: the lot with its spaces, what each makes a month, the best
 // set that can run together, and what to add. Not loaded with ?spaces=0. Answers live in memory and are dropped with the address.
-import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES, notIncluded } from '../core/spaces.js';
+import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES, notIncluded, uncounted } from '../core/spaces.js';
 import { encodePicks } from '../core/space-drafts.js';
 import { knownOutsideLaCounty } from '../core/price-coverage.js';
 import { zipRents } from '../core/providers/hud-safmr.js';
@@ -15,6 +15,24 @@ const kUsd = (n) => (n >= 1000 ? `$${(Math.round(n / 100) / 10).toLocaleString('
 const has = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
 const ringsOf = (g) => (g?.type === 'Polygon' ? [g.coordinates[0]] : g?.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : []);
 const linkHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'source'; } };
+
+const range = (low, high) => (low === high ? `about ${kUsd(low)}` : `${kUsd(low)} to ${kUsd(high)}`);
+const inYear = (y) => (y ? ` (${y} dollars)` : '');
+const years = (p) => (p.low === p.high ? `about ${p.low.toFixed(1)} years` : p.high < 1 ? 'under a year' : `${p.low < 10 ? p.low.toFixed(1) : Math.round(p.low)} to ${p.high < 10 ? p.high.toFixed(1) : Math.round(p.high)} years`);
+/** The cost line of an addition: the figure and what kind it is, and the payback, or why there is none. */
+export function costHtml(a) {
+  const c = a.cost;
+  if (!c) return esc(a.costGap ?? 'Cost not on file');
+  const none = c.year && a.addedMonthly > 0 ? `. Payback not shown: the only cost on file is from ${c.year}` : '';
+  return `Cost ${range(c.low, c.high)}${inYear(c.year)}${c.basis ? ` (${esc(c.basis)})` : ''}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}${c.short ? `, ${esc(c.short)}` : ''}${none}`;
+}
+/** The total with additions, and by name what it leaves out for want of a cost. With nothing to count it says so, once the rents are in. */
+export function withHtml(r, waiting = false) {
+  const W = r.withAdditions, names = uncounted(r.additions, W), left = names.length ? `Not counted: ${esc(names.join(', '))} — cost not on file` : '';
+  if (!(W.added > 0)) return waiting ? '' : `<p class="small" id="ys-not-counted" style="margin-top:6px">No total with additions. ${left || 'None of these has both added income and a cost on file'}.</p>`;
+  const year = r.additions.find((a) => W.ids.includes(a.id) && a.cost.year)?.cost.year;
+  return `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${range(W.costLow, W.costHigh)}${inYear(year)}${W.costShort ? `, ${esc(W.costShort)}` : ''}.${left ? ` <span class="small" id="ys-not-counted">${left}.</span>` : ''}</p>`;
+}
 
 /** A photo that has not come after this long is said to be unavailable (it still shows if it comes later). */
 const PHOTO_LATE_MS = 30000;
@@ -106,14 +124,13 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       ${known.length ? `<ul class="ys-other">${known.map((u) => benchHtml(s, u)).join('')}</ul>` : ''}
       ${waiting.length ? `<p class="small muted" style="margin-top:6px">${esc(NO_PRICE)}: ${esc(waiting.join(', '))}</p>` : ''}</li>`;
   }
-  const years = (p) => (p.low === p.high ? `about ${p.low.toFixed(1)} years` : p.high < 1 ? 'under a year' : `${p.low < 10 ? p.low.toFixed(1) : Math.round(p.low)} to ${p.high < 10 ? p.high.toFixed(1) : Math.round(p.high)} years`);
   const gain = (a) => (a.low && a.high > a.low ? `+${usd(a.low)} to ${usd(a.high)}` : `+${usd(a.addedMonthly)}`);
   function addHtml(a, r) {
     const rival = r.additions.find((x) => x.id === r.withAdditions.against[a.id]);
     const why = r.withAdditions.ids.includes(a.id) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not on file';
     return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)}${dateTag(a)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${a.bench ? 'Not in the total' : NO_PRICE}</span>`}</div>
       <p class="small muted">${esc(a.detail)}</p>
-      <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}${a.cost.year ? ` (${a.cost.year} dollars)` : ''}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}${a.cost.short ? `, ${esc(a.cost.short)}` : ''}` : 'Cost not on file'}</p>
+      <p class="small" style="margin-top:8px">${costHtml(a)}</p>
       ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
       ${a.bench ? `<ul class="ys-other">${benchHtml(a, { id: a.id, label: a.benchLabel, bench: a.bench })}</ul>${a.unpriced ? `<p class="small muted">${esc(NO_PRICE)}: ${esc(a.unpriced)}</p>` : ''}` : ''}
       ${sourceHtml(`a-${a.id}`, [...a.sources, ...(a.cost?.sources ?? [])])}</article>`;
@@ -228,7 +245,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       <div class="ys-cols">${mapHtml(profile, r)}<div><ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul>${more}</div></div>
       ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}
       ${F.permitsFailed ? '<p class="small muted" id="ys-permits" style="margin-top:10px">Could not check permits. <button type="button" class="ys-chip" id="ys-permits-retry" data-ys="permits:1">Try again</button></p>' : ''}
-      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}${W.costShort ? `, ${esc(W.costShort)}` : ''}.</p>${leftOut(r, 'ys-with-left-out')}` : ''}
+      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${withHtml(r, waiting())}${W.added > 0 ? leftOut(r, 'ys-with-left-out') : ''}
         <p class="small muted" id="ys-add-note">Each amount is based on published prices for that kind of space, not a promise of what yours will earn. Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;
     placePhoto(profile);
     mount.hidden = false;

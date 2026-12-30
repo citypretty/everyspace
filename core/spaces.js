@@ -383,26 +383,36 @@ export function newParking(lay, now) {
   return null;
 }
 
+/** How far from the published size a cost is still used: a small unit costs more per sq ft, a large one less, so a rate says little beyond it. */
+const SIZE_BAND = 0.25;
+/**
+ * What an addition of this size costs, only where the source covers the place and the size is near the one it prices.
+ * short: said right after the figure; basis: what kind of figure it is; gap: said instead of a cost when only the size is out of reach.
+ * @param {string} kind @param {number} sqft @param {{inUs:boolean, inCa:boolean, fips:string|null}} place
+ * @returns {{cost:any, gap?:string}}
+ */
+export function buildCost(kind, sqft, place) {
+  const d = /** @type {any} */ (ADD_COSTS)[kind], r = (/** @type {number} */ n) => Math.round(n / 100) * 100;
+  if (!d) return { cost: null };
+  if (d.covers === 'us') return { cost: place.inUs ? { low: d.low, high: d.high, note: d.note, sources: d.sources } : null };
+  const local = place.inCa && d.counties.includes(place.fips), state = place.inCa && !local ? d.state : null;
+  if (!local && !state) return { cost: null };
+  if (Math.abs(sqft - d.sqft) > d.sqft * SIZE_BAND) return { cost: null, gap: `Cost not on file for this size${local ? ` (the source prices ${d.sqft === 800 ? 'an' : 'a'} ${d.sqft} sq ft unit)` : ''}` }; // the survey names no size
+  if (state) return { cost: { low: r(state.perSqft * sqft), high: r(state.perSqft * sqft), year: state.year, note: state.note, short: state.short, sources: state.sources } };
+  const by = d.fixed ? 1 : sqft / d.sqft;
+  return { cost: { low: r(d.low * by), high: r(d.high * by), note: `${d.note}${by === 1 ? '' : `. Here ${sqft} sq ft, scaled from the published ${d.sqft} sq ft figure${by < 1 ? '; a smaller one can cost more per sq ft' : ''}`}`, short: d.short, basis: d.basis, sources: d.sources } };
+}
+
 /** @param {any} c */
 function addOptions(c) {
   /** @type {any[]} */ const out = [];
   /** group: only one of a group is ever counted. bench: a published figure that is not this income, shown under benchLabel and never added up. @param {any} o */
   const add = (o) => {
-    const cost = o.cost, a = o.monthly;
-    out.push({ ...o, addedMonthly: a, payback: a > 0 && cost ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
+    const { cost, gap } = o.cost ?? { cost: null }, a = o.monthly;
+    // a cost in an earlier year's dollars against today's rent would make the payback look short, so none is worked out
+    out.push({ ...o, cost, ...(gap ? { costGap: gap } : {}), addedMonthly: a, payback: a > 0 && cost && !cost.year ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
   };
-  // a cost is used only where its source covers the place; short: what the page says right after the figure
-  const cost = (/** @type {string} */ k, /** @type {number} */ sqft) => {
-    const d = /** @type {any} */ (ADD_COSTS)[k], r = (/** @type {number} */ n) => Math.round(n / 100) * 100;
-    if (!d) return null;
-    if (d.covers === 'us') return c.inUs ? { low: d.low, high: d.high, note: d.note, sources: d.sources } : null;
-    if (c.inCa && d.counties.includes(c.fips)) {
-      const by = d.fixed ? 1 : sqft / d.sqft;
-      return { low: r(d.low * by), high: r(d.high * by), note: `${d.note}${by === 1 ? '' : `. Scaled here to ${sqft} sq ft${by < 1 ? '; a smaller one can cost more per sq ft' : ''}`}`, short: d.short, sources: d.sources };
-    }
-    if (c.inCa && d.state) return { low: r(d.state.perSqft * sqft), high: r(d.state.perSqft * sqft), year: d.state.year, note: d.state.note, short: d.state.short, sources: d.state.sources };
-    return null;
-  };
+  const cost = (/** @type {string} */ k, /** @type {number} */ sqft) => buildCost(k, sqft, c);
   const law = c.inCa ? [ADU_LAW] : [];
   const pool = c.pool ? ". A pool is on this lot; its position isn't checked" : ''; // no source gives the pool's outline
   {
@@ -437,6 +447,11 @@ function addOptions(c) {
   const rank = (/** @type {any} */ a) => (a.payback ? a.payback.high : a.monthly > 0 ? 500 : 1000);
   return out.sort((a, b) => rank(a) - rank(b));
 }
+
+/** @type {Record<string, string>} */
+const ADD_NAMES = { adu: 'backyard home (ADU)', garage_home: 'garage conversion', jadu: 'junior unit', bedroom: 'bedroom addition', shed: 'shed' };
+/** Names of the additions that earn something but are in no total only because no cost is on file. @param {any[]} adds @param {{against:Record<string,string>}} w @returns {string[]} */
+export const uncounted = (adds, w) => adds.filter((a) => a.addedMonthly > 0 && !a.cost && !w.against[a.id]).map((a) => ADD_NAMES[a.id] ?? a.label.charAt(0).toLowerCase() + a.label.slice(1));
 
 /** The most each group can add, one option per group. `against`: for each earning option left out for another, the one that won. @param {any[]} adds @param {number} now */
 export function bestAdditions(adds, now) {

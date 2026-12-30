@@ -72,13 +72,13 @@ const CC_BY = { publisher: 'Build Advisor CA shares its figures under CC BY 4.0'
 const ADVISOR_COUNTIES = Object.freeze(['06037', '06111']);
 // what: the published row, in words. City Pretty shows the same rows (its app/data/build_costs_la.json), so the two sites agree.
 const advisor = (/** @type {number} */ low, /** @type {number} */ high, /** @type {number} */ sqft, /** @type {string} */ what) => ({ counties: ADVISOR_COUNTIES, low, high, sqft, sources: [ADVISOR, CC_BY],
-  note: `Build Advisor CA estimate, November 2026, not a quote: $${low.toLocaleString('en-US')} to $${high.toLocaleString('en-US')} for ${sqft} sq ft, ${what}`, short: 'before design, permits, city fees and contingency' });
+  note: `Build Advisor CA estimate, November 2026, not a quote: $${low.toLocaleString('en-US')} to $${high.toLocaleString('en-US')} for ${sqft} sq ft, ${what}`, short: 'before design, permits, city fees and contingency', basis: "publisher's calculator figure, not observed prices" });
 /** The rest of California: one rate, in 2021 dollars. */
 const STATE = { perSqft: 250, year: 2021, note: 'California owner survey, April 2021: a median of $250 per sq ft, in 2021 dollars', short: 'at 2021 survey cost; costs have risen since', sources: [SURVEY] };
 /**
  * What additions cost to build, from published building costs only. A value declared on a building permit is never a cost here: it is usually far
  * below what the job costs. An addition with no row (a bedroom, a shed, an RV pad, a parking space) has no cost on file, so the page shows no payback.
- * low, high: dollars for `sqft`, scaled to the size at hand unless `fixed`; counties: where they are for; state: what is used in the rest of California.
+ * low, high: dollars for `sqft`, scaled to the size at hand unless `fixed`, and used only within 25% of `sqft` (the state rate too: its survey names no size); counties: where they are for; state: what is used in the rest of California.
  */
 export const ADD_COSTS = Object.freeze({
   adu: { ...advisor(269000, 403500, 800, 'lowest to highest of three finish levels'), state: STATE },

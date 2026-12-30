@@ -96,7 +96,7 @@ test('a county the owner typed or chose, or no parcel on file, gives nothing', (
 
 test('Los Angeles County is byte for byte what it was before the other markets', () => {
   // building costs and what follows from them are left out: they changed on purpose when permit-declared values went
-  const earnings = ({ withAdditions, ...r }) => ({ ...r, additions: r.additions.map(({ cost, payback, ...a }) => (a.id === 'rv_pad' ? { ...a, detail: '' } : a)).sort((a, b) => (a.id < b.id ? -1 : 1)) });
+  const earnings = ({ withAdditions, ...r }) => ({ ...r, additions: r.additions.map(({ cost, costGap, payback, ...a }) => (a.id === 'rv_pad' ? { ...a, detail: '' } : a)).sort((a, b) => (a.id < b.id ? -1 : 1)) });
   const la = place('06037', 'Los Angeles County', 'CA');
   assert.equal(inLaCountyParcel({ attributes: la }), true);
   const out = JSON.stringify([garage(la), garage(la, 437), commercialPrice({ ...O, unit: 'week' }, { attributes: { ...la, garage_area_sqft: A(100, 'owner-confirmed') } }, NOW), storageRate(200, true), storageRate(120, true),

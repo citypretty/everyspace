@@ -245,7 +245,7 @@ test('building costs only where their source covers the place', () => {
   }
   const oc = run('house', HOME, at('Irvine', 'CA', '06059')), adu = add(oc, 'adu');
   assert.deepEqual([adu.cost.low, adu.cost.high, adu.cost.year], [200000, 200000, 2021], 'one rate, one figure, in the dollars of its year');
-  assert.equal(adu.payback.low, adu.payback.high);
+  assert.equal(adu.payback, null, 'a 2021 cost against a current rent gives no payback');
   assert.match(adu.cost.short, /at 2021 survey cost; costs have risen since/);
   assert.ok(adu.cost.sources.every((s) => !/Build Advisor/.test(s.publisher)));
   assert.deepEqual([add(oc, 'jadu').cost, add(oc, 'bedroom').cost], [null, null]);
@@ -602,9 +602,9 @@ test('answers belong to one property: never to an empty key, never to the next a
 });
 
 const BEFORE = {
-  backyard: [3231, 3231, 3231, 8723, 'Not included: backyard — price not available yet'],
-  pool: [3770, 3670, 3890, 5700, 'Not included: pool — price not available yet'],
-  both: [3231, 3231, 3231, 8723, 'Not included: backyard, pool — price not available yet'],
+  backyard: [3231, 3231, 3231, 6738, 'Not included: backyard — price not available yet'],
+  pool: [3770, 3670, 3890, 3770, 'Not included: pool — price not available yet'],
+  both: [3231, 3231, 3231, 6738, 'Not included: backyard, pool — price not available yet'],
 };
 test('backyard and pool: public prices in one sentence with their units, and totals are what they were before', () => {
   const lines = (r) => Object.fromEntries(r.spaces.filter((s) => s.id === 'yard' || s.id === 'pool').map((s) => [s.id, s.uses.find((u) => u.id === 'events' || u.id === 'hourly').bench?.what ?? null]));
@@ -660,7 +660,7 @@ test('homes with no recorded second dwelling and no ADU permit: every space and 
   const out = Object.keys(R).flatMap((k) => ANSWERS_TRIED.flatMap((answers) => CITIES.map((city) => buildSpaces({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city, answers }))));
   for (const r of out) for (const s of r.spaces) { delete s.sqft; delete s.sizeNote; delete s.pricedAs; } // the size and what the price assumes, added on its own later for draft listings; everything else is as it was
   // building costs and what follows from them (payback, the order of the cards, the total with additions) are left out: they changed on purpose when permit-declared values went
-  const earnings = out.map(({ withAdditions, ...r }) => ({ ...r, additions: r.additions.map(({ cost, payback, ...a }) => (a.id === 'rv_pad' ? { ...a, detail: '' } : a)).sort((a, b) => (a.id < b.id ? -1 : 1)) }));
+  const earnings = out.map(({ withAdditions, ...r }) => ({ ...r, additions: r.additions.map(({ cost, costGap, payback, ...a }) => (a.id === 'rv_pad' ? { ...a, detail: '' } : a)).sort((a, b) => (a.id < b.id ? -1 : 1)) }));
   assert.equal(createHash('sha256').update(JSON.stringify(earnings)).digest('hex'), '9ecb5fdff370cea5deb7a78bbb6e52f55f298a1654f9a38464401bf70b89e219', 'recorded from 194c722');
   const drawn = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }), adu_area_sqft: ownerConfirmed(500, { at: '2026-12-28T00:00:00.000Z' }) };
   assert.deepEqual(lot(drawn), lot({}), 'only the county figures make one');

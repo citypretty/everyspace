@@ -72,9 +72,10 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.match(await text(page, '[data-space="home"]'), /Price not available yet: furnished, 1 to 12 months \(no current public record of furnished rents was found\)/);
   assert.match(await text(page, '[data-add="shed"]'), /\+\$339 \/month.*Cost not on file/); assert.doesNotMatch(await text(page, '[data-add="shed"]'), /Pays back/);
   assert.ok(await page.locator('.ys-map [data-map="garage"]').count() && await page.locator('.ys-map [data-map="adu"]').count());
-  assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Cost \$269k to \$403\.5k\. Pays back in 8\.8 to 13 years, before design, permits, city fees and contingency.*Build Advisor CA estimate, November 2026, not a quote/);
+  assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Cost \$269k to \$403\.5k \(publisher's calculator figure, not observed prices\)\. Pays back in 8\.8 to 13 years, before design, permits, city fees and contingency.*Build Advisor CA estimate, November 2026, not a quote/);
   assert.doesNotMatch(await text(page, '#your-spaces'), /declared/i);
-  assert.match(await text(page, '#your-spaces .ys-add'), /3 additions that fit together, for \$633\.5k to \$905k, before design, permits, city fees and contingency\./);
+  assert.match(await text(page, '#your-spaces .ys-add'), /2 additions that fit together, for \$353\.5k to \$510k, before design, permits, city fees and contingency\. Not counted: garage conversion — cost not on file\./);
+  assert.match(await text(page, '[data-add="garage_home"]'), /\+\$1,985 \/month.*Cost not on file for this size \(the source prices a 400 sq ft unit\).*Not in the total: cost not on file/); assert.doesNotMatch(await text(page, '[data-add="garage_home"]'), /Pays back/);
   await page.locator('[data-ys-src="s-rooms"] summary').click();
   assert.match(await text(page, '[data-ys-src="s-rooms"]'), /HUD/);
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
@@ -133,7 +134,7 @@ await scenario('what to add: a bedroom with no cost on file is left out and says
   await open(page, FX.house.address);
   await page.waitForSelector('[data-add="jadu"]');
   assert.match(await text(page, '[data-add="bedroom"]'), /\+\$688 \/month.*Cost not on file.*Not in the total: cost not on file/);
-  assert.match(await text(page, '[data-add="jadu"]'), /Cost \$84\.5k to \$106\.5k\. Pays back in .*In the total with additions/);
+  assert.match(await text(page, '[data-add="jadu"]'), /Cost \$84\.5k to \$106\.5k \(publisher's calculator figure, not observed prices\)\. Pays back in .*In the total with additions/);
 }, undefined, { permits: [{ permit_nbr: 'p', adu_changed: '1', issue_date: '2024-02-03T00:00:00.000', status_desc: 'CofO Issued', square_footage: '700', work_desc: 'NEW DETACHED ADU' }] });
 await scenario('one tap changes the answer and keeps the focus', async (page) => {
   await open(page, FX.house.address);
@@ -339,6 +340,13 @@ await scenario('outside Los Angeles County the ZIP\'s HUD rent stands beside the
   assert.match(await row('entire_home--lease'), /Benchmark: \$4,600 a month .*for 4 bedrooms \(bedrooms: you said\)/);
   assert.equal(await page.locator('#feas-headline-block').textContent(), net, 'a benchmark moves no total');
 }, undefined, { change: OUTSIDE_HOUSE, hud: async () => HUD_RENTS });
+await scenario('outside Los Angeles County the 2021 cost is labelled with its year on the card and in the total, with no payback', async (page) => {
+  await page.addInitScript((a) => { window.__address = a; window.__zip = a.slice(-5); window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 92701`);
+  await open(page, FX.house.address); await ready(page);
+  assert.match(await text(page, '[data-add="adu"]'), /Cost about \$200k \(2021 dollars\), .*Payback not shown: the only cost on file is from 2021/); assert.doesNotMatch(await text(page, '[data-add="adu"]'), /Pays back/);
+  assert.match(await text(page, '#your-spaces .ys-add'), /for about \$200k \(2021 dollars\)/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+}, { width: 390, height: 844 }, { change: OUTSIDE_HOUSE, hud: async () => HUD_RENTS });
 let letIn = null;
 await scenario('outside Los Angeles County the earnings view is drawn again only for rents that came or a new bedroom count, in silence, and what is typed stays', async (page) => {
   await page.addInitScript((a) => { window.__address = a; window.__zip = a.slice(-5); window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 92701`);

@@ -14,10 +14,13 @@ const SHOTS = process.env.SPACES_SHOTS ?? null;
 const FX = JSON.parse(fs.readFileSync(path.join(ROOT, 'core/tests/fixtures/spaces-recorded.json'), 'utf8'));
 const pick = "const FX = await fetch('/core/tests/fixtures/spaces-recorded.json').then((r) => r.json()); const pick = (t) => (/smallHouse|700 Example/.test(JSON.stringify(t)) ? 'smallHouse' : 'house');";
 const STUBS = {
-  '/core/property-identity.js': `export * from './property-identity.js?real'; ${pick} export async function resolveProperty(i) { return FX[pick(i)].identity; }`,
+  '/core/property-identity.js': `export * from './property-identity.js?real'; ${pick} export async function resolveProperty(i) { const id = FX[pick(i)].identity; if (window.__zip) id.property.jurisdiction.zip = window.__zip; return id; }`,
   '/estimate/county-path.js': `import { createProfile } from '../core/profile.js'; export * from './county-path.js?real'; ${pick}
     export async function runCountyPath(typed) { const f = FX[pick(typed)], p = createProfile(); return { kind: 'ok', pending: [], profile: { ...p, geometry: window.__mapHouse ? { ...f.geometry, mapHouse: window.__mapHouse } : f.geometry, attributes: { ...p.attributes, ...f.attributes, ...(window.__change ?? {}), address: { value: window.__address ?? f.address, tag: 'measured', source: 'test' } } } }; }`,
 };
+// the page's own card, with its calls for a lease's area rent counted
+STUBS['/estimate/your-spaces.js'] = `export * from './your-spaces.js?real'; import { initYourSpaces as real } from './your-spaces.js?real';
+  window.__told = 0; export const initYourSpaces = (o) => real({ ...o, onRentFacts: () => { window.__told++; o.onRentFacts?.(); } });`;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
   let file = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -31,7 +34,7 @@ const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const browser = await launchBrowser();
 const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const failures = []; let passed = 0;
-async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { permits = [], change = null, permitStatus = 200, photo = false, photoDelay = 0 } = {}) {
+async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { permits = [], change = null, permitStatus = 200, photo = false, photoDelay = 0, hud = null } = {}) { // hud: answers HUD's own rent layer, outside the Los Angeles metro table
   const ctx = await browser.newContext({ viewport, spaces: true, identity: true }), page = await ctx.newPage(), bad = [], photos = [];
   page.setDefaultTimeout(20000);
   page.on('pageerror', (e) => bad.push(String(e)));
@@ -40,6 +43,7 @@ async function scenario(name, fn, viewport = { width: 1280, height: 900 }, { per
     if (u.origin === ORIGIN) return STUBS[u.pathname] && !u.search ? route.fulfill({ status: 200, contentType: 'text/javascript; charset=utf-8', body: STUBS[u.pathname] }) : route.continue();
     if (u.protocol === 'data:') return route.continue();
     const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(body) });
+    if (hud && u.hostname === 'services.arcgis.com' && u.pathname.includes('Small_Area_Fair_Market_Rents')) return Promise.resolve(hud(/ID='(\d{5})'/.exec(u.searchParams.get('where'))[1])).then((rents) => json({ features: [{ attributes: Object.fromEntries(rents.map((v, i) => [`SAFMR_${i}BR`, v])) }] })).catch(() => {});
     if (u.hostname === 'data.lacity.org') return permitStatus === 200 ? json(permits) : route.fulfill({ status: permitStatus, headers: { 'access-control-allow-origin': '*' }, body: '' });
     if (u.hostname === 'imagery.nationalmap.gov') { photos.push(u.href); if (photo) return new Promise((r) => setTimeout(r, photoDelay)).then(() => route.fulfill({ status: 200, contentType: 'image/png', headers: { 'access-control-allow-origin': '*' }, body: PIXEL })).catch(() => {}); }
     if (/imagery\.nationalmap\.gov|overpass|nominatim|lacounty\.gov/.test(u.hostname)) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' }, body: '' });
@@ -321,21 +325,57 @@ await scenario('outside Los Angeles County a house on the map is taken as one; "
   assert.match(await text(page, '#ys-notice'), /You said this is not a home/);
 }, undefined, { change: OUTSIDE });
 const none = { value: null, tag: 'unavailable', source: 'none' };
+const OUTSIDE_HOUSE = { ...OUTSIDE, property_type: { value: 'single_family', tag: 'measured', source: 'example' }, bedrooms: none, units: none }, HUD_RENTS = [2350, 2410, 2840, 3860, 4600];
 await scenario('outside Los Angeles County the ZIP\'s HUD rent stands beside the 12-month lease and follows the bedroom count', async (page) => {
-  await page.addInitScript((a) => { window.__address = a; window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 90012`);
-  await open(page, FX.house.address);
-  await page.waitForSelector('#ys-bedrooms-up');
+  await page.addInitScript((a) => { window.__address = a; window.__zip = a.slice(-5); window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 92701`);
+  await open(page, FX.house.address); await ready(page);
   const row = async (id) => { await page.waitForSelector(`[data-feas-row="${id}"]`, { state: 'attached' }); return (await page.locator(`[data-feas-row="${id}"]`).textContent()).replace(/\s+/g, ' '); };
   const earn = async () => { await page.click('#next-earn'); await page.waitForSelector('#feasibility', { state: 'attached' }); };
   await earn();
   const net = await page.locator('#feas-headline-block').textContent(), first = await row('entire_home--lease');
-  assert.match(first, /Benchmark: \$4,000 a month .*HUD Small Area Fair Market Rents FY2027, ZIP 90012, for 3 bedrooms \(assumed: no record gives a count/);
-  assert.match(await page.locator('#long-stay-note').textContent(), /for ZIP 90012, not this home's rent/);
+  assert.match(first, /Benchmark: \$3,860 a month .*HUD Small Area Fair Market Rents FY2026, ZIP 92701, for 3 bedrooms \(assumed: no record gives a count/);
+  assert.match(await page.locator('#long-stay-note').textContent(), /for ZIP 92701, not this home's rent/);
   assert.doesNotMatch(await row('entire_home--30plus'), /Benchmark/);
   await page.goBack(); await page.click('#ys-bedrooms-up'); await earn();
-  assert.match(await row('entire_home--lease'), /Benchmark: \$4,470 a month .*for 4 bedrooms \(bedrooms: you said\)/);
+  assert.match(await row('entire_home--lease'), /Benchmark: \$4,600 a month .*for 4 bedrooms \(bedrooms: you said\)/);
   assert.equal(await page.locator('#feas-headline-block').textContent(), net, 'a benchmark moves no total');
-}, undefined, { change: { ...OUTSIDE, property_type: { value: 'single_family', tag: 'measured', source: 'example' }, bedrooms: none, units: none } });
+}, undefined, { change: OUTSIDE_HOUSE, hud: async () => HUD_RENTS });
+let letIn = null;
+await scenario('outside Los Angeles County the earnings view is drawn again only for rents that came or a new bedroom count, in silence, and what is typed stays', async (page) => {
+  await page.addInitScript((a) => { window.__address = a; window.__zip = a.slice(-5); window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 92701`);
+  const told = () => page.evaluate(() => window.__told), draws = () => page.evaluate(() => window.__draws);
+  const benchmark = (re) => page.waitForFunction((t) => new RegExp(t).test(document.querySelector('[data-feas-row="entire_home--lease"]')?.textContent ?? ''), re);
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-bedrooms-up');
+  assert.equal(await told(), 0, 'an address alone is not news');
+  await page.click('#next-earn'); await page.waitForSelector('#feasibility', { state: 'attached' });
+  // every drawing of the view replaces its content; every word to a screen reader is a change of the status line
+  await page.evaluate(() => { window.__draws = 0; window.__said = 0; new MutationObserver(() => { window.__draws++; }).observe(document.getElementById('view-earn'), { childList: true }); new MutationObserver(() => { window.__said++; }).observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true }); });
+  const status = await page.locator('#status').textContent();
+  const typed = await page.evaluate(() => { const i = [...document.querySelectorAll('#view-earn input[id]')].find((x) => /^(text|number)$/.test(x.type)); for (let d = i.closest('details'); d; d = d.parentElement.closest('details')) d.open = true; i.focus(); i.value = '12'; return i.id; });
+  await page.waitForTimeout(100);
+  letIn(); await benchmark('Benchmark: \\$3,860 a month');
+  assert.deepEqual([await told(), await draws()], [1, 1], 'the rents came: one call, one drawing');
+  assert.deepEqual(await page.evaluate(() => [document.activeElement.id, document.activeElement.value]), [typed, '12']);
+  assert.equal(await page.locator('#status').textContent(), status);
+  await page.evaluate(() => document.getElementById('ys-bedrooms-up').click()); await benchmark('Benchmark: \\$4,600 a month');
+  assert.deepEqual([await told(), await draws()], [2, 2], 'a new bedroom count: one more');
+  await page.evaluate(() => document.getElementById('ys-has-pool').click()); await page.waitForTimeout(100);
+  assert.deepEqual([await told(), await draws()], [2, 2], 'another answer: none');
+  assert.equal(await page.evaluate(() => window.__said), 0);
+  // back on the property view, another address in the same ZIP: its rents are told of once, and the hidden earnings view is not drawn
+  await page.goBack(); await page.waitForSelector('#property'); const before = await draws();
+  await page.evaluate((a) => { window.__address = `${a} 92701`; document.getElementById('address').value = a; document.getElementById('address-submit').click(); }, FX.smallHouse.address);
+  await page.waitForFunction(() => window.__told === 3); await page.waitForTimeout(300);
+  assert.deepEqual([await told(), await draws()], [3, before]);
+}, undefined, { change: OUTSIDE_HOUSE, hud: () => (letIn ? HUD_RENTS : new Promise((r) => { letIn = () => r(HUD_RENTS); })) });
+await scenario('a ZIP of the Los Angeles metro table that crosses the county line: nothing beside the lease of a home in Orange County', async (page) => {
+  await page.addInitScript((a) => { window.__address = a; window.__zip = a.slice(-5); window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 90630`);
+  await open(page, FX.house.address); await ready(page);
+  await page.click('#next-earn'); await page.waitForSelector('[data-feas-row="entire_home--lease"]', { state: 'attached' });
+  assert.doesNotMatch(await page.locator('[data-feas-row="entire_home--lease"]').textContent(), /Benchmark/);
+  assert.equal(await page.evaluate(() => window.__told), 0);
+}, undefined, { change: OUTSIDE_HOUSE });
 await scenario('"It is not a home" clears the spaces and the picks, and holds when the same address is looked up again and its parcel comes late', async (page) => {
   await page.addInitScript(() => { window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });
   // the app fills the Host Console link in at the press: a link of that name, pressed, shows what it would carry

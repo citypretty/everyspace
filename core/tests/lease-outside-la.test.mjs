@@ -6,7 +6,7 @@ import { legalIncomeView } from '../legal-income.js';
 import { leasePrice } from '../lease-prices.js';
 import { priceInputs } from '../price-inputs.js';
 import { zipRents } from '../providers/hud-safmr.js';
-import { ASSUMED_BEDROOMS, homeRent, roomRent } from '../spaces.js';
+import { buildSpaces, homeRent, roomRent } from '../spaces.js';
 
 const NOW = '2026-12-29T00:00:00Z';
 const A = (v, tag = 'measured') => ({ value: v, tag, source: 'test', confidence: 0.9, retrievedAt: NOW });
@@ -16,7 +16,7 @@ const home = (extra = {}) => ({ attributes: { address: A(ADDRESS), jurisdiction:
 // HUD's answer for ZIP 92701, as in core/tests/spaces.test.mjs
 const HUD = { ID: '92701', SAFMR_0BR: 2350, SAFMR_1BR: 2410, SAFMR_2BR: 2840, SAFMR_3BR: 3860, SAFMR_4BR: 4600 };
 const rents = await zipRents('92701', { now: NOW, fetch: async () => new Response(JSON.stringify({ features: [{ attributes: HUD }] }), { headers: { 'content-type': 'application/json' } }) });
-const spaces = (more = {}) => ({ rents, bedrooms: null, assumedBedrooms: ASSUMED_BEDROOMS, ...more });
+const spaces = (more = {}) => ({ rents, bedrooms: null, ...more });
 const LEASE = { categoryKey: 'entire_home', stay: 'lease', unit: 'month' };
 const price = (profile, s = spaces(), o = LEASE, view = 'house') => leasePrice(o, profile, NOW, { view, spaces: s });
 const seen = (profile, s) => legalIncomeView(profile, { now: NOW, view: 'house', residence: 'no', feasibility: { assumptions: {}, demand: {}, ...priceInputs({ profile, now: NOW, view: 'house', spaces: s }) } }).main;
@@ -76,6 +76,44 @@ test('a whole house only: no count is assumed for several homes, a unit or land,
   assert.equal(price(home({ property_type: A('land') })), null);
   for (const categoryKey of ['adu', 'apartment_unit', 'private_room']) assert.equal(price(home({ adu_bedrooms: A(1) }), spaces(), { ...LEASE, categoryKey }), null, categoryKey);
   assert.equal(price(home(), spaces(), { ...LEASE, stay: 'mid' }), null);
+});
+
+test('a ZIP that crosses the county line: the Los Angeles metro table\'s rent is not used for a home on the other side', async () => {
+  for (const zip of ['90630', '90623', '90631', '91362', '93063', '91709']) {
+    const metro = await zipRents(zip, { now: NOW, fetch: async () => { throw new Error('not asked'); } });
+    assert.ok(metro.ok, zip);
+    const oc = home({ jurisdiction: place('06059'), address: A(`1 Example St, Example City, CA ${zip}`), bedrooms: A(3) }), s = spaces({ rents: metro });
+    assert.equal(price(oc, s), null, zip);
+    const l = idea(seen(oc, s));
+    assert.equal(l.benchmark, undefined, zip); assert.ok(l.excludedBecause.includes('No figure yet: needs your price or rent'), zip);
+  }
+});
+
+test('the bedroom count is the one "Your spaces" uses, a record of 0 included', () => {
+  for (const bedrooms of [undefined, 0, 1, 2, 3, 4]) for (const said of [null, 0, 1, 2, 4]) {
+    const p = home(bedrooms === undefined ? {} : { bedrooms: A(bedrooms) }), why = `record ${bedrooms}, said ${said}`;
+    const card = buildSpaces({ profile: p, geometry: null, rents, answers: { isHome: true, bedrooms: said } }), whole = card.spaces.find((s) => s.id === 'home').uses.find((u) => u.id === 'lease');
+    const b = price(p, spaces({ bedrooms: said }));
+    assert.equal(b.priceCents.value, whole.monthly * 100, why);
+    assert.equal(/assumed/.test(b.about), said === null && !card.facts.bedroomsOnRecord, why);
+  }
+  assert.match(price(home({ bedrooms: A(0) })).about, /for 3 bedrooms \(assumed/);
+  assert.equal(price(home({ bedrooms: A(0, 'owner-confirmed') })), null, 'the owner typed 0: no count is put in its place');
+});
+
+test('commercial property gets no whole-home rent, whatever its record or the owner says of bedrooms', () => {
+  for (const extra of [{}, { bedrooms: A(3) }, { bedrooms: A(3, 'owner-confirmed') }]) for (const bedrooms of [null, 2]) assert.equal(price(home({ property_type: A('commercial'), ...extra }), spaces({ bedrooms })), null);
+});
+
+test('504 Los Angeles County profiles: the same with and without what "Your spaces" holds', () => {
+  let n = 0;
+  const maybe = (k, v, tag) => (v === null ? {} : { [k]: A(v, tag) });
+  for (const type of ['single_family', 'multi_family', 'condo', 'commercial', 'land', null]) for (const beds of [null, 0, 1, 2, 3, 4, 5]) for (const units of [null, 1, 2]) for (const tag of ['measured', 'owner-confirmed']) for (const view of ['house', 'condo']) {
+    const la = home({ jurisdiction: place('06037'), ...maybe('property_type', type), units: undefined, ...maybe('units', units), ...maybe('bedrooms', beds, tag) });
+    for (const categoryKey of ['entire_home', 'adu', 'apartment_unit']) assert.deepEqual(price(la, spaces({ bedrooms: 2 }), { ...LEASE, categoryKey }, view), price(la, null, { ...LEASE, categoryKey }, view));
+    n++;
+  }
+  assert.equal(n, 504);
 });
 
 test('Los Angeles County is exactly as it was, whatever "Your spaces" holds', () => {

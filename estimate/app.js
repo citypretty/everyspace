@@ -215,8 +215,9 @@ if (spacesOn) {
       getAddress: () => S.address,
       isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
       isPoolPending: () => poolPending(),
-      // the ZIP's rents came, or the owner set the bedrooms: outside Los Angeles County the area rent beside a lease follows them
-      onRentFacts: () => { const fips = verifiedCountyFips(S.profile); if (S.phase === 'results' && !S.notFound && fips && fips !== LA_COUNTY_FIPS) renderAll(); },
+      // outside Los Angeles County the area rent beside a lease follows the ZIP's rents and the bedroom count. Drawn again only where it shows, and
+      // without a word: it is in no total. Opening the earnings view reads them anew
+      onRentFacts: () => { const fips = verifiedCountyFips(S.profile); if (S.page === 'earn' && S.phase === 'results' && !S.notFound && fips && fips !== LA_COUNTY_FIPS) { S.keepStatus = true; renderAuto(); } },
       wholeLotNote: (homes, keepsOne) => homesTotalLabel({ homes, keepsOne, wholeSaid: partNow().scope === 'whole_said' }),
       getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
       getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,

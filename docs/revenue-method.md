@@ -146,8 +146,9 @@ apartment's, even when the owner confirmed the total).
 
 Outside Los Angeles County the same kind of benchmark is shown beside the lease of a whole house, from HUD's Small Area Fair Market Rent for
 the home's ZIP code: the answer "Your spaces" already asked for (`core/providers/hud-safmr.js`), no request of its own. Only for a parcel
-verified to be in a county and only for the ZIP of the address the lookup itself gave, never a typed one. The bedroom count is the one the
-owner set, else the record's, else the 3 that "Your spaces" assumes, and the line says when it is assumed. It too is in no figure, ranking or
+verified to be in a county and only for the ZIP of the address the lookup itself gave, never a typed one. Not when the
+rent row is from the Los Angeles metro table, which lists ZIP codes that cross the county line. The bedroom count is the one "Your spaces" uses
+(`core/house-bedrooms.js`): the owner's, else the record's, else an assumed 3, and the line says when it is assumed. Never for commercial property. It too is in no figure, ranking or
 total. No HUD answer, or `?spaces=0`: nothing is shown. The 30+ day furnished stay has no HUD figure anywhere.
 
 **Commercial comparison for garage storage** (`core/commercial-prices.js`): Public Storage's 2025 Form 10-K, Los Angeles same-store

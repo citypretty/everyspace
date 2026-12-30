@@ -5,6 +5,7 @@
 import { distanceM, localProjection } from './geometry.js';
 import { NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from './provenance.js';
 import { possibleSecondDwelling, SECOND_DWELLING_IS } from './identity-profile.js';
+import { ASSUMED_BEDROOMS, houseBedrooms } from './house-bedrooms.js';
 import { lotLayout, CAR_LENGTH_M, MAX_ADU_SQFT } from './space-layout.js';
 import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING } from './data/space-prices.js';
 import { declaredCost } from './adu-declared-costs.js';
@@ -37,7 +38,7 @@ export const NO_FURNISHED = 'no current public record of furnished rents was fou
 /** What is assumed until the owner taps something else. null = decided from the property. */
 export const ANSWERS = Object.freeze({ liveHere: null, bedrooms: null, bedroomsUsed: 1, garage: null, pool: null, driveway: null, basement: false, attic: false, backBuilding: 'garage', isHome: null, use: /** @type {Record<string,string>} */ ({}) });
 export const ASSUMED_PER_UNIT = 1; // each home of a building with no bedroom count: the low end, tagged as assumed
-export const ASSUMED_BEDROOMS = 3; // a house, only when no record gives a count; the page asks for the real one with a stepper
+export { ASSUMED_BEDROOMS };
 export const MAX_HOMES = 4; // EverySpace covers homes and buildings up to this size; a bigger one gets one home's rent and no building total
 export const PARKING_MAX_KM = 12;
 export const STORAGE_UNIT_SQFT = 200; // one 10 x 20 ft unit: the operator's rent is an average over ordinary unit sizes, so a bigger garage is not scaled up
@@ -183,8 +184,8 @@ function workOut(input) {
   if (notice) return { notice, undecided: ans.isHome === null && kind !== 'commercial' && !land, perHome: null, facts: { units: onLot, bedrooms: 0, bedroomsOnRecord: false, liveHere: false, bedroomsUsed: 0, aduPermit: null, garage: false, driveway: false, pool: false, condo: false, land, multi: false, kindKnown: Boolean(rec) }, spaces: [], best: pickBest([]), additions: [], withAdditions: bestAdditions([], 0), aduSite: null };
   // bedrooms: the owner's answer (per home in a building with several), else the record, else an assumption that is always tagged
   const allBeds = num(at, 'bedrooms'), lessBeds = second?.beds && allBeds && at.bedrooms.tag !== 'owner-confirmed' ? second.beds : 0;
-  const recBeds = allBeds && allBeds > lessBeds ? allBeds - lessBeds : null, bedSource = `${String(at.bedrooms?.source ?? 'the property record')}${lessBeds ? `, ${allBeds} in all less the second home's ${lessBeds}` : ''}`;
-  const beds = ans.bedrooms !== null ? ans.bedrooms * counted : recBeds ?? (land ? 0 : multi ? ASSUMED_PER_UNIT * counted : ASSUMED_BEDROOMS);
+  const ofHouse = houseBedrooms(at, ans.bedrooms, lessBeds), recBeds = ofHouse.onFile, bedSource = `${String(at.bedrooms?.source ?? 'the property record')}${lessBeds ? `, ${allBeds} in all less the second home's ${lessBeds}` : ''}`;
+  const beds = !multi && !land ? ofHouse.beds : ans.bedrooms !== null ? ans.bedrooms * counted : recBeds ?? (land ? 0 : ASSUMED_PER_UNIT * counted);
   const bedsAssumed = ans.bedrooms === null && !recBeds;
   const liveHere = ans.liveHere ?? true;
   const avg = Math.min(4, Math.round(beds / counted)), bedNote = bedsAssumed ? 'bedrooms assumed' : multi && ans.bedrooms === null && beds % counted ? 'bedrooms averaged' : null;

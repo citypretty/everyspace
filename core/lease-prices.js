@@ -10,6 +10,7 @@
 
 import { HUD_FMR_LA } from './data/hud-fmr-la.js';
 import { isHouseWithAdu, mainHomeBedrooms } from './feasibility.js';
+import { houseBedrooms } from './house-bedrooms.js';
 import { inLaCountyParcel, verifiedCountyFips } from './price-coverage.js';
 
 /** Confidence Everyspace gives an area-level FMR used as one home's rent (a planning judgement, stated as such). */
@@ -57,28 +58,30 @@ export function lookedUpZip(profile) {
 }
 
 /**
- * Bedrooms of a whole house outside Los Angeles County: the count the owner set under "Your spaces", else the record or the owner's own detail
- * (`leaseBedrooms`), else the assumed count. A lot with several homes, a unit and land get no assumed count.
- * @param {any} o @param {any} profile @param {{view?:string|null, spaces?:any}} ctx @returns {{beds:number, from:string, assumed?:boolean}|null}
+ * Bedrooms of a whole house outside Los Angeles County: the count "Your spaces" uses (`houseBedrooms`). Assumed only for a property on file as a
+ * house. None for a lot with several homes, commercial property or land; for one unit, only when the owner gave the unit's own count.
+ * @param {any} profile @param {{view?:string|null, spaces?:any}} ctx @returns {{beds:number, from:string, assumed:boolean}|null}
  */
-function houseBedrooms(o, profile, { view = null, spaces = null }) {
+function wholeHouse(profile, { view = null, spaces = null }) {
   const at = profile?.attributes ?? {}, type = at.property_type?.tag === 'unavailable' ? null : at.property_type?.value ?? null;
-  const oneHouse = view !== 'condo' && type === 'single_family' && (num(at.units) ?? 1) < 2;
-  if (oneHouse && Number.isInteger(spaces?.bedrooms)) return { beds: spaces.bedrooms, from: 'you said' };
-  const known = leaseBedrooms(o, profile, { view });
-  if (known || !oneHouse || num(at.bedrooms) !== null || !Number.isInteger(spaces?.assumedBedrooms)) return known;
-  return { beds: spaces.assumedBedrooms, from: 'an assumption: no record gives a count', assumed: true };
+  const unit = view === 'condo' || type === 'condo', owners = at.bedrooms?.tag === 'owner-confirmed', said = Number.isInteger(spaces?.bedrooms) ? spaces.bedrooms : null;
+  if ((type !== null && type !== 'single_family' && type !== 'condo') || (num(at.units) ?? 1) >= 2 || (unit && !owners)) return null;
+  const c = houseBedrooms(at, said);
+  // no count on file is assumed for a house only, and never in place of a 0 the owner typed
+  if (c.onFile === null && (type !== 'single_family' || (c.assumed && owners))) return null;
+  return { beds: c.beds, assumed: c.assumed, from: c.assumed ? 'an assumption: no record gives a count' : said !== null ? 'you said' : unit ? 'you said (your unit)' : owners ? 'you said' : 'the county record' };
 }
 
 /**
  * The whole house's area rent outside Los Angeles County. Only for a parcel verified to be in a county, and only when HUD's answer is for the ZIP
- * the lookup itself gave that parcel's address.
+ * the lookup itself gave that parcel's address, from a table that is not the Los Angeles metro's: that one lists ZIPs that cross the county line,
+ * and its rent is not used for a home on the other side.
  * @param {any} o @param {any} profile @param {string} now @param {{view?:string|null, spaces?:any}} ctx
  */
 function zipLeasePrice(o, profile, now, ctx) {
   const rents = ctx.spaces?.rents, zip = lookedUpZip(profile);
-  if (o.categoryKey !== 'entire_home' || !verifiedCountyFips(profile) || !rents?.ok || !zip || rents.zip !== zip) return null;
-  const lb = houseBedrooms(o, profile, ctx), dollars = lb ? rents.byBeds?.[lb.beds] : null;
+  if (o.categoryKey !== 'entire_home' || !verifiedCountyFips(profile) || !rents?.ok || rents.laMetro || !zip || rents.zip !== zip) return null;
+  const lb = wholeHouse(profile, ctx), dollars = lb ? rents.byBeds?.[lb.beds] : null;
   if (!lb || !(dollars > 0)) return null;
   const words = bedWords(lb.beds);
   const adjustments = [
@@ -99,8 +102,8 @@ function zipLeasePrice(o, profile, now, ctx) {
 
 /**
  * @param {{stay?:string|null, unit:string, categoryKey:string}} o @param {any} profile @param {string} now
- * @param {{view?:string|null, spaces?:{rents:any, bedrooms:number|null, assumedBedrooms:number}|null}} [ctx] spaces: what "Your spaces" holds
- *   (HUD's answer for the ZIP, the bedrooms the owner set there, the count it assumes); read only outside Los Angeles County
+ * @param {{view?:string|null, spaces?:{rents:any, bedrooms:number|null}|null}} [ctx] spaces: what "Your spaces" holds
+ *   (HUD's answer for the ZIP, the bedrooms the owner set there); read only outside Los Angeles County
  * @returns {null|{priceCents:any, range:null, adjustments:string[], caveats:string[], level:string, kind:string, sourceUrl:string, place?:string, about?:string}}
  *   place, about: only outside Los Angeles County: the area the rent is for, and the source line shown beside the figure
  */

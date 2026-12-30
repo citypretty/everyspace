@@ -6,12 +6,12 @@ import { callJson, qs, fail } from './util.js';
 
 export const HUD_LAYER_URL = 'https://services.arcgis.com/VTyQ9soqVukalItT/arcgis/rest/services/HUD_PDR_Small_Area_Fair_Market_Rents/FeatureServer/1';
 
-/** @param {string} zip @param {any} deps @returns {Promise<any>} {ok, zip, byBeds:number[5], source, url} */
+/** @param {string} zip @param {any} deps @returns {Promise<any>} {ok, zip, byBeds:number[5], source, url, laMetro?:true} laMetro: from the Los Angeles metro table, which also lists ZIPs that cross the county line */
 export async function zipRents(zip, deps) {
   const z = String(zip ?? '').slice(0, 5);
   if (!/^\d{5}$/.test(z)) return fail('no ZIP code', 'bad_query');
   const row = /** @type {Record<string,string>} */ (HUD_SAFMR_LA.rows)[z];
-  if (row) return { ok: true, zip: z, byBeds: row.split(' ').map(Number), source: `${HUD_SAFMR_LA.dataset}, ZIP ${z}`, url: HUD_SAFMR_LA.sourceUrl };
+  if (row) return { ok: true, zip: z, byBeds: row.split(' ').map(Number), source: `${HUD_SAFMR_LA.dataset}, ZIP ${z}`, url: HUD_SAFMR_LA.sourceUrl, laMetro: true };
   const r = await callJson(`${HUD_LAYER_URL}/query?` + qs({ where: `ID='${z}'`, outFields: 'ID,SAFMR_0BR,SAFMR_1BR,SAFMR_2BR,SAFMR_3BR,SAFMR_4BR', returnGeometry: 'false', f: 'json' }), deps);
   if (!r.ok) return r;
   const a = r.json?.features?.[0]?.attributes;

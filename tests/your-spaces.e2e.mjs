@@ -16,7 +16,7 @@ const pick = "const FX = await fetch('/core/tests/fixtures/spaces-recorded.json'
 const STUBS = {
   '/core/property-identity.js': `export * from './property-identity.js?real'; ${pick} export async function resolveProperty(i) { return FX[pick(i)].identity; }`,
   '/estimate/county-path.js': `import { createProfile } from '../core/profile.js'; export * from './county-path.js?real'; ${pick}
-    export async function runCountyPath(typed) { const f = FX[pick(typed)], p = createProfile(); return { kind: 'ok', pending: [], profile: { ...p, geometry: window.__mapHouse ? { ...f.geometry, mapHouse: window.__mapHouse } : f.geometry, attributes: { ...p.attributes, ...f.attributes, ...(window.__change ?? {}), address: { value: f.address, tag: 'measured', source: 'test' } } } }; }`,
+    export async function runCountyPath(typed) { const f = FX[pick(typed)], p = createProfile(); return { kind: 'ok', pending: [], profile: { ...p, geometry: window.__mapHouse ? { ...f.geometry, mapHouse: window.__mapHouse } : f.geometry, attributes: { ...p.attributes, ...f.attributes, ...(window.__change ?? {}), address: { value: window.__address ?? f.address, tag: 'measured', source: 'test' } } } }; }`,
 };
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
@@ -320,6 +320,22 @@ await scenario('outside Los Angeles County a house on the map is taken as one; "
   await page.click('#ys-is-home');
   assert.match(await text(page, '#ys-notice'), /You said this is not a home/);
 }, undefined, { change: OUTSIDE });
+const none = { value: null, tag: 'unavailable', source: 'none' };
+await scenario('outside Los Angeles County the ZIP\'s HUD rent stands beside the 12-month lease and follows the bedroom count', async (page) => {
+  await page.addInitScript((a) => { window.__address = a; window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 90012`);
+  await open(page, FX.house.address);
+  await page.waitForSelector('#ys-bedrooms-up');
+  const row = async (id) => { await page.waitForSelector(`[data-feas-row="${id}"]`, { state: 'attached' }); return (await page.locator(`[data-feas-row="${id}"]`).textContent()).replace(/\s+/g, ' '); };
+  const earn = async () => { await page.click('#next-earn'); await page.waitForSelector('#feasibility', { state: 'attached' }); };
+  await earn();
+  const net = await page.locator('#feas-headline-block').textContent(), first = await row('entire_home--lease');
+  assert.match(first, /Benchmark: \$4,000 a month .*HUD Small Area Fair Market Rents FY2027, ZIP 90012, for 3 bedrooms \(assumed: no record gives a count/);
+  assert.match(await page.locator('#long-stay-note').textContent(), /for ZIP 90012, not this home's rent/);
+  assert.doesNotMatch(await row('entire_home--30plus'), /Benchmark/);
+  await page.goBack(); await page.click('#ys-bedrooms-up'); await earn();
+  assert.match(await row('entire_home--lease'), /Benchmark: \$4,470 a month .*for 4 bedrooms \(bedrooms: you said\)/);
+  assert.equal(await page.locator('#feas-headline-block').textContent(), net, 'a benchmark moves no total');
+}, undefined, { change: { ...OUTSIDE, property_type: { value: 'single_family', tag: 'measured', source: 'example' }, bedrooms: none, units: none } });
 await scenario('"It is not a home" clears the spaces and the picks, and holds when the same address is looked up again and its parcel comes late', async (page) => {
   await page.addInitScript(() => { window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });
   // the app fills the Host Console link in at the press: a link of that name, pressed, shows what it would carry

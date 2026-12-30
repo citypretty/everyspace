@@ -1,6 +1,6 @@
 // "Your spaces": address in, answer out. Draws the card from core/spaces.js: the lot with its spaces, what each makes a month, the best
 // set that can run together, and what to add. Not loaded with ?spaces=0. Answers live in memory and are dropped with the address.
-import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES, notIncluded } from '../core/spaces.js';
+import { buildSpaces, propertyKey, ANSWERS, ASSUMED_BEDROOMS, NO_PRICE, MAX_HOMES, notIncluded } from '../core/spaces.js';
 import { encodePicks } from '../core/space-drafts.js';
 import { zipRents } from '../core/providers/hud-safmr.js';
 import { laCityFacts } from '../core/providers/la-city-property.js';
@@ -40,8 +40,8 @@ export function labelPoint(ring) {
   return best;
 }
 
-/** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean}} o isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
-export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, wholeLotNote = (homes, keepsOne) => null }) {
+/** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean, onRentFacts?:()=>void}} o onRentFacts: what `rentFacts` gives has changed; isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
+export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, onRentFacts = () => {}, wholeLotNote = (homes, keepsOne) => null }) {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
   let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null, askHome = false, declared = null, declaredAsked = false; // declared: the table of declared ADU costs; askHome: the owner tapped "change" on what the map says
 
@@ -69,6 +69,13 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       const set = (c) => { if (cityKey === parcel) { city = c; paint(true); } };
       laCityFacts({ apn: String(at.parcel_id.value) }, deps).then(set, () => set({ permitsFailed: true }));
     }
+  }
+
+  let told = '';
+  /** Say once, after the drawing under way, that the rents or the bedroom count the owner set are not what they were. */
+  function tell() {
+    const t = JSON.stringify([key, rents?.ok ? rents.zip : null, answers.bedrooms]);
+    if (t !== told) { told = t; queueMicrotask(onRentFacts); }
   }
 
   const sourceHtml = (id, sources, basis = '') => (sources.length || basis ? `<details class="ys-src" data-ys-src="${esc(id)}"${open.has(id) ? ' open' : ''}><summary>Source</summary><ul>${sources.map((s) => `<li>${esc(s.text ?? s.publisher)} (<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(linkHost(s.url))}</a>)</li>`).join('')}${basis ? `<li>${esc(basis)}</li>` : ''}</ul></details>` : '');
@@ -186,6 +193,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   function paint(force = false) {
     const profile = getProfile();
     if (profile) load(profile);
+    tell();
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
     const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers, zip: getZip(), declared, askHome: askHome || isLoading() }); // the map answers only once the record had its say
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
@@ -246,5 +254,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   const hot = (ev, on) => { const id = ev.target.closest?.('[data-space],[data-add]'); if (id) mount.querySelectorAll(`.ys-area[data-map="${id.dataset.space ?? id.dataset.add}"]`).forEach((p) => p.classList.toggle('is-hot', on)); };
   mount.addEventListener('pointerover', (ev) => hot(ev, true)); mount.addEventListener('pointerout', (ev) => hot(ev, false));
   // the picked spaces and the answers behind them, for the Host Console link; '' while there is nothing to draft
-  return { update: () => paint(), picks: () => (last ? encodePicks(last, answers, getProfile()) : '') };
+  // rentFacts: HUD's answer for the ZIP and the bedroom count, for the area rent beside a lease (core/lease-prices.js)
+  const rentFacts = () => { const p = getProfile(); if (!p) return null; load(p); return key ? { rents: rents?.ok ? rents : null, bedrooms: answers.bedrooms, assumedBedrooms: ASSUMED_BEDROOMS } : null; };
+  return { update: () => paint(), rentFacts, picks: () => (last ? encodePicks(last, answers, getProfile()) : '') };
 }

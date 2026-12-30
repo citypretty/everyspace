@@ -322,8 +322,8 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
     // a benchmark the option is NOT priced from (HUD's area gross rent for a lease, review #15): shown beside it, labelled, never a figure
     const bm = !sourced && benchmarkFor ? benchmarkFor(o) : null;
     const benchmark = bm && bm.priceCents ? { kind: bm.kind ?? 'area-rent', source: bm.priceCents.source, sourceUrl: bm.sourceUrl, monthlyCents: bm.priceCents.value, per: o.unit,
-      label: 'Benchmark only, not used as this option\'s price: an area-level gross rent (rent plus utilities a tenant pays), not a prediction for this home and not your net income.',
-      adjustments: bm.adjustments ?? [], caveats: bm.caveats ?? [] } : null;
+      label: `Benchmark only, not used as this option's price: an area-level gross rent (rent plus utilities a tenant pays), not a prediction for this home and not your net income.${bm.about ? ` ${bm.about}` : ''}`,
+      adjustments: bm.adjustments ?? [], caveats: bm.caveats ?? [], ...(bm.place ? { place: bm.place } : {}) } : null;
     const reasons = [];
     if (legal.status !== 'allowed') reasons.push(legal.status === 'not_allowed' ? `Not allowed: ${legal.text}` : `Rules not on file: ${legal.text}`);
     if (physical.status !== 'fits') reasons.push(physical.status === 'does_not_fit' ? `Does not fit: ${physical.text}` : `Not known: ${physical.text}`);

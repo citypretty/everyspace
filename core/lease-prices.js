@@ -5,10 +5,12 @@
 // Rules: a lease of a whole home (entire home, an ADU, one apartment unit) gets the FMR for that home's bedrooms, only when those bedrooms
 // are known for THAT home (the house's own record, the owner's unit, the ADU's own record). A room is not a home: no FMR. More than four
 // bedrooms: HUD publishes the 4-bedroom figure and a formula for larger homes that is not applied here, so no figure. No bedrooms known: no figure.
+// Outside Los Angeles County, a whole house only: HUD's Small Area Fair Market Rent for the home's ZIP, the answer "Your spaces" already holds
+// (`zipLeasePrice`). There a bedroom count that is on no record is the assumption "Your spaces" makes, and the words beside the figure say so.
 
 import { HUD_FMR_LA } from './data/hud-fmr-la.js';
 import { isHouseWithAdu, mainHomeBedrooms } from './feasibility.js';
-import { inLaCountyParcel } from './price-coverage.js';
+import { inLaCountyParcel, verifiedCountyFips } from './price-coverage.js';
 
 /** Confidence Everyspace gives an area-level FMR used as one home's rent (a planning judgement, stated as such). */
 export const FMR_CONFIDENCE = 0.2;
@@ -42,18 +44,74 @@ export function leaseBedrooms(o, profile, { view = null } = {}) {
   return { beds: /** @type {number} */ (num(b)), from: b.tag === 'owner-confirmed' ? 'you said' : 'the county record' };
 }
 
+const bedWords = (/** @type {number} */ n) => (n === 0 ? 'a studio' : `${n} bedroom${n === 1 ? '' : 's'}`);
+
 /**
- * @param {{stay?:string|null, unit:string, categoryKey:string}} o @param {any} profile @param {string} now @param {{view?:string|null}} [ctx]
- * @returns {null|{priceCents:any, range:null, adjustments:string[], caveats:string[], level:'area', kind:'area-rent', sourceUrl:string}}
+ * The ZIP code the lookup's own address ends in; null when there is none or the owner typed the address in as a detail.
+ * @param {any} profile @returns {string|null}
+ */
+export function lookedUpZip(profile) {
+  const a = profile?.attributes?.address;
+  if (!a || a.tag === 'unavailable' || a.tag === 'owner-confirmed') return null;
+  return /\b(\d{5})(?:-\d{4})?\s*$/.exec(String(a.value ?? ''))?.[1] ?? null;
+}
+
+/**
+ * Bedrooms of a whole house outside Los Angeles County: the count the owner set under "Your spaces", else the record or the owner's own detail
+ * (`leaseBedrooms`), else the assumed count. A lot with several homes, a unit and land get no assumed count.
+ * @param {any} o @param {any} profile @param {{view?:string|null, spaces?:any}} ctx @returns {{beds:number, from:string, assumed?:boolean}|null}
+ */
+function houseBedrooms(o, profile, { view = null, spaces = null }) {
+  const at = profile?.attributes ?? {}, type = at.property_type?.tag === 'unavailable' ? null : at.property_type?.value ?? null;
+  const oneHouse = view !== 'condo' && type === 'single_family' && (num(at.units) ?? 1) < 2;
+  if (oneHouse && Number.isInteger(spaces?.bedrooms)) return { beds: spaces.bedrooms, from: 'you said' };
+  const known = leaseBedrooms(o, profile, { view });
+  if (known || !oneHouse || num(at.bedrooms) !== null || !Number.isInteger(spaces?.assumedBedrooms)) return known;
+  return { beds: spaces.assumedBedrooms, from: 'an assumption: no record gives a count', assumed: true };
+}
+
+/**
+ * The whole house's area rent outside Los Angeles County. Only for a parcel verified to be in a county, and only when HUD's answer is for the ZIP
+ * the lookup itself gave that parcel's address.
+ * @param {any} o @param {any} profile @param {string} now @param {{view?:string|null, spaces?:any}} ctx
+ */
+function zipLeasePrice(o, profile, now, ctx) {
+  const rents = ctx.spaces?.rents, zip = lookedUpZip(profile);
+  if (o.categoryKey !== 'entire_home' || !verifiedCountyFips(profile) || !rents?.ok || !zip || rents.zip !== zip) return null;
+  const lb = houseBedrooms(o, profile, ctx), dollars = lb ? rents.byBeds?.[lb.beds] : null;
+  if (!lb || !(dollars > 0)) return null;
+  const words = bedWords(lb.beds);
+  const adjustments = [
+    `Rent: ${rents.source}, for ${words} (bedrooms from ${lb.from}), $${dollars.toLocaleString('en-US')} a month, for the whole ZIP code.`,
+    'No adjustment for this home, street, condition or size is made: none is on file.',
+    'An FMR is a gross rent (rent plus utilities the tenant pays); if the tenant pays utilities, the rent itself would be lower. Not taken off.',
+    'Range: HUD publishes one figure (the 40th percentile), not a spread; about 6 in 10 similar homes in the area rent for more and 4 in 10 for less.',
+  ];
+  return {
+    priceCents: { value: Math.round(dollars * 100), unit: 'cents', tag: 'estimated', confidence: FMR_CONFIDENCE, source: `${rents.source} (area-level; public domain)`,
+      sourceUrl: rents.url, retrievedAt: now, method: adjustments.join(' '), note: 'Area-level rent, not a prediction for this home.' },
+    range: null, adjustments,
+    caveats: [`Area-level: HUD Small Area Fair Market Rent for ZIP ${zip}, not a prediction for this home.`],
+    level: 'area', kind: 'area-rent', sourceUrl: rents.url, place: `ZIP ${zip}`,
+    about: `${rents.source}, for ${words}${lb.assumed ? ' (assumed: no record gives a count; set yours under "Your spaces" and this changes)' : ` (bedrooms: ${lb.from})`}.`,
+  };
+}
+
+/**
+ * @param {{stay?:string|null, unit:string, categoryKey:string}} o @param {any} profile @param {string} now
+ * @param {{view?:string|null, spaces?:{rents:any, bedrooms:number|null, assumedBedrooms:number}|null}} [ctx] spaces: what "Your spaces" holds
+ *   (HUD's answer for the ZIP, the bedrooms the owner set there, the count it assumes); read only outside Los Angeles County
+ * @returns {null|{priceCents:any, range:null, adjustments:string[], caveats:string[], level:string, kind:string, sourceUrl:string, place?:string, about?:string}}
+ *   place, about: only outside Los Angeles County: the area the rent is for, and the source line shown beside the figure
  */
 export function leasePrice(o, profile, now, ctx = {}) {
   if (!o || o.stay !== 'lease' || o.unit !== 'month' || !WHOLE_HOME.has(o.categoryKey)) return null;
-  if (!inLaCountyParcel(profile)) return null; // the row is Los Angeles County's: nowhere else, and not when the place is unknown (review #9)
+  if (!inLaCountyParcel(profile)) return zipLeasePrice(o, profile, now, ctx); // the row is Los Angeles County's: nowhere else, and not when the place is unknown (review #9)
   const lb = leaseBedrooms(o, profile, ctx);
   if (!lb || !Number.isInteger(lb.beds) || lb.beds < 0) return null;
   const dollars = /** @type {Record<number, number>} */ (HUD_FMR_LA.monthlyDollars)[lb.beds];
   if (dollars === undefined) return null;
-  const words = lb.beds === 0 ? 'a studio' : `${lb.beds} bedroom${lb.beds === 1 ? '' : 's'}`;
+  const words = bedWords(lb.beds);
   const adjustments = [
     `Rent: HUD Fair Market Rent FY${HUD_FMR_LA.fiscalYear} for ${words} (bedrooms from ${lb.from}), $${dollars.toLocaleString('en-US')} a month, for the whole ${HUD_FMR_LA.area}.`,
     'No adjustment for this home, street, condition or size is made: none is on file.',

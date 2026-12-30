@@ -144,6 +144,12 @@ lease shows a figure only once the owner enters their rent. Shown only for a par
 06037 and a county parcel on file). Never for a room, for 5+ bedrooms, or for a building total (a building's bedrooms are never one
 apartment's, even when the owner confirmed the total).
 
+Outside Los Angeles County the same kind of benchmark is shown beside the lease of a whole house, from HUD's Small Area Fair Market Rent for
+the home's ZIP code: the answer "Your spaces" already asked for (`core/providers/hud-safmr.js`), no request of its own. Only for a parcel
+verified to be in a county and only for the ZIP of the address the lookup itself gave, never a typed one. The bedroom count is the one the
+owner set, else the record's, else the 3 that "Your spaces" assumes, and the line says when it is assumed. It too is in no figure, ranking or
+total. No HUD answer, or `?spaces=0`: nothing is shown. The 30+ day furnished stay has no HUD figure anywhere.
+
 **Commercial comparison for garage storage** (`core/commercial-prices.js`): Public Storage's 2025 Form 10-K, Los Angeles same-store
 market (or, in a county that another market's named city is in, that market's row), realized rent per occupied sq ft (the price when rented), times the garage area on file; weekly prices spread a month over 52/12
 weeks. Occupancy is the estimator's own assumption, applied once: the filing's per-available-sq-ft figure already counts empty space, so it

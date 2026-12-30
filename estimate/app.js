@@ -31,6 +31,7 @@ import { keptSearch, linkIdentity, switchOn } from '../core/url-switches.js';
 import { cityConflict, outsideAreaText } from '../core/place-check.js';
 import { assumptionsWith, FEASIBILITY_ASSUMPTIONS } from '../core/feasibility.js';
 import { priceInputs } from '../core/price-inputs.js';
+import { LA_COUNTY_FIPS, verifiedCountyFips } from '../core/price-coverage.js';
 import { buildSummary, cityPrettyLink, encodeSummary, homesTotalLabel, ownChoiceForScope, scopeWord, WHOLE_LOT_LABEL } from '../core/handoff-summary.js';
 import { addressForPart, answerFrom, namesSeveralUnits, oneUnit, partInputs, unitNotFoundText, viewOfPart, whichPart } from '../core/lot-scope.js';
 import { resolveProperty, PARCEL_SERVICE, displayAddress, parseTyped, placeInCoverage } from '../core/property-identity.js';
@@ -214,6 +215,8 @@ if (spacesOn) {
       getAddress: () => S.address,
       isLoading: () => ['property_type', 'bedrooms', 'lot_area_sqft'].some((k) => S.loading.has(k)),
       isPoolPending: () => poolPending(),
+      // the ZIP's rents came, or the owner set the bedrooms: outside Los Angeles County the area rent beside a lease follows them
+      onRentFacts: () => { const fips = verifiedCountyFips(S.profile); if (S.phase === 'results' && !S.notFound && fips && fips !== LA_COUNTY_FIPS) renderAll(); },
       wholeLotNote: (homes, keepsOne) => homesTotalLabel({ homes, keepsOne, wholeSaid: partNow().scope === 'whole_said' }),
       getProfile: () => (S.phase === 'results' && !S.notFound ? S.profile : null),
       getZip: () => S.identity?.property?.jurisdiction?.zip ?? (/\b(\d{5})(?:-\d{4})?\s*$/.exec(String(hasValue(S.profile?.attributes?.address) ? S.profile.attributes.address.value : '')) ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(S.address) ?? [])[1] ?? null,
@@ -802,7 +805,7 @@ function compute() {
     feasibility: feasibleOn() ? { assumptions: S.feasAssume, demand: S.demand ?? {},
       // the sourced price inputs (core/price-inputs.js): listed asking prices for the nightly and 30+ day options, a commercial comparison
       // for garage storage; a 12-month lease has none: HUD's area gross rent is shown beside it as a benchmark only. Occupancy stays an assumption
-      ...priceInputs({ profile: S.profile, now, view, asking: S.asking ?? null }) } : null });
+      ...priceInputs({ profile: S.profile, now, view, asking: S.asking ?? null, spaces: yourSpaces?.rentFacts() ?? null }) } : null });
   if (countedRun !== S.run && S.phase === 'results' && !S.notFound) { countedRun = S.run; countEstimate(L.allOpps.map((o) => o.categoryKey)); }
   const main = L.main;
   // only the value that could not be used is dropped (and said so); the owner's other numbers for that option stay
@@ -1472,7 +1475,7 @@ function rankingHtml(view) {
     <h2 id="h-rank">Every option, ranked by net income</h2>
     ${rankUncheckedHtml(view)}
     <p class="small muted">Baseline scenario, a year, one option at a time (some cannot run together: the best combination is above). Each row lists what was taken off and where it comes from. Costs not listed (cleaning, utilities, insurance) are not included.</p>
-    ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? `<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent for this home is on file, so they show a figure only once you enter your rent.${view.feas?.assessments?.some((x) => x.benchmark) ? ' Beside each 12-month lease the feasibility list shows HUD\'s area Fair Market Rent as a benchmark only: a gross rent (utilities a tenant pays included) for the whole metro area, not this home\'s rent and not your net income.' : ''}</p>` : ''}
+    ${view.opps.some((o) => o.stay === 'mid' || o.stay === 'lease') ? `<p class="small muted" id="long-stay-note">30+ day stays and leases are outside the short-term rental rules, so no night cap, occupancy tax or registration is taken off them. Rules for them (rent control, eviction protection, the state rent cap) are not on file here: check them before renting. No sourced rent for this home is on file, so they show a figure only once you enter your rent.${view.feas?.assessments?.some((x) => x.benchmark) ? ' Beside each 12-month lease the feasibility list shows HUD\'s area Fair Market Rent as a benchmark only: a gross rent (utilities a tenant pays included) for ' + esc(view.feas.assessments.find((x) => x.benchmark).benchmark.place ?? 'the whole metro area') + ', not this home\'s rent and not your net income.' : ''}</p>` : ''}
     ${tables}
   </section>`;
 }

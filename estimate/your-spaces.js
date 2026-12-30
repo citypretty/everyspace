@@ -12,6 +12,10 @@ const usd = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 /** A published price: cents are kept when it is under $10 (a price per kWh). */
 const price = (n) => (n < 10 ? `$${n.toFixed(2)}` : usd(n));
 const kUsd = (n) => (n >= 1000 ? `$${(Math.round(n / 100) / 10).toLocaleString('en-US')}k` : usd(n));
+/** A use's monthly amount; from and to when it depends on which home the host lives in. */
+const monthly = (u) => (u.most ? `${usd(u.monthly)} to ${usd(u.most)}` : usd(u.monthly));
+/** The total for each home the host may live in: "If you live in the 3-bedroom: $2,410". Empty when it is the same for all. */
+export const livesInText = (r) => (r.best.livesIn ?? []).map((x) => `If you live in ${x.home}: ${usd(x.total)}.`).join(' ');
 const has = (a) => Boolean(a) && a.tag !== 'unavailable' && a.value !== null && a.value !== undefined;
 const ringsOf = (g) => (g?.type === 'Polygon' ? [g.coordinates[0]] : g?.type === 'MultiPolygon' ? g.coordinates.map((p) => p[0]) : []);
 const linkHost = (u) => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return 'source'; } };
@@ -30,8 +34,9 @@ export function costHtml(a) {
 export function withHtml(r, waiting = false) {
   const W = r.withAdditions, names = uncounted(r.additions, W), left = names.length ? `Not counted: ${esc(names.join(', '))} — cost not on file` : '';
   if (!(W.added > 0)) return waiting ? '' : `<p class="small" id="ys-not-counted" style="margin-top:6px">No total with additions. ${left || 'None of these has both added income and a cost on file'}.</p>`;
+  const by = [...(r.best.livesIn ?? [])].reverse(), other = by.slice(1).map((x) => `${usd(x.total + W.added)} if you live in ${x.home}`).join(', ');
   const year = r.additions.find((a) => W.ids.includes(a.id) && a.cost.year)?.cost.year;
-  return `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${range(W.costLow, W.costHigh)}${inYear(year)}${W.costShort ? `, ${esc(W.costShort)}` : ''}.${left ? ` <span class="small" id="ys-not-counted">${left}.</span>` : ''}</p>`;
+  return `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(by.length ? by[0].total + W.added : W.total)} a month</strong>${other ? ` (${esc(other)})` : ''} with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${range(W.costLow, W.costHigh)}${inYear(year)}${W.costShort ? `, ${esc(W.costShort)}` : ''}.${left ? ` <span class="small" id="ys-not-counted">${left}.</span>` : ''}</p>`;
 }
 
 /** A photo that has not come after this long is said to be unavailable (it still shows if it comes later). */
@@ -108,14 +113,14 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   function spaceHtml(s, r) {
     const one = s.id === 'one_home', pick = one ? null : r.best.picks[s.id], priced = s.uses.filter((u) => u.monthly > 0), off = !pick && !one;
     const shown = pick ?? priced[0] ?? null;
-    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)}${dateTag(shown)} ${usd(shown.monthly)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) && s.type !== 'yard' && s.type !== 'pool' ? 'Not in the total' : s.uses.length ? NO_PRICE : s.notCounted ? 'Not in the total' : 'In use'}</span>`;
+    const money = shown ? `<span class="ys-money">${tagHtml(s.tag)}${dateTag(shown)} ${monthly(shown)}<span class="small muted"> /month</span></span>` : `<span class="ys-money is-none">${s.uses.some((u) => u.bench) && s.type !== 'yard' && s.type !== 'pool' ? 'Not in the total' : s.uses.length ? NO_PRICE : s.notCounted ? 'Not in the total' : 'In use'}</span>`;
     const known = s.uses.filter((u) => u.monthly === null && (u.bench || u.barred));
     const waiting = s.uses.filter((u) => u.monthly === null && !known.includes(u)).map((u) => `${/^[A-Z]{2}/.test(u.label) ? u.label : u.label.toLowerCase()}${u.why ? ` (${u.why})` : ''}`);
     const note = s.notCounted ? s.notCounted : s.onlyIfAway ? 'If you move out. Not in the total' : off && priced.length ? 'Not in the total' : '';
-    const chips = !s.onlyIfAway && !s.notCounted && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${usd(u.monthly)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
+    const chips = !s.onlyIfAway && !s.notCounted && !one && priced.length ? `<div class="ys-chips">${priced.map((u) => chip(`ys-use-${s.id}-${u.id}`, `use:${s.id}:${u.id}`, pick?.id === u.id, `${u.label} ${monthly(u)}`)).join('')}${chip(`ys-use-${s.id}-none`, `use:${s.id}:none`, off, 'Leave out')}</div>` : '';
     const guest = s.canBeGuest ? `<div class="ys-chips">${chip('ys-guest', `backBuilding:${answers.backBuilding === 'guest' ? 'garage' : 'guest'}`, answers.backBuilding === 'guest', 'It is a guest house')}</div>` : '';
     const F = r.facts;
-    const steps = s.id === 'units' || s.id === 'one_home' || (s.id === 'second_home' && F.multi && !r.spaces.some((x) => x.id === 'units')) ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms in each home', F.bedroomsEach, 0, 5)}</div>`
+    const steps = s.id === 'units' || s.id === 'one_home' || (s.id === 'second_home' && F.multi && !r.spaces.some((x) => x.id === 'units')) ? `<div class="ys-chips">${step('bedrooms', s.homes ? 'Or set every home to' : 'Bedrooms in each home', F.bedroomsEach, 0, 5)}</div>`
       : !F.multi && (s.id === 'rooms' || (s.id === 'home' && !r.spaces.some((x) => x.id === 'rooms'))) ? `<div class="ys-chips">${step('bedrooms', 'Bedrooms', F.bedrooms, 0, 9)}${F.liveHere ? step('bedroomsUsed', 'You use', Math.min(F.bedroomsUsed, F.bedrooms), 0, F.bedrooms) : ''}</div>` : '';
     const right = /^inferred/.test(s.tag ?? '') && (s.id === 'garage' || s.id === 'driveway') ? `<div class="ys-chips">${chip(`ys-yes-${s.id}`, `${s.id}:true`, false, 'Yes, I have this')}${chip(`ys-no-${s.id}`, `${s.id}:false`, false, 'I do not')}</div>` : '';
     return `<li class="ys-item${off ? ' is-off' : ''}" data-space="${esc(s.id)}"><div class="ys-row"><h3>${esc(s.label)}${shown ? '' : tagHtml(s.tag)}</h3>${money}</div>
@@ -150,7 +155,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     const parts = [], short = { guest_house: 'Guest house', second_home: 'Second home', rooms: 'Rooms', home: 'Home', units: 'Homes', garage: r.spaces.find((s) => s.id === 'garage')?.label.startsWith('Back') ? 'Back building' : 'Garage', driveway: 'Parking', shed: 'Shed' };
     for (const s of r.spaces) {
       if (s.onlyIfAway && r.spaces.some((x) => x.id === 'rooms')) continue;
-      for (const w of s.where) { const p = r.best.picks[s.id]; parts.push(area(s.id, w, p ? '' : 'is-off', short[s.id] ?? s.label, p ? usd(p.monthly) : '')); }
+      for (const w of s.where) { const p = r.best.picks[s.id]; parts.push(area(s.id, w, p ? '' : 'is-off', short[s.id] ?? s.label, p ? monthly(p) : '')); }
     }
     const adu = r.additions.find((a) => a.id === 'adu');
     if (adu?.where) parts.push(area('adu', adu.where, 'is-new', 'Add a home', adu.addedMonthly ? `+${usd(adu.addedMonthly)}` : ''));
@@ -235,12 +240,13 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     }
     const more = F.condo || F.land ? '' : `<p class="small" style="margin-top:14px" id="ys-also">Something missing or wrong? Tap to change it.</p><div class="ys-chips" role="group" aria-labelledby="ys-also">
       ${[['garage', 'Garage', F.garage], ['driveway', 'Driveway', F.driveway], ['pool', 'Pool', F.pool], ['basement', 'Basement', answers.basement], ['attic', 'Attic', answers.attic]].map(([k, t, on]) => chip(`ys-has-${k}`, `${k}:${!on}`, on, t)).join('')}${F.kindKnown && answers.isHome !== true ? '' : chip('ys-is-home', 'isHome:false', true, 'It is a home')}</div>${F.poolUnchecked && !isPoolPending() ? `<p class="small muted" id="ys-pool-unchecked" style="margin-top:6px">${esc(F.poolNote)}.</p>` : ''}${F.poolAsk ? `<p class="small" id="ys-pool-ask" style="margin-top:6px">${esc(F.poolAsk)}</p><div class="ys-chips" role="group" aria-labelledby="ys-pool-ask">${chip('ys-yes-pool', 'pool:true', false, 'Yes, I have this')}${chip('ys-no-pool', 'pool:false', false, 'I do not')}</div>` : ''}`;
-    const W = r.withAdditions;
+    const W = r.withAdditions, live = r.best.total ? r.best.livesIn ?? [] : [];
     mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><div class="ys-top"><div><h2 id="ys-title">Your spaces</h2>${taken}
-        <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
+        <p class="ys-total" id="ys-total" aria-live="polite">${r.best.total ? `${live.length ? `${usd(live[0].total)} to ${usd(live.at(-1).total)}` : usd(r.best.total)} <small>a month</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
+        ${live.length ? `<p class="small" id="ys-lives-in">${esc(livesInText(r))}</p>` : ''}
         ${r.best.total && lot ? `<p class="small" id="ys-whole-lot"><strong>${esc(lot)}.</strong></p>` : ''}
         ${r.best.total ? leftOut(r, 'ys-left-out') : ''}
-        <p class="small muted">${r.best.total ? `The best mix you can rent at the same time${r.best.high > r.best.low ? `, ${usd(r.best.low)} to ${usd(r.best.high)} (parking rates: ${esc(r.best.rangeFrom)})` : ''}. Before empty months, fees, upkeep and tax.${r.best.unconfirmed ? ' <strong id="ys-unconfirmed">Includes spaces marked assumed or inferred.</strong>' : ''}` : rents?.failed ? 'Rents did not load. <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p></div>
+        <p class="small muted">${r.best.total ? `The best mix you can rent at the same time${r.best.high > r.best.low ? `, ${live.length ? `up to ${usd(r.best.total - r.best.low)} less or ${usd(r.best.high - r.best.total)} more` : `${usd(r.best.low)} to ${usd(r.best.high)}`} (parking rates: ${esc(r.best.rangeFrom)})` : ''}. Before empty months, fees, upkeep and tax.${r.best.unconfirmed ? ' <strong id="ys-unconfirmed">Includes spaces marked assumed or inferred.</strong>' : ''}` : rents?.failed ? 'Rents did not load. <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p></div>
         <div class="ys-seg" role="group" aria-label="Do you live here?"><button type="button" id="ys-live-yes" data-ys="liveHere:true" aria-pressed="${F.liveHere}">I live here</button><button type="button" id="ys-live-no" data-ys="liveHere:false" aria-pressed="${!F.liveHere}">I don't</button></div></div>
       <div class="ys-cols">${mapHtml(profile, r)}<div><ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul>${more}</div></div>
       ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}

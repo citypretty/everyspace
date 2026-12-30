@@ -69,15 +69,15 @@ export function buildSitusWhere(s) {
 
 const yearOf = (/** @type {any} */ v) => { const n = pos(v); return n !== null && Number.isInteger(n) && n >= 1000 && n <= 9999 ? n : null; };
 
+/** The assessor's five improvement slots, one per building, as recorded. '0000', 0, '' and null are "not recorded" (null). @param {any} a layer attributes */
+const improvementSlots = (a) => [1, 2, 3, 4, 5].map((i) => ({ i, sqft: pos(a[`SQFTmain${i}`]), beds: pos(a[`Bedrooms${i}`]), baths: pos(a[`Bathrooms${i}`]), year: yearOf(a[`YearBuilt${i}`]), units: pos(a[`Units${i}`]) }));
+
 /**
  * Collapse the assessor's five improvement slots into facts. '0000', 0, '' and null are "not recorded".
  * @param {any} a layer attributes
  */
 export function summarizeImprovements(a) {
-  const recs = [];
-  for (let i = 1; i <= 5; i++) {
-    recs.push({ i, sqft: pos(a[`SQFTmain${i}`]), beds: pos(a[`Bedrooms${i}`]), baths: pos(a[`Bathrooms${i}`]), year: yearOf(a[`YearBuilt${i}`]), units: pos(a[`Units${i}`]) });
-  }
+  const recs = improvementSlots(a);
   const sum = (/** @type {'sqft'|'beds'|'baths'|'units'} */ k) => {
     const have = recs.filter((r) => r[k] !== null);
     return { value: have.length ? round(have.reduce((s, r) => s + /** @type {number} */ (r[k]), 0), 2) : null, records: have.length };
@@ -179,6 +179,11 @@ export function fieldsFromParcel(a, boundary, ctx) {
     // no count in the unit columns, but the record's own use description names one ("Two Units")
     f.units = sourced(describedUnits(a), meta(CONFIDENCE.assessor, { method: `UseDescription "${describedAs(a)}" (Units1..5 empty)`, note: `The assessor's use description says "${text(a.UseDescription)}"; the unit columns are empty.` }));
   } else f.units = none('assessor records no unit count (Units1..5 empty or 0)');
+  // more than one home on the lot: each building's own record is kept beside the totals, so each home can be priced by its own bedrooms
+  if (cls.kind !== 'condo' && imp.units.value !== null && imp.units.value > 1) {
+    const rows = improvementSlots(a).filter((r) => r.units !== null || r.beds !== null || r.sqft !== null).map(({ i, units, beds, sqft, year }) => ({ building: i, units, beds, sqft, year }));
+    f.building_records = sourced(rows, meta(CONFIDENCE.assessor, { method: 'Units, Bedrooms, SQFTmain and YearBuilt 1..5, one record per building' }));
+  }
   const useCode = text(a.UseCode);
   f.use_code = useCode ? sourced(useCode, meta(CONFIDENCE.assessor, { ...(/^\d{4}$/.test(String(a.Roll_Year ?? '')) ? { method: `assessor roll ${a.Roll_Year}` } : {}), note: [text(a.UseType), text(a.UseDescription)].filter(Boolean).join(' / ') || undefined })) : none('the layer returned no use code');
   const kind = cls.kind;

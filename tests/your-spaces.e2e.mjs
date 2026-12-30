@@ -304,6 +304,22 @@ await scenario('several homes and a unit typed in the address, as the real core 
   assert.match(await text(page, '[data-space="units"]'), /2 homes to rent/);
   assert.match(await text(page, '#ys-whole-lot'), /^For the whole lot except one home/);
 }, undefined, { change: { units: { value: 3, tag: 'measured', source: 'LA County Assessor' }, property_type: { value: 'multi_family', tag: 'measured', source: 'LA County Assessor' }, unit_label: { value: '2', tag: 'owner-confirmed', source: 'Owner (typed with the address)' } } });
+const LA = (value, more = {}) => ({ value, tag: 'measured', source: 'LA County Assessor', ...more }), MAYBE = (value, method) => ({ value, tag: 'estimated', source: 'LA County Assessor', method });
+await scenario('a 3-bedroom and a 1-bedroom home on record: each at its own rent, the total both ways, and no "possible" second home', async (page) => {
+  await open(page, FX.house.address);
+  await page.waitForFunction(() => /\$4,000/.test(document.querySelector('[data-space="units"]')?.textContent ?? ''));
+  assert.match(await text(page, '[data-space="units"]'), /^1 home to rent \$2,550 to \$4,000 \/month 2 homes on record: 3-bedroom \$4,000; 1-bedroom \$2,550; you keep one/);
+  assert.equal(await page.locator('[data-space="second_home"]').count(), 0);
+  const [, low, high] = /^If you live in the 3-bedroom: \$([\d,]+)\. If you live in the 1-bedroom: \$([\d,]+)\.$/.exec(await text(page, '#ys-lives-in')), n = (s) => Number(s.replace(',', ''));
+  assert.equal(n(high) - n(low), 1450); assert.equal(await text(page, '#ys-total'), `$${low} to $${high} a month`);
+  await page.click('[data-ys-src="s-units"] summary');
+  assert.match(await text(page, '[data-ys-src="s-units"]'), /Assessor record of building 1: 1 home, 3 bedrooms.*Assessor record of building 2: 1 home, 1 bedroom/);
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'two-homes.png'), fullPage: false });
+  await page.click('#ys-live-no');
+  assert.match(await text(page, '[data-space="units"]'), /^2 homes to rent \$6,550 \/month/); assert.equal(await page.locator('#ys-lives-in').count(), 0);
+}, undefined, { change: { units: LA(2), bedrooms: LA(4), living_area_sqft: LA(2000), property_type: LA('multi_family'), use_code: LA('0200'),
+  building_records: LA([{ building: 1, units: 1, beds: 3, sqft: 1400, year: 1948 }, { building: 2, units: 1, beds: 1, sqft: 600, year: 1960 }], { hidden: true }),
+  adu_present: MAYBE(true, 'second living-area record on the county record (record 2: 600 sq ft)'), adu_area_sqft: MAYBE(600, 'living area of the second improvement record (SQFTmain2)'), adu_bedrooms: MAYBE(1, 'bedrooms of the second improvement record (Bedrooms2)') } });
 const OUTSIDE = { jurisdiction: { value: { country: 'US', state: 'CA', countyFips: '06059', county: 'Orange County', city: 'Example City' }, tag: 'measured', source: 'example' }, use_code: gone, property_type: gone };
 await scenario('outside Los Angeles County a house on the map is taken as one; "change" asks as before, and the answer given then stays', async (page) => {
   await page.addInitScript(() => { window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });

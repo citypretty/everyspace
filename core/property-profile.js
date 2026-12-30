@@ -330,6 +330,7 @@ export async function buildPropertyProfile(query, ctx) {
       }
       fields[k] = entry({ ...s, ...(note !== undefined ? { note } : {}) }, cross);
     }
+    const perBuilding = recField('building_records')[0]?.s; // only a lot with more than one home on record has it
 
     // ---- what is owned: a house, one condominium unit, or a multi-unit building (docs/condos-and-buildings.md) ----
     // `property_type` comes from the county record (estimated from the use code) unless the owner says otherwise (owner-confirmed, always wins).
@@ -660,6 +661,7 @@ export async function buildPropertyProfile(query, ctx) {
     const ordered = /** @type {Record<string, any>} */ ({});
     for (const k of PROFILE_FIELDS) ordered[k] = fields[k];
     for (const k of ['building_footprint_sqft', 'use_code', 'units', 'unit_label', 'complex_unit_count', 'complex_lot_sqft', 'remodeled_year', 'usable_yard_sqft', 'usable_front_yard_sqft', 'usable_back_yard_sqft', 'green_area_sqft', 'paved_area_sqft', 'tree_cover_sqft', 'pool_area_sqft', 'driveway_area_sqft', 'garage_present', 'adu_present', 'transit_distance_m', 'transit_stops_nearby', 'rail_station_nearby']) ordered[k] = fields[k];
+    if (perBuilding) ordered.building_records = entry(perBuilding);
     for (const k of PROFILE_FIELDS.slice(4)) out[k] = fields[k].value;
     out.building_footprint_sqft = fields.building_footprint_sqft.value;
     for (const k of ['units', 'unit_label', 'complex_unit_count', 'complex_lot_sqft']) out[k] = fields[k].value;
@@ -866,6 +868,7 @@ export function toSourcedProfile(pj) {
     ['building_footprint_sqft', 'building_footprint_sqft'], ['transit_distance_m', 'transit_distance_m'], ['transit_stops_nearby', 'transit_stops_nearby'], ['rail_station_nearby', 'rail_station_nearby']]);
   // side_yard_sqft is left out on purpose: the owner does not trust it (it stays in pj.fields with hidden: true and in the yard total)
   for (const [from, to] of map) if (f[from]) put(to, toSourced(f[from]));
+  if (f.building_records) put('building_records', { ...toSourced(f.building_records), hidden: true }); // read by core/spaces.js, not listed as a fact
   // garage / ADU only when a source says so (absent otherwise, as before, so the page asks the owner)
   for (const k of ['garage_present', 'adu_present']) if (f[k] && f[k].value !== null && f[k].tag !== 'unavailable') put(k, toSourced(f[k]));
   // a condominium unit owns no garage, yard or roof of its own: say so (with the reason) instead of leaving the key absent

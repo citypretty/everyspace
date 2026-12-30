@@ -63,6 +63,15 @@ export function possibleSecondDwelling(at) {
 }
 
 /**
+ * Is that second dwelling one of the homes the county counts (its building's record has a count of homes)? Then it is a home on record, not a
+ * possible one. @param {any} at a profile's attributes @param {Array<{building:number, units:number|null}>} records buildingRecords()
+ */
+export function secondDwellingOnRecord(at, records) {
+  const slot = ['adu_area_sqft', 'adu_present', 'adu_bedrooms'].map((k) => /(?:SQFTmain|Bedrooms|\(record )(\d)/.exec(String(at?.[k]?.method ?? ''))?.[1]).find(Boolean);
+  return Boolean(slot && records.some((r) => r.building === Number(slot) && (r.units ?? 0) >= 1));
+}
+
+/**
  * The jurisdiction attribute from an assessor jurisdiction (jurisdictionOf): the tax-rate city, or unincorporated.
  * @param {any} j @param {string} now
  */

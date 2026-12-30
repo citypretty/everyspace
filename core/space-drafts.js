@@ -122,7 +122,7 @@ export function draftsFrom(p) {
     if (s.homes) return [...new Set(s.homes.filter((/** @type {any} */ h) => !h.kept).map((/** @type {any} */ h) => h.name))].map((name, i) => {
       const free = s.homes.filter((/** @type {any} */ h) => h.name === name && !h.kept), h = free[0], kept = r.best.livesIn && s.homes.find((/** @type {any} */ x) => x.kept);
       return { space: `units-${i + 1}`, type: n.type, title: h.beds === null ? n.title : `${name} home to rent`, quantity: free.length, sqft: null, sizeNote: null, price: h.monthly, unit: 'month',
-        mark: [h.beds === null ? s.tag : '', kept ? `if you live in ${s.homes.filter((/** @type {any} */ x) => x.name === kept.name).length > 1 ? 'a' : 'the'} ${kept.name}` : ''].filter(Boolean).join(', ') || null, basis: String(s.basis ?? ''), sources: h.sources };
+        mark: [h.tag, kept ? `if you live in ${s.homes.filter((/** @type {any} */ x) => x.name === kept.name).length > 1 ? 'a' : 'the'} ${kept.name}` : ''].filter(Boolean).join(', ') || null, basis: String(s.basis ?? ''), sources: h.sources };
     });
     const sqft = s.sqft > 0 ? Math.round(s.sqft) : null, sizeNote = sqft ? s.sizeNote ?? null : null;
     const sized = sizeNote && s.id !== 'home' && u.id !== 'parking' && !/inferred/.test(s.tag ?? '') ? `size ${sizeNote}` : ''; // the price rests on that size

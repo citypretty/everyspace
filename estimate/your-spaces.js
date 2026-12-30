@@ -34,9 +34,10 @@ export function costHtml(a) {
 export function withHtml(r, waiting = false) {
   const W = r.withAdditions, names = uncounted(r.additions, W), left = names.length ? `Not counted: ${esc(names.join(', '))} — cost not on file` : '';
   if (!(W.added > 0)) return waiting ? '' : `<p class="small" id="ys-not-counted" style="margin-top:6px">No total with additions. ${left || 'None of these has both added income and a cost on file'}.</p>`;
-  const by = [...(r.best.livesIn ?? [])].reverse(), other = by.slice(1).map((x) => `${usd(x.total + W.added)} if you live in ${x.home}`).join(', ');
+  const by = [...(r.best.livesIn ?? [])].reverse(), named = (h) => (/-bedroom$/.test(h) ? `${h} home` : h), other = by.slice(1).map((x) => `${usd(x.total + W.added)} if you live in ${named(x.home)}`).join(', ');
+  const assumed = by.length ? ` if you live in ${esc(named(by[0].home))}` : '';
   const year = r.additions.find((a) => W.ids.includes(a.id) && a.cost.year)?.cost.year;
-  return `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(by.length ? by[0].total + W.added : W.total)} a month</strong>${other ? ` (${esc(other)})` : ''} with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${range(W.costLow, W.costHigh)}${inYear(year)}${W.costShort ? `, ${esc(W.costShort)}` : ''}.${left ? ` <span class="small" id="ys-not-counted">${left}.</span>` : ''}</p>`;
+  return `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(by.length ? by[0].total + W.added : W.total)} a month</strong>${assumed}${other ? ` (${esc(other)})` : ''} with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${range(W.costLow, W.costHigh)}${inYear(year)}${W.costShort ? `, ${esc(W.costShort)}` : ''}.${left ? ` <span class="small" id="ys-not-counted">${left}.</span>` : ''}</p>`;
 }
 
 /** A photo that has not come after this long is said to be unavailable (it still shows if it comes later). */

@@ -12,6 +12,7 @@ import { buildSpaces } from '../spaces.js';
 import { encodePicks, readPicks, draftsFrom } from '../space-drafts.js';
 import { ownerConfirmed } from '../provenance.js';
 import { countyProfile } from '../../estimate/county-path.js';
+import { withHtml } from '../../estimate/your-spaces.js';
 
 const NOW = '2026-12-30T00:00:00.000Z', RING = [[-118.19, 34.11], [-118.1898, 34.11], [-118.1898, 34.1104], [-118.19, 34.1104], [-118.19, 34.11]];
 const TWO = { UseCode: '0200', UseDescription: 'Two Units' }, THREE = { UseCode: '0300', UseDescription: 'Three Units (Any Combination)' }, ONE = { UseCode: '0100', UseDescription: 'Single' };
@@ -64,15 +65,38 @@ test('three homes of 4, 2 and 1 bedrooms', async () => {
   assert.equal((await lot(T421, AWAY)).r.best.total, 9600);
 });
 
-test('a building with no bedroom count, or with two homes, is never split: priced by the lot\'s average as before, and said so', async () => {
-  const x = await lot(D3x, AWAY);
-  assert.match(x.units.detail, /3-bedroom \$3,770; 1 home in building 2 \$2,970 \(bedrooms per home not on record for this building; priced at the lot's average of 2\)/);
-  assert.deepEqual([x.r.best.total, x.units.tag], [3770 + 2970, 'bedrooms averaged']);
+const B4_2 = row(THREE, [1, 4, 1800, '1948'], [2, 2, 1100, '1960']), B1_6 = row(THREE, [1, 1, 500, '1948'], [2, 6, 2400, '1960']);
+const NONE = 'bedrooms assumed \u2014 not on record for this building';
+
+test('a building with no bedroom count: the low assumption, said and tagged, never the lot\'s average', async () => {
+  const live = await lot(D3x), x = await lot(D3x, AWAY);
+  assert.deepEqual([x.r.best.total, x.units.tag], [3770 + 2410, NONE]);
+  assert.equal(x.units.detail, `2 homes on record: 3-bedroom $3,770; 1 home in Building 2 \u2014 600 sq ft $2,410, ${NONE}`);
+  assert.match(x.units.basis, /, 1 assumed where that record gives none$/);
+  assert.deepEqual(live.r.best.livesIn, [{ home: 'the 3-bedroom', total: 2410 }, { home: 'the home in Building 2 \u2014 600 sq ft', total: 3770 }]);
+  assert.deepEqual(x.drafts().map((d) => [d.title, d.price, d.mark]), [['3-bedroom home to rent', 3770, null], ['Home to rent', 2410, NONE]]);
+  assert.match((await lot(row(TWO, [1, 3, 1400, '1948'], [1, 0, 0, '1960']), AWAY)).units.detail, /1 home in Building 2 \$2,410, /, 'no size on record, none shown');
+});
+
+test('a building of several homes with a count: that building\'s own average, never the lot\'s', async () => {
+  const a = await lot(B4_2, AWAY), b = await lot(B1_6, AWAY);
+  assert.deepEqual([a.r.best.total, a.units.tag], [4220 + 2 * 2410, null]);
+  assert.match(a.units.detail, /2 homes in Building 2 \u2014 1,100 sq ft \$2,410 each, this building's average \(2 bedrooms across 2 homes on record\)$/);
+  assert.deepEqual([b.r.best.total, b.units.tag], [2410 + 2 * 3770, null]);
+  assert.match(b.units.detail, /\$3,770 each, this building's average \(6 bedrooms across 2 homes on record\)$/);
   const t = await lot(T3B2, AWAY);
-  assert.match(t.units.detail, /2 homes in building 2 \$2,970 each \(bedrooms per home not on record for this building/); assert.equal(t.r.best.total, 3770 + 2 * 2970);
-  const b = await lot(B2);
-  assert.deepEqual([b.r.best.total, b.r.best.livesIn, (await lot(B2, AWAY)).r.best.total], [2970, undefined, 5940], 'one building of two homes: the figures stay');
-  assert.match(b.units.detail, /^2 homes on record, about 2 bedrooms each; you keep one; bedrooms per home not on record for this building$/);
+  assert.equal(t.r.best.total, 3770 + 2 * 2970);
+  assert.match(t.units.detail, /this building's average \(4 bedrooms across 2 homes on record\)/);
+  assert.equal((await lot(row(THREE, [1, 3, 1400, '1948'], [2, 3, 1500, '1960']))).units.tag, 'bedrooms averaged', '3 across 2 is not exact');
+  const two = await lot(B2);
+  assert.deepEqual([two.r.best.total, two.r.best.livesIn, (await lot(B2, AWAY)).r.best.total], [2970, undefined, 5940], 'one building of two homes: the figures stay');
+  assert.equal(two.units.detail, "2 homes on record: 2 homes in Building 1 \u2014 2,000 sq ft $2,970 each, this building's average (4 bedrooms across 2 homes on record); you keep one");
+});
+
+test('the "Up to" line names the home it assumes you live in', async () => {
+  const line = async (a) => { const { r } = await lot(a); return withHtml({ ...r, withAdditions: { ids: ['x'], added: 100, total: r.best.total + 100, costLow: 1, costHigh: 2 }, additions: [{ id: 'x', cost: {} }] }); };
+  assert.match(await line(D31), /a month<\/strong> if you live in the 1-bedroom home \([^)]*if you live in the 3-bedroom home\)/);
+  assert.match(await line(D3x), /a month<\/strong> if you live in the home in Building 2 \u2014 600 sq ft \(/);
 });
 
 test('a second home on record is not also a "Possible second home"; one the record counts no home in still is', async () => {
@@ -100,7 +124,7 @@ test('draft listings: one for each size of home, at its own rent, adding up to t
   const live = await lot(D31), away = await lot(D31, AWAY), big = await lot(T3B2, AWAY);
   assert.deepEqual(live.drafts().map((d) => [d.title, d.price, d.mark]), [['1-bedroom home to rent', 2410, 'if you live in the 3-bedroom']]);
   assert.deepEqual(away.drafts().map((d) => [d.space, d.title, d.price, d.mark]), [['units-1', '3-bedroom home to rent', 3770, null], ['units-2', '1-bedroom home to rent', 2410, null]]);
-  assert.deepEqual(big.drafts().map((d) => [d.title, d.quantity, d.price, d.mark]), [['3-bedroom home to rent', 1, 3770, null], ['Home to rent', 2, 2970, 'bedrooms averaged']]);
+  assert.deepEqual(big.drafts().map((d) => [d.title, d.quantity, d.price, d.mark]), [['3-bedroom home to rent', 1, 3770, null], ['Home to rent', 2, 2970, null]]);
   for (const x of [live, away, big]) assert.equal(x.drafts().reduce((t, d) => t + d.price * d.quantity, 0), x.r.best.total);
 });
 

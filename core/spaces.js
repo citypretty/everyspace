@@ -102,26 +102,34 @@ export function storageRate(sqft, inLa, other = null) {
 }
 const times = (/** @type {any} */ p, /** @type {number} */ n) => (p && n > 0 ? { ...p, monthly: p.monthly * n, ...(p.low ? { low: p.low * n, high: p.high * n } : {}), each: p.monthly, count: n } : null);
 const dollars = (/** @type {number} */ n) => `$${n.toLocaleString('en-US')}`;
+/** What is said of a home priced without any bedroom count for its building. */
+const BEDS_ASSUMED = 'bedrooms assumed \u2014 not on record for this building';
 /**
- * Each home on the lot with its own rent: by its own building's recorded bedrooms, or by the lot's average where the record does not give a
- * home's own count. `name`: "3-bedroom", or the building when the count is not on record. Null when no home has a count of its own.
- * @param {any} at @param {any} rents @param {number} avg the lot's average, as every home was priced before
+ * Each home on the lot with its own rent: by its own count where its building holds one home, by that building's own average where it holds
+ * more, and by ASSUMED_PER_UNIT where the building has no count. Never by another building's bedrooms. `name`: "3-bedroom", or the building
+ * when the count is not that home's own (`beds` null). Null when no building has a bedroom count.
+ * @param {any} at @param {any} rents
  */
-function homesOnRecord(at, rents, avg) {
+function homesOnRecord(at, rents) {
   const homes = recordedHomes(at);
-  if (!homes.some((h) => h.beds !== null)) return null;
+  if (!homes.some((h) => h.record.beds > 0)) return null;
   return homes.map(({ building, beds, record: r }) => {
-    const p = homeRent(rents, beds ?? avg), n = (/** @type {number} */ v, /** @type {string} */ w) => `${v.toLocaleString('en-US')} ${w}${v === 1 ? '' : 's'}`;
+    const average = beds === null && r.beds > 0, assumed = beds === null && !average;
+    const p = homeRent(rents, beds ?? (average ? Math.min(4, Math.round(r.beds / r.units)) : ASSUMED_PER_UNIT)), n = (/** @type {number} */ v, /** @type {string} */ w) => `${v.toLocaleString('en-US')} ${w}${v === 1 ? '' : 's'}`;
     const line = `Assessor record of building ${building}: ${[n(r.units, 'home'), r.beds ? n(r.beds, 'bedroom') : 'no bedroom count', r.sqft ? `${r.sqft.toLocaleString('en-US')} sq ft` : '', r.year ? `built ${r.year}` : ''].filter(Boolean).join(', ')}${beds === null ? `; ${BEDS_NOT_PER_HOME}` : ''}`;
-    return { building, beds, name: beds === null ? `home in building ${building}` : `${beds}-bedroom`, monthly: p?.monthly ?? null, sources: p ? [...p.sources, { text: `${line} (${PARCEL_SERVICE.credit})`, url: PARCEL_SERVICE.url }] : [] };
+    const where = `Building ${building}${r.sqft ? ` \u2014 ${r.sqft.toLocaleString('en-US')} sq ft` : ''}`;
+    return { building, beds, where, name: beds === null ? `home in ${where}` : `${beds}-bedroom`,
+      said: average ? `this building's average (${n(r.beds, 'bedroom')} across ${n(r.units, 'home')} on record)` : assumed ? BEDS_ASSUMED : '',
+      tag: assumed ? BEDS_ASSUMED : average && r.beds % r.units ? 'bedrooms averaged' : null,
+      monthly: p?.monthly ?? null, sources: p ? [...p.sources, { text: `${line} (${PARCEL_SERVICE.credit})`, url: PARCEL_SERVICE.url }] : [] };
   });
 }
 /** The homes of one name together, in the order of the record. @param {any[]} homes @returns {Array<any & {count:number}>} */
 const byName = (homes) => [...new Set(homes.map((h) => h.name))].map((name) => { const same = homes.filter((h) => h.name === name); return { ...same[0], count: same.length }; });
-/** What each home rents for, in words. @param {any[]} homes @param {number} avg */
-const homesText = (homes, avg) => byName(homes).map((h, _, all) => {
+/** What each home rents for, in words. @param {any[]} homes */
+const homesText = (homes) => byName(homes).map((h, _, all) => {
   const $ = h.monthly === null ? '' : ` ${dollars(h.monthly)}${h.count > 1 ? ' each' : ''}`;
-  return h.beds === null ? `${h.count > 1 ? `${h.count} homes` : '1 home'} in building ${h.building}${$} (${BEDS_NOT_PER_HOME}; priced at the lot's average of ${avg})` : `${h.count > 1 && all.length > 1 ? `${h.count} homes, ` : ''}${h.name}${$}`;
+  return h.beds === null ? `${h.count > 1 ? `${h.count} homes` : '1 home'} in ${h.where}${$}, ${h.said}` : `${h.count > 1 && all.length > 1 ? `${h.count} homes, ` : ''}${h.name}${$}`;
 }).join('; ');
 /** The rent of several homes together. @param {any[]} homes */
 function rentOf(homes) {
@@ -221,9 +229,9 @@ function workOut(input) {
     const one = { id: 'one_home', type: 'home', tag: bedNote, label: 'One home', detail: `about ${avg} bedroom${avg === 1 ? '' : 's'}; ${apartments ? `${units} or more` : units} homes on record`, basis: `${apartments ? `${units} or more` : units} homes: ${apartments ? who : String(at.units?.source ?? 'the property record')}. ${ans.bedrooms !== null ? 'You set the bedroom count' : recBeds ? `${recBeds} bedrooms in all: ${bedSource}, averaged over the homes` : `No bedroom count on record: ${ASSUMED_PER_UNIT} each assumed`}`, where: [], uses: [use('lease', 'Monthly rent', homeRent(rents, avg))] };
     return { notice: null, undecided: false, perHome: one.uses[0].monthly, facts: { units, unitsAtLeast: apartments, bedrooms: beds, bedroomsEach: ans.bedrooms ?? avg, bedroomsOnRecord: recBeds !== null, liveHere: false, bedroomsUsed: 0, aduPermit: null, garage: false, driveway: false, pool: false, condo: false, land: false, multi: true, kindKnown: Boolean(rec) }, spaces: [one], best: { ...pickBest([]), unconfirmed: false }, additions: [], withAdditions: bestAdditions([], 0), aduSite: null };
   }
-  // several homes, each with its building's own record: each is priced by its own bedrooms (null: priced by the average, as with no such record).
+  // several homes, each with its building's own record: each is priced by that building's bedrooms, never by the lot's (see homesOnRecord).
   // Which one the host lives in is not known and not asked: the total keeps the one with the highest rent out, and `livesIn` gives the others
-  const perRecord = multi && !second && ans.bedrooms === null ? homesOnRecord(at, rents, avg) : null, keepsHome = perRecord && liveHere ? perRecord.reduce((a, h) => (h.monthly > a.monthly ? h : a)) : null;
+  const perRecord = multi && !second && ans.bedrooms === null ? homesOnRecord(at, rents) : null, keepsHome = perRecord && liveHere ? perRecord.reduce((a, h) => (h.monthly > a.monthly ? h : a)) : null;
   const notPerHome = multi && !perRecord && !second && ans.bedrooms === null ? new Set(recordedHomes(at).map((h) => h.building)).size : 0;
   const allLiving = num(at, 'living_area_sqft'), living = second && allLiving && allLiving > second.sqft && at.living_area_sqft.tag !== 'owner-confirmed' ? allLiving - second.sqft : allLiving, floors = num(at, 'floors') ?? 1;
   const code = String(val(at, 'use_code') ?? '');
@@ -303,9 +311,9 @@ function workOut(input) {
     if (perRecord) {
       const free = perRecord.filter((h) => h !== keepsHome), price = rentOf(free), all = rentOf(perRecord), mixed = byName(perRecord).length > 1;
       const most = keepsHome && all ? all.monthly - Math.min(...perRecord.map((h) => h.monthly)) : null; // living in the one with the lowest rent
-      spaces.push({ id: 'units', type: 'home', tag: perRecord.some((h) => h.beds === null) ? 'bedrooms averaged' : null, label: `${n} home${n === 1 ? '' : 's'} to rent`, detail: `${units} homes on record: ${homesText(perRecord, avg)}${liveHere ? '; you keep one' : ''}`,
-        basis: `${units} homes: ${String(at.units?.source ?? 'the property record')}. Each home priced by the bedrooms on its own building's record${perRecord.some((h) => h.beds === null) ? ', where that record gives them' : ''}`, where: main ? [geo.buildings[lay?.mainIndex ?? 0].polygon] : [],
-        ...(mixed ? { homes: perRecord.map(({ name, beds, monthly, sources }, i) => ({ name, beds, monthly, sources, kept: perRecord[i] === keepsHome })) } : {}),
+      spaces.push({ id: 'units', type: 'home', tag: [...new Set(perRecord.map((h) => h.tag).filter(Boolean))].join(', ') || null, label: `${n} home${n === 1 ? '' : 's'} to rent`, detail: `${units} homes on record: ${homesText(perRecord)}${liveHere ? '; you keep one' : ''}`,
+        basis: `${units} homes: ${String(at.units?.source ?? 'the property record')}. Each home priced by the bedrooms on its own building's record${perRecord.some((h) => h.tag === BEDS_ASSUMED) ? `, ${ASSUMED_PER_UNIT} assumed where that record gives none` : ''}`, where: main ? [geo.buildings[lay?.mainIndex ?? 0].polygon] : [],
+        ...(mixed ? { homes: perRecord.map(({ name, beds, tag, monthly, sources }, i) => ({ name, beds, tag, monthly, sources, kept: perRecord[i] === keepsHome })) } : {}),
         uses: [use('lease', 'Monthly rent', price && all ? { ...price, sources: all.sources } : null, most && price && most > price.monthly ? { most } : {}), na('mid', 'Furnished, 1 to 12 months', null, { why: NO_FURNISHED }), nightly('other')] });
     } else if (n || !second) spaces.push({ id: 'units', type: 'home', tag: bedTag, label: `${n} home${n === 1 ? '' : 's'} to rent`, detail: `${units} homes${unitsAssumed ? '' : ' on record'}, about ${avgBeds} bedroom${avgBeds === 1 ? '' : 's'} each${second ? '; the second home is listed on its own' : ''}${liveHere ? '; you keep one' : ''}${notPerHome ? `; ${notPerHome > 1 ? BEDS_NOT_PER_HOME.replace('this building', 'these buildings') : BEDS_NOT_PER_HOME}` : ''}`, basis: `${unitsAssumed ? 'No count of homes on record: 2 assumed' : `${units} homes: ${String(at.units?.source ?? 'the property record')}`}. ${ans.bedrooms !== null ? 'You set the bedroom count' : recBeds ? `${recBeds} bedrooms in all: ${bedSource}, averaged over the homes` : `No bedroom count on record: ${ASSUMED_PER_UNIT} each assumed`}`, where: main ? [geo.buildings[lay?.mainIndex ?? 0].polygon] : [],
       uses: [use('lease', 'Monthly rent', times(homeRent(rents, avgBeds), n)), na('mid', 'Furnished, 1 to 12 months', null, { why: NO_FURNISHED }), nightly('other')] });
@@ -376,7 +384,7 @@ function workOut(input) {
   function livingIn() {
     const kept = perRecord && chosen.picks.units ? { homes: perRecord, rent: keepsHome?.monthly ?? 0, less: 0 } : null;
     // a second home the owner confirmed: the total has them in the main home, using one bedroom of a house
-    const two = !kept && second && ans.bedrooms === null && !second.bedsSaid && chosen.picks.second_home ? homesOnRecord(at, rents, avg) : null, own = two?.length === 2 && two.every((h) => h.beds !== null) ? two.find((h) => h.beds === beds) : null;
+    const two = !kept && second && ans.bedrooms === null && !second.bedsSaid && chosen.picks.second_home ? homesOnRecord(at, rents) : null, own = two?.length === 2 && two.every((h) => h.beds !== null) ? two.find((h) => h.beds === beds) : null;
     const from = kept ?? (own && two ? { homes: two, rent: own.monthly, less: chosen.picks.rooms?.monthly ?? 0 } : null);
     if (!from || from.homes.some((h) => h.monthly === null)) return [];
     const out = byName(from.homes).map((h) => ({ home: `${h.count > 1 ? 'a' : 'the'} ${h.name}`, total: h.name === own?.name ? chosen.total : chosen.total - from.less + from.rent - h.monthly })).sort((a, b) => a.total - b.total);

@@ -80,7 +80,7 @@ test('a whole house only: no count is assumed for several homes, a unit or land,
 
 test('a ZIP that crosses the county line: the Los Angeles metro table\'s rent is not used for a home on the other side', async () => {
   for (const zip of ['90630', '90623', '90631', '91362', '93063', '91709']) {
-    const metro = await zipRents(zip, { now: NOW, fetch: async () => { throw new Error('not asked'); } }, home({ jurisdiction: place('06037') }));
+    const metro = await zipRents(zip, { now: NOW, fetch: async () => { throw new Error('not asked'); } });
     assert.ok(metro.ok, zip);
     const oc = home({ jurisdiction: place('06059'), address: A(`1 Example St, Example City, CA ${zip}`), bedrooms: A(3) }), s = spaces({ rents: metro });
     assert.equal(price(oc, s), null, zip);

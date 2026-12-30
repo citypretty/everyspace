@@ -26,3 +26,13 @@ export function verifiedCountyFips(profile) {
 
 /** Is this profile a parcel verified to be in Los Angeles County (county FIPS 06037)? @param {any} profile */
 export const inLaCountyParcel = (profile) => verifiedCountyFips(profile) === LA_COUNTY_FIPS;
+
+/**
+ * Does the lookup say this home is in a county other than Los Angeles? Asks no parcel: a whole condominium building has no single one. A county
+ * the owner typed, or none at all, is not known and so is not another county. For the ZIP rent table only (core/providers/hud-safmr.js).
+ * @param {any} profile
+ */
+export function knownOutsideLaCounty(profile) {
+  const j = profile?.attributes?.jurisdiction;
+  return has(j) && j.tag !== 'owner-confirmed' && Boolean(j.value.countyFips) && j.value.countyFips !== LA_COUNTY_FIPS;
+}

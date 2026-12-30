@@ -2,7 +2,7 @@
 // set that can run together, and what to add. Not loaded with ?spaces=0. Answers live in memory and are dropped with the address.
 import { buildSpaces, propertyKey, ANSWERS, NO_PRICE, MAX_HOMES, notIncluded } from '../core/spaces.js';
 import { encodePicks } from '../core/space-drafts.js';
-import { inLaCountyParcel } from '../core/price-coverage.js';
+import { knownOutsideLaCounty } from '../core/price-coverage.js';
 import { zipRents } from '../core/providers/hud-safmr.js';
 import { laCityFacts } from '../core/providers/la-city-property.js';
 import { frameFor, frameProject, NAIP_BACKDROP } from './lot-map.js';
@@ -56,11 +56,11 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     key = next;
     if (!key) return;
     const deps = { fetch: f, now: new Date().toISOString(), timeoutMs: 8000 };
-    const inLa = inLaCountyParcel(profile); // the same ZIP has another rent on the other side of the county line
-    if (zip && ((rents?.zip !== zip && rents?.asking !== zip) || rents.inLa !== inLa)) {
+    const away = knownOutsideLaCounty(profile); // the same ZIP has another rent on the other side of the county line
+    if (zip && ((rents?.zip !== zip && rents?.asking !== zip) || rents.away !== away)) {
       told = ''; // what was drawn from the rents before is gone: the next ones are news, even for the same ZIP
-      const mine = rents = { ok: false, asking: zip, inLa, pending: true };
-      const done = (r) => { if (rents === mine) { rents = r?.ok ? { ...r, inLa } : { ok: false, asking: zip, inLa, failed: r?.code !== 'other_area' }; paint(true); } };
+      const mine = rents = { ok: false, asking: zip, away, pending: true };
+      const done = (r) => { if (rents === mine) { rents = r?.ok ? { ...r, away } : { ok: false, asking: zip, away, failed: r?.code !== 'other_area' }; paint(true); } };
       zipRents(zip, deps, profile).then(done, () => done(null));
     }
     if (at.jurisdiction?.value?.city === 'Los Angeles' && at.jurisdiction.value.countyFips === '06037' && !declaredAsked) {

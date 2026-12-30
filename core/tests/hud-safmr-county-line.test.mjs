@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HUD_SAFMR_LA } from '../data/hud-safmr-la.js';
 import { leasePrice } from '../lease-prices.js';
+import { createProfile } from '../profile.js';
 import { zipRents } from '../providers/hud-safmr.js';
 import { draftsFrom } from '../space-drafts.js';
 import { buildSpaces } from '../spaces.js';
@@ -56,15 +57,26 @@ test('the same ZIP in Los Angeles County: the metro table, nothing asked of HUD,
   assert.equal(rents.byBeds[3], 4210);
 });
 
-test('all 474 ZIPs of the table: used for a parcel verified to be in Los Angeles County, and for no other place', async () => {
+test('all 474 ZIPs of the table: used in Los Angeles County with or without a parcel and where the county is not known, and refused for another county', async () => {
   const zips = Object.keys(HUD_SAFMR_LA.rows), off = { ...layer({}), fetch: async () => { throw new Error('not asked'); } }, gone = { value: null, tag: 'unavailable' };
   assert.equal(zips.length, 474);
   for (const zip of zips) {
     assert.deepEqual((await zipRents(zip, off, home(LA, zip))).byBeds, HUD_SAFMR_LA.rows[zip].split(' ').map(Number), zip);
     assert.equal((await zipRents(zip, off, home(ORANGE, zip))).ok, false, zip);
   }
-  for (const [why, p] of Object.entries({ 'no profile': undefined, 'no parcel': home(LA, '90630', { parcel_id: gone }), 'no county': home(LA, '90630', { jurisdiction: gone }), 'a county the owner typed': home(LA, '90630', { jurisdiction: A({ countyFips: LA }, 'owner-confirmed') }) }))
-    assert.equal((await zipRents('90630', off, p)).code, 'other_area', why);
+  const want = HUD_SAFMR_LA.rows['90630'].split(' ').map(Number);
+  for (const [why, p] of Object.entries({ 'no profile': undefined, 'empty profile': createProfile(), 'no parcel': home(LA, '90630', { parcel_id: gone }), 'no county': home(LA, '90630', { jurisdiction: gone }), 'a county the owner typed': home(LA, '90630', { jurisdiction: A({ countyFips: ORANGE }, 'owner-confirmed') }) }))
+    assert.deepEqual((await zipRents('90630', off, p)).byBeds, want, why);
+  assert.equal((await zipRents('90630', off, home(ORANGE, '90630', { parcel_id: gone }))).code, 'other_area');
+});
+
+test('a Los Angeles home with no parcel on file: a whole condominium building, and details added by hand, keep their rent', async () => {
+  const off = { ...layer({}), fetch: async () => { throw new Error('not asked'); } }, gone = { value: null, tag: 'unavailable' };
+  const condo = home(LA, '90012', { parcel_id: gone, units: A(12), property_type: A('multi_family'), bedrooms: A(24) });
+  const lease = async (profile, id) => buildSpaces({ profile, geometry: profile.geometry ?? null, rents: await zipRents('90012', off, profile), zip: '90012', answers: { isHome: true, liveHere: false } })
+    .spaces.find((s) => s.id === id).uses.find((u) => u.id === 'lease').monthly;
+  assert.equal(await lease(condo, 'one_home'), 3150);
+  assert.equal(await lease(createProfile(), 'home'), 4000);
 });
 
 test('any other ZIP: HUD\'s own layer as before; two rents for one ZIP are none, since the answer does not say which area each is for', async () => {
@@ -74,6 +86,7 @@ test('any other ZIP: HUD\'s own layer as before; two rents for one ZIP are none,
     assert.equal(asked.length, 1);
   }
   assert.equal((await zipRents('92701', layer(attributes(HUD, [2000, 2100, 2500, 3300, 4000])), home(ORANGE, '92701'))).code, 'other_area');
+  assert.deepEqual((await zipRents('92701', layer(attributes(HUD, HUD)), home(ORANGE, '92701'))).byBeds, HUD, 'two identical rows are one answer');
   assert.equal((await zipRents('92701', layer({ features: [] }), home(ORANGE, '92701'))).code, 'no_match');
 });
 

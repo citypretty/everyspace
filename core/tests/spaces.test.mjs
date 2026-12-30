@@ -465,7 +465,7 @@ test('nothing on file: no invented numbers', () => {
 const reply = (json, status = 200) => ({ ok: status < 400, status, json: async () => json, text: async () => JSON.stringify(json) });
 test('HUD rent by ZIP: kept table for Los Angeles, HUD layer elsewhere, nothing on failure', async () => {
   let asked = 0;
-  const la = await zipRents('90012', { fetch: async () => { asked++; return reply({}); } }, { attributes: { jurisdiction: { value: { countyFips: '06037' }, tag: 'measured' }, parcel_id: { value: 'X-1', tag: 'measured' } } });
+  const la = await zipRents('90012', { fetch: async () => { asked++; return reply({}); } });
   assert.deepEqual([la.byBeds[1], asked], [2550, 0]);
   const oc = await zipRents('92701', { now: '2026-12-26T00:00:00Z', fetch: async (u) => { assert.match(u, /ID%3D%2792701%27/); return reply({ features: [{ attributes: { ID: '92701', SAFMR_0BR: 2350, SAFMR_1BR: 2410, SAFMR_2BR: 2840, SAFMR_3BR: 3860, SAFMR_4BR: 4600 } }] }); } });
   assert.deepEqual(oc.byBeds, [2350, 2410, 2840, 3860, 4600]);

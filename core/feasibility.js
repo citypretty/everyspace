@@ -307,8 +307,9 @@ export function assessOptions(c, profile, { assumptions = {}, demand = {}, held 
       // a source that publishes no spread has no range (never made up)
       const base = { kind: sourced.kind ?? 'listed', sourceUrl: sourced.sourceUrl ?? 'https://insideairbnb.com/get-the-data/', source: sourced.priceCents.source, priceCents: sourced.priceCents.value,
         adjustments: sourced.adjustments, caveats: sourced.caveats, ...(sourced.rangeLabel ? { rangeLabel: sourced.rangeLabel } : {}),
-        // 'neighbourhood' or 'area' (an area-wide listing cell): the page says when an area-wide price carries most of a figure
-        ...(sourced.level ? { level: sourced.level } : {}) };
+        // 'neighbourhood' or 'area' (an area-wide LISTING cell, never another source): the page says when an area-wide listing price
+        // carries most of a figure
+        ...(sourced.level && !sourced.kind ? { level: sourced.level } : {}) };
       // price uncertainty is shown at the BASELINE volume, scaled by price alone: the scenario price and volume multipliers are not applied
       // on top (review #14). grossAtPrice is the gross at exactly the source's figure.
       const atPrice = sc?.baseline?.grossCentsPerYear ?? null;

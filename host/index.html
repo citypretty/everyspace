@@ -2096,7 +2096,7 @@ async function withDrafts(pending, address, res, residence) {
     const [R, C] = await Promise.all([import('../core/providers/hud-safmr.js'), import('../core/providers/la-city-property.js')]);
     const picks = D.readPicks(pending.picks); if (!picks) return res;
     const at = res.profile.attributes ?? {}, deps = { fetch: (u, i) => fetch(u, i), now: new Date().toISOString(), timeoutMs: 8000 };
-    const [rents, city] = await Promise.all([R.zipRents(res.parts?.zip ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(res.address ?? address)?.[1] ?? '', deps).catch(() => null),
+    const [rents, city] = await Promise.all([R.zipRents(res.parts?.zip ?? /\b(\d{5})(?:-\d{4})?\s*$/.exec(res.address ?? address)?.[1] ?? '', deps, res.profile).catch(() => null),
       parcel && at.jurisdiction?.value?.city === 'Los Angeles' ? C.laCityFacts({ apn: String(parcel) }, deps).catch(() => ({ permitsFailed: true })) : null]);
     const list = (liveHere) => { const p = { profile: res.profile, rents, city, picks, liveHere }, drafts = D.draftsFrom(p); return { drafts, why: drafts.length ? '' : D.whyNone(p) }; };
     const said = (v) => (v === 'yes' ? true : v === 'no' ? false : null);

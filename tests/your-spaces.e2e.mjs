@@ -371,18 +371,24 @@ await scenario('outside Los Angeles County the earnings view is drawn again only
 }, undefined, { change: OUTSIDE_HOUSE, hud: () => (letIn ? HUD_RENTS : new Promise((r) => { letIn = () => r(HUD_RENTS); })) });
 await scenario('a ZIP of the Los Angeles metro table that crosses the county line: nothing beside the lease of a home in Orange County', async (page) => {
   await page.addInitScript((a) => { window.__address = a; window.__zip = a.slice(-5); window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; }, `${FX.house.address} 90630`);
-  await open(page, FX.house.address); await ready(page);
+  await open(page, FX.house.address); await page.waitForFunction(() => document.getElementById('ys-total') && !/Looking up rents/.test(document.getElementById('ys-total').textContent));
+  for (const [id, use] of [['rooms', 'monthly room rent'], ['home', 'monthly rent']]) {
+    assert.doesNotMatch(await text(page, `[data-space="${id}"] .ys-money`), /\$/, id);
+    assert.ok((await text(page, `[data-space="${id}"]`)).includes(`Price not available yet: ${use}`), id);
+  }
+  const card = await page.locator('#your-spaces').textContent();
+  assert.doesNotMatch(card, /Small Area Fair Market|4,210|2,806|did not load/);
   await page.click('#next-earn'); await page.waitForSelector('[data-feas-row="entire_home--lease"]', { state: 'attached' });
   assert.doesNotMatch(await page.locator('[data-feas-row="entire_home--lease"]').textContent(), /Benchmark/);
   assert.equal(await page.evaluate(() => window.__told), 0);
 }, undefined, { change: OUTSIDE_HOUSE });
 await scenario('"It is not a home" clears the spaces and the picks, and holds when the same address is looked up again and its parcel comes late', async (page) => {
-  await page.addInitScript(() => { window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });
+  await page.addInitScript(() => { window.__zip = '92701'; window.__mapHouse = { kind: 'house', value: 'house', source: 'OpenStreetMap building tag via Overture Maps' }; });
   // the app fills the Host Console link in at the press: a link of that name, pressed, shows what it would carry
   const carried = () => page.evaluate(() => { const a = Object.assign(document.createElement('a'), { id: 'add-to-host' }); a.setAttribute('href', '#add=1'); document.body.append(a); a.dispatchEvent(new Event('pointerdown', { bubbles: true })); const t = new URLSearchParams(a.getAttribute('href').slice(1)).get('picks'); a.remove(); return t && JSON.parse(t); });
   const saidNo = async () => { assert.match(await page.locator('#ys-notice').textContent(), /You said this is not a home/); assert.equal(await page.locator('[data-space], [data-add], #ys-total').count(), 0); };
   await open(page, FX.house.address);
-  await page.waitForSelector('[data-space="rooms"]');
+  await page.waitForFunction(() => /\$/.test(document.querySelector('[data-space="rooms"] .ys-money')?.textContent ?? ''));
   const before = await carried();
   assert.ok(before.picks.rooms); assert.equal(before.said.isHome, true, 'the map\'s yes goes along as a tapped one');
   await page.click('#ys-taken-change'); await page.click('#ys-not-home'); await saidNo();
@@ -393,7 +399,7 @@ await scenario('"It is not a home" clears the spaces and the picks, and holds wh
   };
   await again(gone); await saidNo();
   await again(FX.house.attributes.parcel_id); await saidNo();
-}, undefined, { change: OUTSIDE });
+}, undefined, { change: OUTSIDE, hud: async () => HUD_RENTS });
 await scenario('outside Los Angeles County with no class on the map the page asks as before', async (page) => {
   await open(page, FX.house.address);
   await stillNotAHome(page);

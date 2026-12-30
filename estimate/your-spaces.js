@@ -44,9 +44,9 @@ export function labelPoint(ring) {
 /** @param {{mount:HTMLElement, getProfile:()=>any, getZip:()=>string|null, getAddress:()=>string, fetch:any, isLoading?:()=>boolean, isPoolPending?:()=>boolean, onRentFacts?:()=>void}} o onRentFacts: rents a lease can stand beside came, or the owner changed the bedroom count they are read for; isLoading: the property record is still arriving; isPoolPending: a pool source has yet to answer */
 export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f, isLoading = () => false, isPoolPending = () => false, onRentFacts = () => {}, wholeLotNote = (homes, keepsOne) => null }) {
   const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = new URL('./your-spaces.css', import.meta.url).href; document.head.append(css);
-  let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null, askHome = false, declared = null, declaredAsked = false, told = ''; // told: the rents and count last told of; declared: the table of declared ADU costs; askHome: the owner tapped "change" on what the map says
+  let key = null, answers = { ...ANSWERS, use: {} }, rents = null, city = null, cityKey = '', sig = '', open = new Set(), last = null, askHome = false, told = ''; // told: the rents and count last told of; askHome: the owner tapped "change" on what the map says
 
-  function forget() { key = null; answers = { ...ANSWERS, use: {} }; rents = null; city = null; cityKey = ''; open = new Set(); askHome = false; declaredAsked = Boolean(declared); }
+  function forget() { key = null; answers = { ...ANSWERS, use: {} }; rents = null; city = null; cityKey = ''; open = new Set(); askHome = false; }
   // a rent lookup that fails or cannot start ends as "no price", never as a wait without end
   const waiting = () => Boolean(rents?.pending);
   function load(profile) {
@@ -62,10 +62,6 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       const mine = rents = { ok: false, asking: zip, away, pending: true };
       const done = (r) => { if (rents === mine) { rents = r?.ok ? { ...r, away } : { ok: false, asking: zip, away, failed: r?.code !== 'other_area' }; paint(true); } };
       zipRents(zip, deps, profile).then(done, () => done(null));
-    }
-    if (at.jurisdiction?.value?.city === 'Los Angeles' && at.jurisdiction.value.countyFips === '06037' && !declaredAsked) {
-      declaredAsked = true; // if it does not come the line is left out, and it is asked for again with the next address
-      f(new URL('../core/data/adu-declared-costs.json', import.meta.url).href).then((r) => (r.ok ? r.json() : null)).then((t) => { if (t) { declared = t; paint(true); } }).catch(() => {});
     }
     if (parcel && at.jurisdiction?.value?.city === 'Los Angeles' && cityKey !== parcel) {
       cityKey = parcel;
@@ -114,11 +110,11 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
   const gain = (a) => (a.low && a.high > a.low ? `+${usd(a.low)} to ${usd(a.high)}` : `+${usd(a.addedMonthly)}`);
   function addHtml(a, r) {
     const rival = r.additions.find((x) => x.id === r.withAdditions.against[a.id]);
-    const why = r.withAdditions.ids.includes(a.id) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not known';
+    const why = r.withAdditions.ids.includes(a.id) ? 'In the total with additions' : !(a.addedMonthly > 0) ? '' : rival ? `Not in the total: not counted together with "${rival.label}"` : a.cost ? '' : 'Not in the total: cost not on file';
     return `<article class="ys-card" data-add="${esc(a.id)}"><div class="ys-row"><h4>${esc(a.label)}</h4>${a.addedMonthly > 0 ? `<span class="ys-money">${tagHtml(a.tag)}${dateTag(a)} ${gain(a)}<span class="small muted"> /month</span></span>` : a.addedMonthly === 0 ? '<span class="ys-money is-none">No added income</span>' : `<span class="ys-money is-none">${a.bench ? 'Not in the total' : NO_PRICE}</span>`}</div>
       <p class="small muted">${esc(a.detail)}</p>
-      <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}` : 'Cost not known'}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}</p>
-      ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.declared ? `<p class="small muted" data-declared>${esc(a.declared)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
+      <p class="small" style="margin-top:8px">${a.cost ? `Cost ${a.cost.low === a.cost.high ? `about ${kUsd(a.cost.low)}` : `${kUsd(a.cost.low)} to ${kUsd(a.cost.high)}`}${a.cost.year ? ` (${a.cost.year} dollars)` : ''}${a.payback ? `. Pays back in ${years(a.payback)}` : ''}${a.cost.short ? `, ${esc(a.cost.short)}` : ''}` : 'Cost not on file'}</p>
+      ${a.cost?.note ? `<p class="tiny muted">Cost: ${esc(a.cost.note)}</p>` : ''}${a.allowed === 'check' ? '<p class="small muted">Check with the city first</p>' : ''}${why ? `<p class="small muted">${esc(why)}</p>` : ''}
       ${a.bench ? `<ul class="ys-other">${benchHtml(a, { id: a.id, label: a.benchLabel, bench: a.bench })}</ul>${a.unpriced ? `<p class="small muted">${esc(NO_PRICE)}: ${esc(a.unpriced)}</p>` : ''}` : ''}
       ${sourceHtml(`a-${a.id}`, [...a.sources, ...(a.cost?.sources ?? [])])}</article>`;
   }
@@ -197,7 +193,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (profile) load(profile);
     tell();
     if (!profile || !key) { mount.hidden = true; mount.innerHTML = ''; sig = ''; last = null; return; } // no address, no answer to keep
-    const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers, zip: getZip(), declared, askHome: askHome || isLoading() }); // the map answers only once the record had its say
+    const r = buildSpaces({ profile, geometry: profile.geometry ?? null, rents, city, answers, askHome: askHome || isLoading() }); // the map answers only once the record had its say
     const early = r.undecided && isLoading(); // the record that says what this is has not arrived yet
     const lot = wholeLotNote(r.facts.units, r.facts.liveHere && r.facts.multi); // liveHere: the best mix leaves out the home the owner keeps
     const now = JSON.stringify([key, r, early, isPoolPending(), lot, [...open]]);
@@ -232,7 +228,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
       <div class="ys-cols">${mapHtml(profile, r)}<div><ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul>${more}</div></div>
       ${F.aduPending !== null ? `<p class="small" id="ys-adu-pending" style="margin-top:10px">ADU permit issued, not recorded as finished${F.aduPending ? ` (${esc(F.aduPending)})` : ''}. Not in the total.</p>` : ''}
       ${F.permitsFailed ? '<p class="small muted" id="ys-permits" style="margin-top:10px">Could not check permits. <button type="button" class="ys-chip" id="ys-permits-retry" data-ys="permits:1">Try again</button></p>' : ''}
-      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}.</p>${leftOut(r, 'ys-with-left-out')}` : ''}
+      ${r.additions.length ? `<div class="ys-add"><h2 id="ys-add-title">Add to earn more</h2>${W.added > 0 ? `<p style="margin-top:6px">Up to <strong id="ys-with">${usd(W.total)} a month</strong> with ${W.ids.length === 1 ? 'one addition' : `${W.ids.length} additions that fit together`}, for ${W.costLow === W.costHigh ? `about ${kUsd(W.costLow)}` : `${kUsd(W.costLow)} to ${kUsd(W.costHigh)}`}${W.costShort ? `, ${esc(W.costShort)}` : ''}.</p>${leftOut(r, 'ys-with-left-out')}` : ''}
         <p class="small muted" id="ys-add-note">Each amount is based on published prices for that kind of space, not a promise of what yours will earn. Payback is before empty months, upkeep, tax and loan interest.</p><div class="ys-grid">${r.additions.map((a) => addHtml(a, r)).join('')}</div></div>` : ''}</section>`;
     placePhoto(profile);
     mount.hidden = false;

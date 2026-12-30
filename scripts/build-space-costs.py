@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Declared values on City of Los Angeles building permits (data.lacity.org pi9x-tg5x, CC BY 4.0) behind ADD_COSTS in core/data/space-prices.js.
-Prints counts and quartiles; copy them by hand. One request at a time, over a second apart (the site asks for a one-second crawl delay)."""
+"""Declared values on City of Los Angeles building permits (data.lacity.org pi9x-tg5x, CC BY 4.0) Not used by the site: a declared value is not a building cost.
+Prints counts and quartiles. One request at a time, over a second apart (the site asks for a one-second crawl delay)."""
 import json,subprocess,time,re,statistics as st
 def q(w,sel="permit_nbr,permit_type,square_footage,valuation,work_desc,adu_changed,junior_adu,issue_date",lim=20000):
     out=subprocess.run(["curl","-s","-m","90","-G","https://data.lacity.org/resource/pi9x-tg5x.json","--data-urlencode","$select="+sel,"--data-urlencode","$where="+w,"--data-urlencode",f"$limit={lim}"],capture_output=True,text=True).stdout;time.sleep(1.2)

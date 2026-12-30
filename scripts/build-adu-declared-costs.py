@@ -143,7 +143,7 @@ def main():
     with open(args.out, "w") as f: f.write("{\n" + ",\n".join(lines) + "\n}\n")
     print(json.dumps(steps), "\ncity", city, "\ncells published", {k: sum(k in c for c in cells.values()) for k in RULES}, "thin cells", thin, "zips", len(cells))
     recent = d[d.kind.eq("junior") & (d.issue_date >= "2024-12-01")].value
-    print("junior units alone since 1 December 2024 (ADD_COSTS.jadu keeps the broader figure):", len(recent), "permits, median", recent.median())
+    print("junior units alone since 1 December 2024:", len(recent), "permits, median", recent.median())
     print("thin by kind", {k: int((d[d.kind == k].groupby("zip").size() < MIN).sum()) for k in RULES})
 
 

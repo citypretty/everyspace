@@ -8,7 +8,6 @@ import { possibleSecondDwelling, SECOND_DWELLING_IS } from './identity-profile.j
 import { ASSUMED_BEDROOMS, houseBedrooms } from './house-bedrooms.js';
 import { lotLayout, CAR_LENGTH_M, MAX_ADU_SQFT } from './space-layout.js';
 import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING } from './data/space-prices.js';
-import { declaredCost } from './adu-declared-costs.js';
 import { PUBLIC_STORAGE_LA_2025, storageMarketOf } from './commercial-prices.js';
 
 const HOMES = ['single_family', 'multi_family', 'condo'];
@@ -127,9 +126,8 @@ export function alleyBehind(geo) {
 }
 
 /**
- * @param {{profile:any, geometry:any, rents:any, city?:any, answers?:any, askHome?:boolean, zip?:string|null, declared?:any}} input
+ * @param {{profile:any, geometry:any, rents:any, city?:any, answers?:any, askHome?:boolean}} input
  *   profile: attribute map of core/profile.js; geometry: the lookup's outlines; rents: zipRents(); city: laCityFacts() or null ({permitsFailed:true} = they could not be read)
- *   zip, declared: the address's ZIP code and the table core/data/adu-declared-costs.json, for what ADUs were declared to cost in the City of Los Angeles; without the table there is no such line
  *   askHome: ask "is it a home?" even when the map says house. The result's `takenAs` is there only when the map answered it
  */
 export function buildSpaces(input) {
@@ -333,7 +331,7 @@ function workOut(input) {
   // and no other counted space beyond the home and its rooms. A kind of space added later blocks it too, until it is listed here.
   const garageOnFile = Boolean(garage || (city?.garagePermit && ans.garage !== false)), driveOnFile = spots > 0 || Boolean(dwPoly && ans.driveway !== false);
   const taken = multi || garageOnFile || driveOnFile || hasAdu || spaces.some((s) => !['home', 'rooms', 'attic', 'yard', 'pool'].includes(s.id));
-  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', zip: input.zip ?? null, declared: input.declared ?? null, bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa, market), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
+  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', fips: jur.countyFips ?? null, bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa, market), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
     facts: { permitsFailed: Boolean(city?.permitsFailed), units: onLot, bedrooms: beds, bedroomsEach: ans.bedrooms ?? (multi && liveHere ? second?.beds : null) ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: poolNote === NOT_CHECKED || poolNote === NO_POOL_PERMIT, poolNote: poolNote === NOT_CHECKED ? 'Could not check the map for a pool' : poolNote === NO_POOL_PERMIT ? poolNote : null, poolAsk: Object.values(POOL_ASKS).includes(poolNote) ? poolNote : null, condo, land, multi },
@@ -390,16 +388,19 @@ function addOptions(c) {
   /** @type {any[]} */ const out = [];
   /** group: only one of a group is ever counted. bench: a published figure that is not this income, shown under benchLabel and never added up. @param {any} o */
   const add = (o) => {
-    const cost = o.cost, a = o.monthly, declared = c.inCity ? declaredCost(c.declared, o.id, c.zip) : null;
-    out.push({ ...o, ...(declared ? { declared } : {}), addedMonthly: a, payback: a > 0 && cost ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
+    const cost = o.cost, a = o.monthly;
+    out.push({ ...o, addedMonthly: a, payback: a > 0 && cost ? { low: cost.low / a / 12, high: cost.high / a / 12 } : null });
   };
-  // a cost is used only where its source covers the place: city permits in the City of Los Angeles, the owner survey in California
+  // a cost is used only where its source covers the place; short: what the page says right after the figure
   const cost = (/** @type {string} */ k, /** @type {number} */ sqft) => {
     const d = /** @type {any} */ (ADD_COSTS)[k], r = (/** @type {number} */ n) => Math.round(n / 100) * 100;
     if (!d) return null;
     if (d.covers === 'us') return c.inUs ? { low: d.low, high: d.high, note: d.note, sources: d.sources } : null;
-    if (c.inCity) { const x = r(d.low ?? d.lowPerSqft * sqft), y = r(d.high ?? d.highPerSqft * sqft); return { low: Math.min(x, y), high: Math.max(x, y), note: d.note, sources: d.sources }; }
-    if (c.inCa && d.state) return { low: r(d.state.perSqft * sqft), high: r(d.state.perSqft * sqft), note: d.state.note, sources: d.state.sources };
+    if (c.inCa && d.counties.includes(c.fips)) {
+      const by = d.fixed ? 1 : sqft / d.sqft;
+      return { low: r(d.low * by), high: r(d.high * by), note: `${d.note}${by === 1 ? '' : `. Scaled here to ${sqft} sq ft${by < 1 ? '; a smaller one can cost more per sq ft' : ''}`}`, short: d.short, sources: d.sources };
+    }
+    if (c.inCa && d.state) return { low: r(d.state.perSqft * sqft), high: r(d.state.perSqft * sqft), year: d.state.year, note: d.state.note, short: d.state.short, sources: d.state.sources };
     return null;
   };
   const law = c.inCa ? [ADU_LAW] : [];
@@ -431,7 +432,7 @@ function addOptions(c) {
     const near = c.park ? `. The nearest public garage${c.park.used > 1 ? 's charge' : ' charges'} ${c.park.low === c.park.high ? $(c.park.low) : `${$(c.park.low)} to ${$(c.park.high)}`} a month per car (${c.park.from}; nearest ${c.park.nearestKm.toFixed(1)} km away). What a home space earns is not known` : '';
     add({ id: 'parking', tag: 'inferred', group: 'backyard', label: cars > 1 ? `${cars} parking spaces` : 'Parking space', detail: `${from === 'alley' ? `Room for ${cars} car${cars > 1 ? 's' : ''} off the alley, if none park there today` : 'Room for 1 car beside the house, if none parks there today. May need a curb cut'}${pool}${near}`, allowed: 'check', where: polygon, sqft: null, monthly: p?.monthly ?? null, low: p?.low ?? null, high: p?.high ?? null, unconfirmed: Boolean(p?.unconfirmed), cost: null, sources: p?.sources ?? [] });
   }
-  if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'Cost is for the fence only', allowed: 'check', where: null, sqft: null, monthly: null, benchLabel: 'Boat storage', bench: c.inLa ? BENCHMARKS.boatStorage : null, unpriced: 'RV storage', cost: cost('rv_pad', 0), sources: [] });
+  if (c.yard >= 500 && c.driveSpots >= 2) add({ id: 'rv_pad', group: 'backyard', label: 'Fenced RV or boat pad', detail: 'A fenced space for one RV or boat', allowed: 'check', where: null, sqft: null, monthly: null, benchLabel: 'Boat storage', bench: c.inLa ? BENCHMARKS.boatStorage : null, unpriced: 'RV storage', cost: cost('rv_pad', 0), sources: [] });
   if (c.spots > 0) add({ id: 'ev', group: 'driveway', label: 'Driveway EV charger', detail: 'Before labor and permits', allowed: 'yes', where: null, sqft: null, monthly: null, benchLabel: 'Public charging', bench: c.inLa ? BENCHMARKS.evCharging : null, cost: cost('ev_charger', 0), sources: [] });
   const rank = (/** @type {any} */ a) => (a.payback ? a.payback.high : a.monthly > 0 ? 500 : 1000);
   return out.sort((a, b) => rank(a) - rank(b));
@@ -447,5 +448,5 @@ export function bestAdditions(adds, now) {
   const picks = Object.values(by);
   /** @type {Record<string, string>} */ const against = {};
   for (const a of adds) { const won = a.group === 'inside' && noInside ? by.backyard : by[a.group]; if (a.addedMonthly > 0 && won && won.id !== a.id) against[a.id] = won.id; }
-  return { ids: picks.map((p) => p.id), against, added: picks.reduce((t, p) => t + p.addedMonthly, 0), total: now + picks.reduce((t, p) => t + p.addedMonthly, 0), costLow: picks.reduce((t, p) => t + p.cost.low, 0), costHigh: picks.reduce((t, p) => t + p.cost.high, 0) };
+  return { ids: picks.map((p) => p.id), against, added: picks.reduce((t, p) => t + p.addedMonthly, 0), total: now + picks.reduce((t, p) => t + p.addedMonthly, 0), costLow: picks.reduce((t, p) => t + p.cost.low, 0), costHigh: picks.reduce((t, p) => t + p.cost.high, 0), costShort: [...new Set(picks.map((p) => p.cost.short).filter(Boolean))].join('; ') };
 }

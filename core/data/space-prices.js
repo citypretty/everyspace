@@ -65,22 +65,26 @@ export const RENT_RULES = Object.freeze({
   over4: { text: 'HUD adds 15% of the four-bedroom rent for each bedroom above four', factor: 0.15, url: 'https://www.law.cornell.edu/cfr/text/24/888.113' },
 });
 
-const PERMITS = { publisher: 'City of Los Angeles building permits (LADBS), CC BY 4.0: permit-declared values (often lower than real cost)', url: 'https://data.lacity.org/d/pi9x-tg5x' };
 const SURVEY = { publisher: 'UC Berkeley ADU owner survey, April 2021 ($250 per sq ft, statewide median)', url: 'https://ternercenter.berkeley.edu/blog/cci-adu-survey' };
-const DECLARED = 'permit-declared values (often lower than real cost)';
-const STATE = { perSqft: 250, note: 'California owner survey, 2021', sources: [SURVEY] };
-/** What additions cost. Permit figures are for the City of Los Angeles only; `state` is what may be used in the rest of California.  Permit figures: values declared on one- and two-family permits issued 1 Dec 2024 to 26 Dec 2026 (scripts/build-space-costs.py). */
+const ADVISOR = { publisher: 'Build Advisor CA, California Remodel Cost Index 2026, 12 November 2026, read 19 December 2026. Not a licensed contractor; the figures come from its own calculator', url: 'https://buildadvisorca.com/california-remodel-cost-index/' };
+const CC_BY = { publisher: 'Build Advisor CA shares its figures under CC BY 4.0', url: 'https://creativecommons.org/licenses/by/4.0/' };
+/** Where Build Advisor's prices are for: Los Angeles and Ventura counties. */
+const ADVISOR_COUNTIES = Object.freeze(['06037', '06111']);
+// what: the published row, in words. City Pretty shows the same rows (its app/data/build_costs_la.json), so the two sites agree.
+const advisor = (/** @type {number} */ low, /** @type {number} */ high, /** @type {number} */ sqft, /** @type {string} */ what) => ({ counties: ADVISOR_COUNTIES, low, high, sqft, sources: [ADVISOR, CC_BY],
+  note: `Build Advisor CA estimate, November 2026, not a quote: $${low.toLocaleString('en-US')} to $${high.toLocaleString('en-US')} for ${sqft} sq ft, ${what}`, short: 'before design, permits, city fees and contingency' });
+/** The rest of California: one rate, in 2021 dollars. */
+const STATE = { perSqft: 250, year: 2021, note: 'California owner survey, April 2021: a median of $250 per sq ft, in 2021 dollars', short: 'at 2021 survey cost; costs have risen since', sources: [SURVEY] };
+/**
+ * What additions cost to build, from published building costs only. A value declared on a building permit is never a cost here: it is usually far
+ * below what the job costs. An addition with no row (a bedroom, a shed, an RV pad, a parking space) has no cost on file, so the page shows no payback.
+ * low, high: dollars for `sqft`, scaled to the size at hand unless `fixed`; counties: where they are for; state: what is used in the rest of California.
+ */
 export const ADD_COSTS = Object.freeze({
-  // low = median declared permit value; high = the owner survey's $250 per sq ft (declared values leave out design, fees and some finishes)
-  adu: { lowPerSqft: 126, highPerSqft: 250, permits: 2505, state: STATE, note: `low end: ${DECLARED}`, sources: [PERMITS, SURVEY] },
-  garage_conversion: { low: 40000, highPerSqft: 250, permits: 2110, state: STATE, note: `low end: ${DECLARED}`, sources: [PERMITS, SURVEY] },
-  // the junior low end is every permit the City counts as a junior unit, new houses, additions and garages among them; the median of junior units alone ($20,000, scripts/build-adu-declared-costs.py) is not used, so payback does not look faster
-  jadu: { low: 40000, highPerSqft: 250, permits: 1391, note: 'low end: an earlier, broader permit-declared figure, kept because declared values for junior ADUs alone usually understate the final cost', sources: [PERMITS, SURVEY] },
-  bedroom: { lowPerSqft: 177, highPerSqft: 300, permits: 179, note: DECLARED, sources: [PERMITS] }, // median and upper quartile
-  rv_pad: { low: 5000, high: 10600, permits: 552, note: DECLARED, sources: [PERMITS] }, // fence and wall permits, middle half; paving not included
+  adu: { ...advisor(269000, 403500, 800, 'lowest to highest of three finish levels'), state: STATE },
+  garage_conversion: { ...advisor(140000, 197500, 400, 'mid-range finishes, attached or detached garage'), state: STATE },
+  jadu: { ...advisor(84500, 106500, 400, 'mid-range finishes'), fixed: true }, // its size is not known here, so the published unit is shown as it is
   ev_charger: { covers: 'us', note: 'national figure', low: 1680, high: 1990, sources: [{ publisher: 'US Department of Energy, Alternative Fuels Data Center (charger $380 to $690, installation about $1,300, before labor and permits)', url: 'https://afdc.energy.gov/fuels/electricity_infrastructure_development.html' }] },
-  // middle half of the declared value per sq ft of 26 permitted sheds of 120 to 352 sq ft
-  shed: { lowPerSqft: 48, highPerSqft: 82, permits: 26, note: DECLARED, sources: [PERMITS] },
 });
 
 export const ADU_LAW = Object.freeze({ text: 'California law: a city must allow a detached unit of up to 800 sq ft with 4 ft side and rear setbacks, a garage conversion, and a junior unit of up to 500 sq ft on a lot with a house', url: 'https://www.hcd.ca.gov/sites/default/files/docs/policy-and-research/adu-handbook-update.pdf' });

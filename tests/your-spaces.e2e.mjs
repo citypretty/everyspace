@@ -70,12 +70,11 @@ await scenario('address in, answer out: spaces, total, map and additions', async
   assert.match(await text(page, '[data-space="rooms"] [data-bench="nightly"]'), /\$349 a night.*average.*home you live in.*up to 120 nights a year, or more with an Extended.*Not in the total/);
   assert.match(await text(page, '[data-space="rooms"] [data-bench="office"]'), /\$300 to \$440 a month per 100 sq ft/);
   assert.match(await text(page, '[data-space="home"]'), /Price not available yet: furnished, 1 to 12 months \(no current public record of furnished rents was found\)/);
-  assert.match(await text(page, '[data-add="shed"]'), /Cost \$5\.8k to \$9\.8k/);
+  assert.match(await text(page, '[data-add="shed"]'), /\+\$339 \/month.*Cost not on file/); assert.doesNotMatch(await text(page, '[data-add="shed"]'), /Pays back/);
   assert.ok(await page.locator('.ys-map [data-map="garage"]').count() && await page.locator('.ys-map [data-map="adu"]').count());
-  assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Pays back/);
-  await page.waitForSelector('[data-add="adu"] [data-declared]');
-  assert.match(await text(page, '[data-add="adu"] [data-declared]'), /^New detached ADUs permitted .* declared a median \$[\d,]+ \(middle half \$[\d,]+ to \$[\d,]+; [\d,]+ permits; median size [\d,]+ sq ft\)\..* Declared on the permit, which is usually below the final cost\. Source: City of Los Angeles building permits\.$/);
-  assert.equal(await page.locator('[data-add="shed"] [data-declared]').count(), 0);
+  assert.match(await text(page, '[data-add="adu"]'), /\+\$2,550 \/month.*Cost \$269k to \$403\.5k\. Pays back in 8\.8 to 13 years, before design, permits, city fees and contingency.*Build Advisor CA estimate, November 2026, not a quote/);
+  assert.doesNotMatch(await text(page, '#your-spaces'), /declared/i);
+  assert.match(await text(page, '#your-spaces .ys-add'), /3 additions that fit together, for \$633\.5k to \$905k, before design, permits, city fees and contingency\./);
   await page.locator('[data-ys-src="s-rooms"] summary').click();
   assert.match(await text(page, '[data-ys-src="s-rooms"]'), /HUD/);
   assert.equal(await page.locator('.ys-photo img').count(), 0, 'a photo that does not load leaves no broken picture');
@@ -92,7 +91,7 @@ const ready = (page) => page.waitForFunction(() => /\$\d/.test(document.getEleme
 await scenario('what to add: a parking space with its price, every rate behind it and why it is not in the total', async (page) => {
   await open(page, FX.smallHouse.address); await ready(page);
   const card = '[data-add="parking"]';
-  assert.match(await text(page, card), /2 parking spaces inferred \+\$250 to \$308 \/month Room for 2 cars off the alley, if none park there today\. The nearest public garages charge \$125 to \$154 a month per car \((?=[^)]*City of Los Angeles, Department of Transportation, adopted 12 June 2025)(?=[^)]*City of Santa Monica, in effect from 12 January 2026)[^)]*; nearest [\d.]+ km away\)\. What a home space earns is not known Cost not known Check with the city first Not in the total/);
+  assert.match(await text(page, card), /2 parking spaces inferred \+\$250 to \$308 \/month Room for 2 cars off the alley, if none park there today\. The nearest public garages charge \$125 to \$154 a month per car \((?=[^)]*City of Los Angeles, Department of Transportation, adopted 12 June 2025)(?=[^)]*City of Santa Monica, in effect from 12 January 2026)[^)]*; nearest [\d.]+ km away\)\. What a home space earns is not known Cost not on file Check with the city first Not in the total/);
   assert.match(await text(page, '#ys-add-note'), /not a promise of what yours will earn/);
   await page.locator('[data-ys-src="a-parking"] summary').click();
   assert.equal(await page.locator('[data-ys-src="a-parking"] li a').count(), 3);
@@ -130,11 +129,11 @@ await scenario('a rate whose effective date is not confirmed says so on the row'
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   if (SHOTS) await page.locator('#your-spaces').screenshot({ path: path.join(SHOTS, 'unconfirmed.png') });
 }, { width: 390, height: 844 }, { change: { ...DRIVE, ...near(33.773, -118.14) } });
-await scenario('what to add: a junior unit left out for an added bedroom says so', async (page) => {
+await scenario('what to add: a bedroom with no cost on file is left out and says so, and the junior unit counts', async (page) => {
   await open(page, FX.house.address);
   await page.waitForSelector('[data-add="jadu"]');
-  assert.match(await text(page, '[data-add="bedroom"]'), /In the total with additions/);
-  assert.match(await text(page, '[data-add="jadu"]'), /Not in the total: not counted together with "Add a bedroom"/);
+  assert.match(await text(page, '[data-add="bedroom"]'), /\+\$688 \/month.*Cost not on file.*Not in the total: cost not on file/);
+  assert.match(await text(page, '[data-add="jadu"]'), /Cost \$84\.5k to \$106\.5k\. Pays back in .*In the total with additions/);
 }, undefined, { permits: [{ permit_nbr: 'p', adu_changed: '1', issue_date: '2024-02-03T00:00:00.000', status_desc: 'CofO Issued', square_footage: '700', work_desc: 'NEW DETACHED ADU' }] });
 await scenario('one tap changes the answer and keeps the focus', async (page) => {
   await open(page, FX.house.address);

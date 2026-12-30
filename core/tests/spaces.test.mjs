@@ -104,11 +104,9 @@ test('a pool lookup that did not answer is said, unless something else settles i
   assert.equal(run('house', {}, { ...un, use_code: { value: '0101', tag: 'measured' } }).facts.poolUnchecked, false);
 });
 
-test('a storage shed has a cost in the City of Los Angeles only, scaled to its size', () => {
+test('a storage shed has no building cost on file, so no payback, and keeps what it could earn', () => {
   const shed = (r) => r.additions.find((a) => a.id === 'shed');
-  assert.deepEqual([shed(run('house')).cost.low, shed(run('house')).cost.high], [5800, 9800]);
-  assert.ok(shed(run('house')).payback.high > 0);
-  assert.equal(shed(run('smallHouse')).cost, null);
+  for (const k of ['house', 'smallHouse']) assert.deepEqual([shed(run(k)).cost, shed(run(k)).payback, shed(run(k)).addedMonthly], [null, null, 339], k);
 });
 
 test('the total never counts the whole home and its rooms, or a garage twice', () => {
@@ -241,12 +239,16 @@ test('building costs only where their source covers the place', () => {
   for (const a of austin.additions) if (a.id !== 'ev') assert.deepEqual([a.cost, a.payback], [null, null], a.id);
   assert.equal(austin.withAdditions.added, 0);
   assert.ok(add(austin, 'adu').monthly > 0);
-  const lb = run('smallHouse');
-  assert.equal(add(lb, 'adu').cost.low, add(lb, 'adu').cost.high);
-  assert.ok(add(lb, 'adu').cost.sources.every((s) => !/Los Angeles/.test(s.publisher)));
-  assert.equal(add(lb, 'jadu').cost, null);
-  assert.equal(add(lb, 'bedroom').cost, null);
-  assert.match(add(run('house'), 'adu').cost.note, /permit-declared values \(often lower than real cost\)/);
+  for (const r of [run('house'), run('house', HOME, at('Example City', 'CA', '06037')), run('house', HOME, at('Ventura', 'CA', '06111'))]) {
+    assert.deepEqual([add(r, 'adu').cost.low, add(r, 'adu').cost.high, add(r, 'jadu').cost.low], [269000, 403500, 84500]);
+    assert.equal(add(r, 'bedroom').cost, null);
+  }
+  const oc = run('house', HOME, at('Irvine', 'CA', '06059')), adu = add(oc, 'adu');
+  assert.deepEqual([adu.cost.low, adu.cost.high, adu.cost.year], [200000, 200000, 2021], 'one rate, one figure, in the dollars of its year');
+  assert.equal(adu.payback.low, adu.payback.high);
+  assert.match(adu.cost.short, /at 2021 survey cost; costs have risen since/);
+  assert.ok(adu.cost.sources.every((s) => !/Build Advisor/.test(s.publisher)));
+  assert.deepEqual([add(oc, 'jadu').cost, add(oc, 'bedroom').cost], [null, null]);
 });
 
 test('a parking space to add: off the alley or beside the house, priced from the nearest public garages, never in a total', () => {
@@ -459,7 +461,7 @@ test('nothing on file: no invented numbers', () => {
   assert.match(r.notice, /does not say this is a home/);
   const home = buildSpaces({ profile: { attributes: {} }, geometry: null, rents: { ok: false }, city: null, answers: HOME });
   assert.ok(home.spaces.length && home.spaces.every((s) => s.uses.every((u) => u.monthly === null)));
-  assert.deepEqual(bestAdditions([], 100), { ids: [], against: {}, added: 0, total: 100, costLow: 0, costHigh: 0 });
+  assert.deepEqual(bestAdditions([], 100), { ids: [], against: {}, added: 0, total: 100, costLow: 0, costHigh: 0, costShort: '' });
 });
 
 const reply = (json, status = 200) => ({ ok: status < 400, status, json: async () => json, text: async () => JSON.stringify(json) });
@@ -652,14 +654,14 @@ const sum = (r) => Object.values(r.best.picks).reduce((t, u) => t + u.monthly, 0
 /** The house's lot with one more back building, a copy of the one there. */
 const twoBack = (() => { const g = structuredClone(R.house.geometry), copy = structuredClone(g.buildings[0]); g.buildings.push(copy); return g; })();
 
-test('homes with no recorded second dwelling and no ADU permit: exactly what 1201308 gave', () => {
+test('homes with no recorded second dwelling and no ADU permit: every space and every earning exactly as before', () => {
   const ANSWERS_TRIED = [{}, HOME, { liveHere: false }, { garage: true }, { garage: false }, { backBuilding: 'guest' }, { bedrooms: 2 }, { driveway: true, pool: true }];
   const CITIES = [null, { aduPermit: null, garagePermit: null }, { aduPermit: null, garagePermit: { date: '2022-01-02' } }, { aduPermit: null, garagePermit: null, permitsFailed: true }];
   const out = Object.keys(R).flatMap((k) => ANSWERS_TRIED.flatMap((answers) => CITIES.map((city) => buildSpaces({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city, answers }))));
   for (const r of out) for (const s of r.spaces) { delete s.sqft; delete s.sizeNote; delete s.pricedAs; } // the size and what the price assumes, added on its own later for draft listings; everything else is as it was
-  // the junior unit's cost note was reworded on purpose since; its old words are put back so the digest holds everything else, every figure among it
-  for (const r of out) for (const a of r.additions) if (a.id === 'jadu' && a.cost) a.cost.note = 'low end: permit-declared values (often lower than real cost)';
-  assert.equal(createHash('sha256').update(JSON.stringify(out)).digest('hex'), 'e90d4cbc977a043505eb6545f3faa7baa59739ed970ad0a97e556f3c057c93a6');
+  // building costs and what follows from them (payback, the order of the cards, the total with additions) are left out: they changed on purpose when permit-declared values went
+  const earnings = out.map(({ withAdditions, ...r }) => ({ ...r, additions: r.additions.map(({ cost, payback, ...a }) => (a.id === 'rv_pad' ? { ...a, detail: '' } : a)).sort((a, b) => (a.id < b.id ? -1 : 1)) }));
+  assert.equal(createHash('sha256').update(JSON.stringify(earnings)).digest('hex'), '9ecb5fdff370cea5deb7a78bbb6e52f55f298a1654f9a38464401bf70b89e219', 'recorded from 194c722');
   const drawn = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }), adu_area_sqft: ownerConfirmed(500, { at: '2026-12-28T00:00:00.000Z' }) };
   assert.deepEqual(lot(drawn), lot({}), 'only the county figures make one');
 });
@@ -889,5 +891,8 @@ test('demolished, then built again: the newer ADU permit answers the doubt', asy
 });
 test('every example home and 500 seeded variants with no word from the owner: the picks and totals of 1201308', async () => {
   const live = JSON.parse(readFileSync(new URL('./fixtures/spaces-1201308.json', import.meta.url), 'utf8'));
-  assert.equal(live.length, Object.keys(R).length + 500); assert.deepEqual(await variantResults(R, buildSpaces, laCityFacts), live);
+  assert.equal(live.length, Object.keys(R).length + 500);
+  // the second number, the total with additions, is left out: a shed or a bedroom has no cost on file now, so it no longer counts there
+  const today = (rows) => rows.map((x) => x.replace(/^(\d+) \d+ /, '$1 '));
+  assert.deepEqual(today(await variantResults(R, buildSpaces, laCityFacts)), today(live));
 });

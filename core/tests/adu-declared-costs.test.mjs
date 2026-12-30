@@ -1,4 +1,4 @@
-// What ADUs were declared to cost on City of Los Angeles permits, beside the ADU suggestions of "Your spaces" (example homes, real totals table).
+// The table of what ADUs were declared to cost on City of Los Angeles permits, and its sentence. Nothing on the site uses them: a declared value is not a cost (real-costs.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -10,9 +10,7 @@ import { declaredCost, DECLARED_KIND } from '../adu-declared-costs.js';
 const read = (f) => JSON.parse(readFileSync(new URL(f, import.meta.url), 'utf8'));
 const { _credit, ...R } = read('./fixtures/spaces-recorded.json');
 const TABLE = read('../data/adu-declared-costs.json');
-const place = (city, countyFips = '06037', state = 'CA') => ({ jurisdiction: { value: { country: 'US', state, countyFips, city }, tag: 'measured' } });
-const run = (zip, { change = {}, declared = TABLE, k = 'house' } = {}) => buildSpaces({ profile: { attributes: { ...R[k].attributes, ...change } }, geometry: R[k].geometry, rents: R[k].rents, city: R[k].city, answers: { isHome: true }, zip, declared });
-const line = (r, id) => r.additions.find((a) => a.id === id).declared ?? null;
+const line = (zip, id, table = TABLE) => declaredCost(table, id, zip);
 const ADUS = Object.keys(DECLARED_KIND);
 /** A small invented table: every figure differs, so a wrong row shows. */
 const MADE = { source: 'City of Los Angeles building permits', columns: TABLE.columns,
@@ -20,35 +18,31 @@ const MADE = { source: 'City of Los Angeles building permits', columns: TABLE.co
   zips: { 90066: { detached: [214, 95000, 148000, 210000, 2020, 2026, 214, 1010, 1, 2, 3], garage: [77, 25000, 36000, 52000, 2021, 2026, 70, 400, 1, 2, 3] } } };
 
 test('a City ZIP code with enough permits shows its own figures, and says they are what was declared', () => {
-  assert.equal(line(run('90066', { declared: MADE }), 'adu'), 'New detached ADUs permitted in 90066 from 2020 to 2026 declared a median $148,000 (middle half $95,000 to $210,000; 214 permits; median size 1,010 sq ft). Declared on the permit, which is usually below the final cost. Source: City of Los Angeles building permits.');
-  const [n, low, mid, high] = TABLE.zips['90066'].detached, said = line(run('90066'), 'adu'), usd = (x) => `$${(Math.round(x / 1000) * 1000).toLocaleString('en-US')}`;
+  assert.equal(line('90066', 'adu', MADE), 'New detached ADUs permitted in 90066 from 2020 to 2026 declared a median $148,000 (middle half $95,000 to $210,000; 214 permits; median size 1,010 sq ft). Declared on the permit, which is usually below the final cost. Source: City of Los Angeles building permits.');
+  const [n, low, mid, high] = TABLE.zips['90066'].detached, said = line('90066', 'adu'), usd = (x) => `$${(Math.round(x / 1000) * 1000).toLocaleString('en-US')}`;
   assert.ok(n >= 10 && said.includes('in 90066') && said.includes(`a median ${usd(mid)} (middle half ${usd(low)} to ${usd(high)}; ${n} permits`), said);
 });
 
 test('a detached ADU, a garage and a junior unit each use their own row', () => {
-  const r = run('90066', { declared: MADE });
-  assert.match(line(r, 'adu'), /^New detached ADUs .* \$148,000 /);
-  assert.match(line(r, 'garage_home'), /^Garages turned into ADUs permitted in 90066 from 2021 to 2026 declared a median \$36,000 .*77 permits\)/);
-  assert.match(line(r, 'jadu'), /^Junior ADUs .*across the whole City of Los Angeles .* \$16,000 /);
-  for (const a of r.additions) if (!ADUS.includes(a.id)) assert.equal(a.declared, undefined, a.id);
+  assert.match(line('90066', 'adu', MADE), /^New detached ADUs .* \$148,000 /);
+  assert.match(line('90066', 'garage_home', MADE), /^Garages turned into ADUs permitted in 90066 from 2021 to 2026 declared a median \$36,000 .*77 permits\)/);
+  assert.match(line('90066', 'jadu', MADE), /^Junior ADUs .*across the whole City of Los Angeles .* \$16,000 /);
+  assert.equal(line('90066', 'shed', MADE), null);
 });
 
 test('a ZIP code with too few permits, or none known, shows the whole City and says so', () => {
   assert.equal(TABLE.zips['90077'].garage, undefined);
-  const thin = line(run('90077'), 'garage_home');
+  const thin = line('90077', 'garage_home');
   assert.match(thin, /across the whole City of Los Angeles/); assert.match(thin, /90077 has too few for a figure of its own\./);
   assert.ok(thin.includes(`${TABLE.city.garage[0].toLocaleString('en-US')} permits`));
-  const none = line(run(null), 'adu');
+  const none = line(null, 'adu');
   assert.match(none, /across the whole City of Los Angeles/); assert.doesNotMatch(none, /too few/);
 });
 
-test('outside the City of Los Angeles, or without the table, there is no line', () => {
-  for (const change of [place('Culver City'), place(null), place('Irvine', '06059'), place('Los Angeles', '48453', 'TX')]) {
-    const r = run('90066', { change });
-    assert.ok(r.additions.length); assert.ok(r.additions.every((a) => a.declared === undefined), JSON.stringify(change));
-  }
-  assert.ok(run('90066', { declared: null }).additions.every((a) => a.declared === undefined));
+test('without the table, or with half a row, there is no line; and no suggestion on the page carries one', () => {
+  assert.equal(declaredCost(null, 'adu', '90066'), null);
   assert.equal(declaredCost({ ...MADE, city: { detached: [12, null, 5, 9, 2020, 2026] }, zips: {} }, 'adu', '90066'), null, 'half a row is no row');
+  for (const k of Object.keys(R)) for (const a of buildSpaces({ profile: { attributes: R[k].attributes }, geometry: R[k].geometry, rents: R[k].rents, city: R[k].city, answers: { isHome: true }, zip: '90066', declared: TABLE }).additions) assert.equal(a.declared, undefined, `${k} ${a.id}`);
 });
 
 test('every ZIP code and suggestion reads whole: no gap in the words, and always "declared on the permit"', () => {
@@ -67,13 +61,6 @@ test('the table holds totals only: no figure of a ZIP code from fewer than ten p
     assert.ok(sized >= 10 ? size.every((x) => x > 0) : size.every((x) => x === null));
   }
   assert.ok(Object.keys(TABLE.zips).every((z) => /^9\d{4}$/.test(z)));
-});
-
-test('the line changes no total, cost or payback', () => {
-  const plain = ({ additions, ...r }) => ({ ...r, additions: additions.map(({ declared, ...a }) => a) });
-  for (const k of Object.keys(R)) assert.deepEqual(plain(run('90066', { k })), plain(run('90066', { k, declared: null })), k);
-  const r = run('90066');
-  assert.deepEqual([r.best.total, r.best.low, r.best.high, r.withAdditions.total], [3231, 3231, 3231, 8723], 'recorded from 35a18c7');
 });
 
 /** What the build script's rule says of invented descriptions: true = other work besides the one ADU, so the permit is left out. */
@@ -109,13 +96,4 @@ test('a misspelled garage is read as a garage, so it is never a junior unit made
 
 test('the table says what was left out and how many', () => {
   for (const k of Object.keys(TABLE.kinds)) { assert.match(TABLE.kinds[k], /other work are left out/); assert.ok(TABLE.rows.otherWorkToo[k] > 0, k); }
-});
-
-test('cost and payback are as at 35a18c7: the declared median of junior units alone does not make payback look faster', () => {
-  const r = run('90066'), of = (id) => r.additions.find((a) => a.id === id);
-  assert.deepEqual(['adu', 'garage_home', 'jadu'].map((id) => [of(id).cost.low, of(id).cost.high, of(id).payback.low.toFixed(3), of(id).payback.high.toFixed(3)]),
-    [[100800, 200000, '3.294', '6.536'], [40000, 200000, '1.679', '8.396'], [40000, 75000, '3.483', '6.531']], 'recorded from 35a18c7');
-  assert.deepEqual([r.withAdditions.costLow, r.withAdditions.costHigh], [180800, 475000], 'recorded from 35a18c7');
-  assert.match(of('jadu').cost.note, /^low end: an earlier, broader permit-declared figure/);
-  assert.match(of('jadu').declared, /declared a median \$20,000 /);
 });

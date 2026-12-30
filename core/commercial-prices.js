@@ -64,33 +64,33 @@ export const PUBLIC_STORAGE_MARKETS_2025 = Object.freeze(Object.fromEntries(/** 
  * @type {Readonly<Record<string, readonly [string, string, string]>>}
  */
 export const STORAGE_MARKET_COUNTIES = Object.freeze({
-  '06073': ['San Diego', 'San Diego County', 'contains San Diego'],
-  '06075': ['San Francisco', 'San Francisco County', 'contains San Francisco'],
-  '06067': ['Sacramento', 'Sacramento County', 'contains Sacramento'],
-  '53033': ['Seattle-Tacoma', 'King County', 'contains Seattle'],
-  '53053': ['Seattle-Tacoma', 'Pierce County', 'contains Tacoma'],
-  '17031': ['Chicago', 'Cook County', 'contains Chicago'],
-  '11001': ['Washington DC', 'the District of Columbia', 'contains Washington'],
-  '12086': ['Miami', 'Miami-Dade County', 'contains Miami'],
-  '48201': ['Houston', 'Harris County', 'contains Houston'],
-  '48113': ['Dallas-Ft. Worth', 'Dallas County', 'contains Dallas'],
-  '48439': ['Dallas-Ft. Worth', 'Tarrant County', 'contains Fort Worth'],
-  '13121': ['Atlanta', 'Fulton County', 'contains Atlanta'],
-  '12099': ['West Palm Beach', 'Palm Beach County', 'contains West Palm Beach'],
-  '12095': ['Orlando-Daytona', 'Orange County, Florida', 'contains Orlando'],
-  '12127': ['Orlando-Daytona', 'Volusia County', 'contains Daytona Beach'],
-  '42101': ['Philadelphia', 'Philadelphia County', 'contains Philadelphia'],
+  '06073': ['San Diego', 'San Diego County', 'contains all or part of San Diego'],
+  '06075': ['San Francisco', 'San Francisco County', 'contains all or part of San Francisco'],
+  '06067': ['Sacramento', 'Sacramento County', 'contains all or part of Sacramento'],
+  '53033': ['Seattle-Tacoma', 'King County', 'contains all or part of Seattle'],
+  '53053': ['Seattle-Tacoma', 'Pierce County', 'contains all or part of Tacoma'],
+  '17031': ['Chicago', 'Cook County', 'contains all or part of Chicago'],
+  '11001': ['Washington DC', 'the District of Columbia', 'contains all or part of Washington'],
+  '12086': ['Miami', 'Miami-Dade County', 'contains all or part of Miami'],
+  '48201': ['Houston', 'Harris County', 'contains all or part of Houston'],
+  '48113': ['Dallas-Ft. Worth', 'Dallas County', 'contains all or part of Dallas'],
+  '48439': ['Dallas-Ft. Worth', 'Tarrant County', 'contains all or part of Fort Worth'],
+  '13121': ['Atlanta', 'Fulton County', 'contains all or part of Atlanta'],
+  '12099': ['West Palm Beach', 'Palm Beach County', 'contains all or part of West Palm Beach'],
+  '12095': ['Orlando-Daytona', 'Orange County, Florida', 'contains all or part of Orlando'],
+  '12127': ['Orlando-Daytona', 'Volusia County', 'contains all or part of Daytona Beach'],
+  '42101': ['Philadelphia', 'Philadelphia County', 'contains all or part of Philadelphia'],
   '24510': ['Baltimore', 'Baltimore city', 'is the city of Baltimore, not Baltimore County'],
-  '37119': ['Charlotte', 'Mecklenburg County', 'contains Charlotte'],
-  '08031': ['Denver', 'Denver County', 'contains Denver'],
-  '12057': ['Tampa', 'Hillsborough County', 'contains Tampa'],
-  '04013': ['Phoenix', 'Maricopa County', 'contains Phoenix'],
-  '26163': ['Detroit', 'Wayne County', 'contains Detroit'],
-  '25025': ['Boston', 'Suffolk County', 'contains Boston'],
-  '15003': ['Honolulu', 'Honolulu County', 'contains Honolulu'],
-  '41051': ['Portland', 'Multnomah County', 'contains Portland'],
-  '27053': ['Minneapolis/St. Paul', 'Hennepin County', 'contains Minneapolis'],
-  '27123': ['Minneapolis/St. Paul', 'Ramsey County', 'contains St. Paul'],
+  '37119': ['Charlotte', 'Mecklenburg County', 'contains all or part of Charlotte'],
+  '08031': ['Denver', 'Denver County', 'contains all or part of Denver'],
+  '12057': ['Tampa', 'Hillsborough County', 'contains all or part of Tampa'],
+  '04013': ['Phoenix', 'Maricopa County', 'contains all or part of Phoenix'],
+  '26163': ['Detroit', 'Wayne County', 'contains all or part of Detroit'],
+  '25025': ['Boston', 'Suffolk County', 'contains all or part of Boston'],
+  '15003': ['Honolulu', 'Honolulu County', 'contains all or part of Honolulu'],
+  '41051': ['Portland', 'Multnomah County', 'contains all or part of Portland'],
+  '27053': ['Minneapolis/St. Paul', 'Hennepin County', 'contains all or part of Minneapolis'],
+  '27123': ['Minneapolis/St. Paul', 'Ramsey County', 'contains all or part of St. Paul'],
   '36005': ['New York', 'Bronx County', 'is part of New York City'],
   '36047': ['New York', 'Kings County', 'is part of New York City'],
   '36061': ['New York', 'New York County', 'is part of New York City'],
@@ -108,6 +108,12 @@ export function storageMarketOf(profile) {
   if (!fips || !Object.hasOwn(STORAGE_MARKET_COUNTIES, fips)) return null;
   const [market, county, holds] = STORAGE_MARKET_COUNTIES[fips];
   return { market, row: /** @type {any} */ (PUBLIC_STORAGE_MARKETS_2025)[market], about: `Public Storage's ${market} market, 2025 (commercial comparison); this address is in ${county}, which ${holds}; the filing does not define the market's boundary` };
+}
+
+/** The estimator's summary sentence on where its garage storage price comes from. @param {any} profile */
+export function storageSummary(profile) {
+  const other = storageMarketOf(profile);
+  return `The garage storage price is a commercial self-storage comparison (Public Storage, ${other?.market ?? 'Los Angeles'}${other ? "; the filing does not define the market's boundary" : ''}), not residential earnings.`;
 }
 
 export const COMMERCIAL_CONFIDENCE = 0.15;

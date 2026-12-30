@@ -884,7 +884,7 @@ export function toSourcedProfile(pj) {
   const d = pj?.details ?? {};
   if (d.parcel_boundary) put('parcel_boundary', sourced(d.parcel_boundary, { tag: 'measured', source: f.apn?.source ?? ASSEMBLER, confidence: f.lot_sqft?.confidence ?? 0.7, retrievedAt: f.apn?.retrieved_at ?? null, unit: 'GeoJSON (WGS84)' }));
   else put('parcel_boundary', unavailable('no parcel polygon', ASSEMBLER));
-  if (d.jurisdiction) put('jurisdiction', sourced(d.jurisdiction, { tag: 'measured', source: f.apn?.source ?? ASSEMBLER, confidence: 0.8, retrievedAt: f.apn?.retrieved_at ?? null, method: 'parcel found in the LA County assessor layer' }));
+  if (d.jurisdiction) put('jurisdiction', sourced(d.jurisdiction, { tag: 'measured', source: f.apn?.source ?? ASSEMBLER, confidence: 0.8, retrievedAt: f.apn?.retrieved_at ?? null, method: d.jurisdiction_method ?? 'parcel found in the LA County assessor layer' }));
   if (Array.isArray(d.buildings) && d.buildings.length) {
     // a condo's building_footprint_sqft is unavailable (shared) while the outlines themselves are still known: they keep a measured tag
     const fpOk = f.building_footprint_sqft && f.building_footprint_sqft.tag !== 'unavailable';

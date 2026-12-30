@@ -245,6 +245,14 @@ test('toSourcedProfile feeds the existing profile model and estimator helpers', 
   assert.equal(getAttribute(vacant, 'living_area_sqft').tag, 'unavailable');
 });
 
+test('the jurisdiction says how it was really read: the LA assessor layer only in Los Angeles County', async () => {
+  const { profile: pj } = await run();
+  assert.equal(getAttribute(toSourcedProfile(pj), 'jurisdiction').method, 'parcel found in the LA County assessor layer');
+  const how = "parcel found in the county's own parcel layer (parcel-registry); county from FCC census-area API";
+  const away = { ...pj, details: { ...pj.details, jurisdiction: { country: 'US', state: 'CA', countyFips: '06073', county: 'San Diego County' }, jurisdiction_method: how } };
+  assert.equal(getAttribute(toSourcedProfile(away), 'jurisdiction').method, how);
+});
+
 test('distanceToPolygonM: zero inside, metres outside', () => {
   const sq = { type: 'Polygon', coordinates: [[[-118.3, 34], [-118.2999, 34], [-118.2999, 34.0001], [-118.3, 34.0001], [-118.3, 34]]] };
   assert.equal(distanceToPolygonM({ lat: 34.00005, lng: -118.29995 }, sq), 0);

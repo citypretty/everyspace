@@ -15,7 +15,7 @@ const NOW = '2026-12-29T00:00:00Z', O = { categoryKey: 'garage_storage', unit: '
 const A = (value, tag = 'measured') => ({ value, tag, source: 'test', confidence: 0.8 });
 const place = (countyFips, county, state, tag) => ({ jurisdiction: A({ country: 'US', state, countyFips, county, city: 'Example City' }, tag), parcel_id: A('R123456') });
 const SD = place('06073', 'San Diego County', 'CA'), ORANGE = place('06059', 'Orange County', 'CA'), TRAVIS = place('48453', 'Travis County', 'TX');
-const SD_LINE = "Public Storage's San Diego market, 2025 (commercial comparison); this address is in San Diego County, which contains San Diego; the filing does not define the market's boundary";
+const SD_LINE = "Public Storage's San Diego market, 2025 (commercial comparison); this address is in San Diego County, which contains all or part of San Diego; the filing does not define the market's boundary";
 const garage = (at, sqft = 200) => commercialPrice(O, { attributes: { ...at, garage_area_sqft: A(sqft) }, history: {} }, NOW);
 const spacesAt = (at, answers = {}) => buildSpaces({ profile: { attributes: { ...R.house.attributes, ...at } }, geometry: R.house.geometry, rents: R.house.rents, city: null, answers: { isHome: true, attic: true, basement: true, ...answers } });
 const storage = (r) => Object.fromEntries(r.spaces.flatMap((s) => s.uses.filter((u) => u.id === 'storage').map((u) => [s.id, u])));
@@ -56,6 +56,19 @@ test('a San Diego County parcel: garage storage priced from the San Diego row, a
   assert.equal(s.garage.sources[0].text, `${SD_LINE}. $28.64 a year per sq ft, empty units counted, for 200 sq ft. A staffed storage site; a home garage may bring less`);
   assert.equal(s.garage.sources[0].url, PUBLIC_STORAGE_LA_2025.sourceUrl);
   assert.ok(!/garage|attic|basement/.test(notIncluded(r.best.unpriced)));
+});
+
+test('a city may cross its county line: every source line says "all or part of", save the two that are exact', () => {
+  for (const [fips, [market, , holds]] of Object.entries(COUNTIES)) {
+    const want = market === 'New York' ? /^is part of New York City$/ : fips === '24510' ? /^is the city of Baltimore, not Baltimore County$/ : /^contains all or part of [A-Z]/;
+    assert.match(holds, want, fips);
+  }
+});
+
+test('the estimator\'s summary names the market with the same caveat; the Los Angeles sentence is unchanged', () => {
+  assert.equal(prices.storageSummary({ attributes: SD }), "The garage storage price is a commercial self-storage comparison (Public Storage, San Diego; the filing does not define the market's boundary), not residential earnings.");
+  assert.equal(prices.storageSummary({ attributes: place('06037', 'Los Angeles County', 'CA') }), 'The garage storage price is a commercial self-storage comparison (Public Storage, Los Angeles), not residential earnings.');
+  assert.match(readFileSync(new URL('../../estimate/app.js', import.meta.url), 'utf8'), /kinds\.has\('commercial'\)\) parts\.push\(storageSummary\(S\.profile\)\)/);
 });
 
 test('the county read at the looked-up point, as the lookup hands it over, is what prices it', () => {

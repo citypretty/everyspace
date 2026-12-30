@@ -145,10 +145,10 @@ lease shows a figure only once the owner enters their rent. Shown only for a par
 apartment's, even when the owner confirmed the total).
 
 **Commercial comparison for garage storage** (`core/commercial-prices.js`): Public Storage's 2025 Form 10-K, Los Angeles same-store
-market, realized rent per occupied sq ft (the price when rented), times the garage area on file; weekly prices spread a month over 52/12
+market (or, in a county that another market's named city is in, that market's row), realized rent per occupied sq ft (the price when rented), times the garage area on file; weekly prices spread a month over 52/12
 weeks. Occupancy is the estimator's own assumption, applied once: the filing's per-available-sq-ft figure already counts empty space, so it
 is not used as a lower price. Every scenario's gross is capped at the occupied-space rent for that area all year (`capGross` in
-`core/legal-income.js`; what is cut from the gross is cut from the net in full). Only for a parcel verified to be in Los Angeles County.
+`core/legal-income.js`; what is cut from the gross is cut from the net in full). Only for a parcel verified to be in Los Angeles County or one of those counties.
 Price uncertainty for any sourced range is shown at the baseline volume, scaled by price alone (no scenario multipliers on top). No residential discount is sourced, so none is applied, and the page says a home garage would
 likely rent for less. Other space kinds keep the planning default, labelled "Default assumption: no reusable local price source found"
 (docs/data-sources.md lists what was checked).

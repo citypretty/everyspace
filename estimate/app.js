@@ -12,6 +12,7 @@ import { confidenceLabel, NOT_CHECKED, NO_POOL_PERMIT, POOL_ASKS } from '../core
 import { defaultInputs, withOverrides, estimateOpportunity, summarize, INPUT_KEYS } from '../core/revenue.js';
 import { GOALS } from '../core/optimizer.js';
 import { encodeAssumptions } from '../core/handover.js';
+import { storageMarketOf } from '../core/commercial-prices.js';
 import { legalIncomeView, RULE_PLACES, figureRulesApplied, uncheckedReason } from '../core/legal-income.js';
 import { SCENARIO_NAMES } from '../core/data/scenarios.js';
 import { NO_LOCAL_DATA } from '../core/asset-types.js';
@@ -1799,7 +1800,7 @@ function planNote(view) {
   const kinds = new Set(rows.filter((a) => a.figure?.priceRange).map((a) => a.figure.priceRange.kind ?? 'listed'));
   const parts = [];
   if (kinds.has('listed')) parts.push('Prices of the stay options marked "listed asking price" are what similar Inside Airbnb listings nearby ask (not earnings).');
-  if (kinds.has('commercial')) parts.push('The garage storage price is a commercial self-storage comparison (Public Storage, Los Angeles), not residential earnings.');
+  if (kinds.has('commercial')) parts.push(`The garage storage price is a commercial self-storage comparison (Public Storage, ${storageMarketOf(S.profile)?.market ?? 'Los Angeles'}), not residential earnings.`);
   if (rows.some((a) => a.benchmark)) parts.push("HUD's area rent shown beside a 12-month lease is a benchmark only, not used in any figure.");
   return parts.length ? `${parts.join(' ')} How often anything is booked, and every other price, are default assumptions unless you enter your own.`
     : 'Prices and bookings are default assumptions, not from local data, unless you enter your own.';

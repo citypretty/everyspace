@@ -118,7 +118,12 @@ test('#9 the Los Angeles HUD rent and storage comparison are never used outside 
   const portland = { jurisdiction: A({ country: 'US', state: 'OR', countyFips: '41051', county: 'Multnomah County', city: 'Portland' }), parcel_id: A('R123456') };
   const attrs = { bedrooms: A(2), units: A(1), garage_area_sqft: A(200, 'owner-confirmed') };
   assert.equal(leasePrice(lease('entire_home'), bare({ ...portland, ...attrs }), NOW), null);
-  assert.equal(commercialPrice({ categoryKey: 'garage_storage', unit: 'week' }, bare({ ...portland, ...attrs }), NOW), null);
+  // storage in Portland's county: that market's own row, never Los Angeles's; in a county no market's named city is in: unavailable
+  const there = commercialPrice({ categoryKey: 'garage_storage', unit: 'week' }, bare({ ...portland, ...attrs }), NOW);
+  assert.equal(there.priceCents.value, Math.round(21.74 / 12 * 200 * 12 / 52 * 100));
+  assert.doesNotMatch(JSON.stringify(there), /Los Angeles|35\.76|33\.91/);
+  const travis = { jurisdiction: A({ country: 'US', state: 'TX', countyFips: '48453', county: 'Travis County', city: 'Austin' }), parcel_id: A('R123456') };
+  assert.equal(commercialPrice({ categoryKey: 'garage_storage', unit: 'week' }, bare({ ...travis, ...attrs }), NOW), null);
   // no jurisdiction at all: unavailable
   assert.equal(leasePrice(lease('entire_home'), bare(attrs), NOW), null);
   assert.equal(commercialPrice({ categoryKey: 'garage_storage', unit: 'month' }, bare(attrs), NOW), null);

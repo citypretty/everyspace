@@ -8,7 +8,7 @@ import { possibleSecondDwelling, SECOND_DWELLING_IS } from './identity-profile.j
 import { lotLayout, CAR_LENGTH_M, MAX_ADU_SQFT } from './space-layout.js';
 import { PARKING_MONTHLY, PARKING_SOURCES, RENT_RULES, ADD_COSTS, ADU_LAW, BENCHMARKS, HOME_SHARING } from './data/space-prices.js';
 import { declaredCost } from './adu-declared-costs.js';
-import { PUBLIC_STORAGE_LA_2025 } from './commercial-prices.js';
+import { PUBLIC_STORAGE_LA_2025, storageMarketOf } from './commercial-prices.js';
 
 const HOMES = ['single_family', 'multi_family', 'condo'];
 /**
@@ -93,11 +93,11 @@ export function parkingRate(pt) {
   const line = (/** @type {any} */ x, /** @type {string} */ after = '') => ({ text: `${x.r[1]}, ${x.r[2]}: $${x.r[5]} a month, ${x.km.toFixed(1)} km away (${dated(x)})${after}`, url: x.s.url });
   return { monthly: p[p.length >> 1], low: p[0], high: p[p.length - 1], nearestKm: near[0].km, from: [...new Set(near.map(dated))].join('; '), unconfirmed: near.some((x) => Boolean(x.s.unconfirmed)), used: near.length, sources: [...near.map((x) => line(x)), ...unused.map((x) => line(x, '; not used in the figure'))] };
 }
-/** @param {number} sqft @param {boolean} inLa */
-export function storageRate(sqft, inLa) {
-  if (!inLa || !(sqft > 0)) return null;
-  const S = PUBLIC_STORAGE_LA_2025, a = Math.min(Math.round(sqft), STORAGE_UNIT_SQFT);
-  return { monthly: Math.round((S.realizedRentPerAvailableSqftYear / 12) * a), sources: [{ text: `Public Storage, Los Angeles, 2025: $${S.realizedRentPerAvailableSqftYear} a year per sq ft, empty units counted, for ${a} sq ft. A staffed storage site; a home garage may bring less`, url: S.sourceUrl }] };
+/** @param {number} sqft @param {boolean} inLa @param {ReturnType<typeof storageMarketOf>} [other] the operator's market for a parcel verified to be in a listed county elsewhere */
+export function storageRate(sqft, inLa, other = null) {
+  if (!(inLa || other) || !(sqft > 0)) return null;
+  const S = inLa || !other ? PUBLIC_STORAGE_LA_2025 : other.row, whose = inLa || !other ? 'Public Storage, Los Angeles, 2025:' : `${other.about}.`, a = Math.min(Math.round(sqft), STORAGE_UNIT_SQFT);
+  return { monthly: Math.round((S.realizedRentPerAvailableSqftYear / 12) * a), sources: [{ text: `${whose} $${S.realizedRentPerAvailableSqftYear} a year per sq ft, empty units counted, for ${a} sq ft. A staffed storage site; a home garage may bring less`, url: S.sourceUrl }] };
 }
 const times = (/** @type {any} */ p, /** @type {number} */ n) => (p && n > 0 ? { ...p, monthly: p.monthly * n, ...(p.low ? { low: p.low * n, high: p.high * n } : {}), each: p.monthly, count: n } : null);
 /** @param {string} id @param {string} label @param {any} price @param {any} [more] */
@@ -150,7 +150,7 @@ function houseByMap({ profile, geometry, answers, askHome }) {
 /** @param {any} input what buildSpaces takes */
 function workOut(input) {
   const at = input.profile?.attributes ?? {}, ans = { ...ANSWERS, ...(input.answers ?? {}) }, rents = input.rents, city = input.city ?? null;
-  const jur = val(at, 'jurisdiction') ?? {}, inLa = jur.countyFips === '06037', inCa = jur.state === 'CA';
+  const jur = val(at, 'jurisdiction') ?? {}, inLa = jur.countyFips === '06037', inCa = jur.state === 'CA', market = inLa ? null : storageMarketOf(input.profile);
   const loc = val(at, 'location');
   const rec = val(at, 'property_type'), kind = ans.isHome === true && !HOMES.includes(rec) ? 'single_family' : rec, condo = kind === 'condo', land = kind === 'land';
   const recUnits = num(at, 'units'), apartments = kind === 'multi_family' && !recUnits && inLa && String(val(at, 'use_code') ?? '').startsWith(APARTMENTS);
@@ -310,17 +310,17 @@ function workOut(input) {
   if (garage) {
     const named = Boolean(label && !permit && garage.detached && backs.length === 1 && !second); // the ADU permit can only be for this building
     const uses = guest ? [use('lease', 'Monthly rent', homeRent(rents, garage.sqft >= STUDIO_MAX_SQFT ? 1 : 0)), nightly('adu')]
-      : [use('storage', 'Storage', storageRate(garage.sqft, inLa)), use('parking', `Parking, ${garage.cars} car${garage.cars > 1 ? 's' : ''}`, times(park, garage.cars), { needsDriveway: garage.detached && !alley })];
+      : [use('storage', 'Storage', storageRate(garage.sqft, inLa, market)), use('parking', `Parking, ${garage.cars} car${garage.cars > 1 ? 's' : ''}`, times(park, garage.cars), { needsDriveway: garage.detached && !alley })];
     spaces.push({ id: 'garage', type: 'garage', tag: [(garageSaid && !(named && doubted && ans.garage !== true)) || guest ? '' : unchecked ? 'inferred, could not check permits' : 'inferred', garage.maybeSecond ? 'may be the second home' : ''].filter(Boolean).join(', ') || null, ...(garage.maybeSecond ? { notWith: 'second_home' } : {}), label: guest ? 'Guest house' : garage.big ? 'Back building (garage or workshop)' : garage.detached ? 'Detached garage' : 'Garage', detail: `about ${garage.sqft.toLocaleString('en-US')} sq ft${named ? `; ${label}${doubtNote}` : ''}`, basis: garageSaid ?? garage.basis, where: garage.polygon ? [garage.polygon] : [], canBeGuest: garage.big, sqft: garage.sizeAssumed ? null : garage.sqft, sizeNote: garage.sizeAssumed ? null : OUTLINE, pricedAs: garage.sizeAssumed ? 'size assumed' : null, uses });
   }
-  sheds.slice(0, 1).forEach((s, i) => spaces.push({ id: `shed${i || ''}`, type: 'garage', tag: s.maybeSecond ? 'inferred, may be the second home' : 'inferred', ...(s.maybeSecond ? { notWith: 'second_home' } : {}), label: 'Shed', detail: `about ${s.sqft} sq ft`, basis: 'A small building in the outlines', where: [s.polygon], sqft: s.sqft, sizeNote: OUTLINE, uses: [use('storage', 'Storage', storageRate(s.sqft, inLa))] }));
+  sheds.slice(0, 1).forEach((s, i) => spaces.push({ id: `shed${i || ''}`, type: 'garage', tag: s.maybeSecond ? 'inferred, may be the second home' : 'inferred', ...(s.maybeSecond ? { notWith: 'second_home' } : {}), label: 'Shed', detail: `about ${s.sqft} sq ft`, basis: 'A small building in the outlines', where: [s.polygon], sqft: s.sqft, sizeNote: OUTLINE, uses: [use('storage', 'Storage', storageRate(s.sqft, inLa, market))] }));
   if (spots > 0) spaces.push({ id: 'driveway', type: 'parking', tag: ans.driveway === true ? null : 'inferred', label: freeSpots ? `${freeSpots} driveway parking spot${freeSpots === 1 ? '' : 's'}` : 'Driveway', detail: `room for ${spots} car${spots === 1 ? '' : 's'}${kept ? ', one kept for the home' : perHome ? ', one kept per home' : ''}`, basis: ans.driveway === true ? 'You said there is a driveway' : dwBasis, where: dwPoly ? [dwPoly] : [], uses: freeSpots ? [use('parking', 'Monthly parking', times(park, freeSpots))] : [] });
   const yard = condo ? null : num(at, 'usable_back_yard_sqft');
   if (yard && yard >= 200) spaces.push({ id: 'yard', type: 'yard', label: 'Backyard', detail: `about ${round10(yard).toLocaleString('en-US')} sq ft of usable ground`, basis: 'Lot outline minus buildings', where: [], uses: [na('events', 'Small events', jur.countyFips === '06059' ? BENCHMARKS.eventsOrange : local(BENCHMARKS.events)), na('garden', 'Garden plot', local(BENCHMARKS.garden)), ...(freeSpots || (lay?.driveway?.spots ?? 0) > 1 ? [na('boat', 'Boat storage', local(BENCHMARKS.boatStorage)), na('rv', 'RV or other trailer storage')] : [])] });
   const poolRecord = inLa && /^01.[13]$/.test(code), pool = ans.pool ?? (poolRecord || Boolean(num(at, 'pool_area_sqft')) || val(at, 'pool_present') === true);
   const poolNote = !condo && !pool && ans.pool === null && (at.pool_present?.value ?? null) === null ? at.pool_present?.note ?? null : null; // why it is not known
   if (pool && !condo) spaces.push({ id: 'pool', type: 'pool', tag: ans.pool ? null : 'inferred', label: 'Pool', detail: 'by the hour', basis: ans.pool ? 'You said there is a pool' : poolRecord ? 'The county use code is one that homes with a pool carry'  : /building permit/.test(String(at.pool_present?.source ?? '')) ? `${at.pool_present.source}` : 'Seen on the map or photo', where: [], uses: [na('hourly', 'Hourly pool rental', local(BENCHMARKS.pool))] });
-  for (const k of ['basement', 'attic']) if (ans[k]) spaces.push({ id: k, type: 'storage', label: k === 'basement' ? 'Basement' : 'Attic', detail: 'priced as 100 sq ft', basis: 'You added it', where: [], pricedAs: 'priced as 100 sq ft', uses: [use('storage', 'Storage', storageRate(100, inLa))] });
+  for (const k of ['basement', 'attic']) if (ans[k]) spaces.push({ id: k, type: 'storage', label: k === 'basement' ? 'Basement' : 'Attic', detail: 'priced as 100 sq ft', basis: 'You added it', where: [], pricedAs: 'priced as 100 sq ft', uses: [use('storage', 'Storage', storageRate(100, inLa, market))] });
 
   // ---- the best set that can run together
   const chosen = { ...pickBest(spaces, ans.use), unconfirmed: false, unpriced: spaces.filter(isUnpriced).map((s) => s.id === 'driveway' ? 'driveway parking' : s.label.charAt(0).toLowerCase() + s.label.slice(1)), rangeFrom: '' };
@@ -332,7 +332,7 @@ function workOut(input) {
   // and no other counted space beyond the home and its rooms. A kind of space added later blocks it too, until it is listed here.
   const garageOnFile = Boolean(garage || (city?.garagePermit && ans.garage !== false)), driveOnFile = spots > 0 || Boolean(dwPoly && ans.driveway !== false);
   const taken = multi || garageOnFile || driveOnFile || hasAdu || spaces.some((s) => !['home', 'rooms', 'attic', 'yard', 'pool'].includes(s.id));
-  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', zip: input.zip ?? null, declared: input.declared ?? null, bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
+  const additions = condo || land ? [] : addOptions({ rents, inLa, inCa, inUs: jur.country === undefined || jur.country === 'US', inCity: inLa && jur.city === 'Los Angeles', zip: input.zip ?? null, declared: input.declared ?? null, bedTag: bedsAssumed ? 'bedrooms assumed' : null, garageTag: garage && !garageSaid ? 'garage inferred' : null, beds, units, multi, liveHere, spare: spaces.find((s) => s.id === 'rooms')?.uses[0] ?? null, garage: guest || garage?.maybeSecond ? null : garage, hasAdu, site: lay?.aduSite ?? null, spots, yard, storage: storageRate(SHED_SQFT, inLa, market), garageNow: chosen.picks.garage?.monthly ?? 0, driveSpots: lay?.driveway?.spots ?? 0, pool: Boolean(pool), park, newParking: newParking(lay, { taken, alley: alleyBehind(geo) }) });
   return {
     notice, undecided: false, perHome: null,
     facts: { permitsFailed: Boolean(city?.permitsFailed), units: onLot, bedrooms: beds, bedroomsEach: ans.bedrooms ?? (multi && liveHere ? second?.beds : null) ?? avgBeds, kindKnown: Boolean(rec), bedroomsOnRecord: recBeds !== null, liveHere, bedroomsUsed: ans.bedroomsUsed, aduPermit: permit, aduPending: filed && !filed.built ? filed.date : null, garage: Boolean(garage), driveway: spots > 0, pool: Boolean(pool), poolUnchecked: poolNote === NOT_CHECKED || poolNote === NO_POOL_PERMIT, poolNote: poolNote === NOT_CHECKED ? 'Could not check the map for a pool' : poolNote === NO_POOL_PERMIT ? poolNote : null, poolAsk: Object.values(POOL_ASKS).includes(poolNote) ? poolNote : null, condo, land, multi },

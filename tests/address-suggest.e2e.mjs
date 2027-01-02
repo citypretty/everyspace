@@ -486,6 +486,7 @@ await scenario('homepage: a chosen suggestion that carries a point passes it to 
   const note = JSON.parse(await page.evaluate(() => sessionStorage.getItem('everyspace-estimate-address')));
   assert.equal(note.address, '121 North LaSalle Street, Chicago, IL 60602');
   assert.ok(Math.abs(note.lat - 41.88383) < 1e-5 && Math.abs(note.lng + 87.63195) < 1e-5, `point passed: ${JSON.stringify(note)}`);
+  await page.evaluate(() => sessionStorage.removeItem('everyspace-estimate-address')); // the real estimator reads the note and removes it at once (estimate/early-address.js); the stub does not
 }, { mode: () => ({ status: 200, delay: 0, body: { suggestions: [] } }), photon: () => ({ status: 200, delay: 0, body: { features: CHI } }), allowConsole: /Failed to load resource/ });
 
 for (const [label, url] of PAGES) {

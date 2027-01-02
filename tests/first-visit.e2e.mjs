@@ -185,8 +185,9 @@ const errors = [];
 const seen = { supabase: 0, other: [], blockCdn: false, county: [], lookup: null, suggest: () => [], candidates: () => [] };
 const browser = await launchBrowser();
 const session = JSON.stringify({ access_token: 'mock-token', refresh_token: 'r', user: { id: U, email: EMAIL } });
-async function open(backend, { viewport = { width: 1440, height: 900 }, signedIn = true, colorScheme = 'light' } = {}) {
+async function open(backend, { viewport = { width: 1440, height: 900 }, signedIn = true, colorScheme = 'light', slowModules = 0 } = {}) {
   const context = await browser.newContext({ viewport, colorScheme, reducedMotion: 'reduce' }); await wire(context, backend, seen);
+  if (slowModules) await context.route(/\/core\/advisor\.js/, async (route) => { await new Promise((r) => setTimeout(r, slowModules)); await route.fallback(); });
   if (signedIn) await context.addInitScript((s) => { try { if (!localStorage.getItem('mock-seeded')) { localStorage.setItem('mock-sb-session', s); localStorage.setItem('mock-seeded', '1'); } } catch {} }, session);
   const page = await context.newPage(); watch(page, errors); await page.goto(PAGE);
   await page.waitForSelector(signedIn ? '.tabs' : '#authForm'); return { context, page };
@@ -232,10 +233,11 @@ try {
   // ---- a site with no calendar link, then the link is saved
   {
     const b = new Backend(withSite()); b.fn['calendar-sync'] = async () => ({ body: { synced: 1, results: [{ ok: true }] } });
-    const { context, page } = await open(b);
+    const { context, page } = await open(b, { slowModules: 1500 }); // pressed before the page's late redraw: the link box must keep the keyboard
     await card(page).waitFor();
     await press(page, 'calendar');
     await page.waitForFunction(() => document.activeElement?.closest('form[data-form=import]'));
+    await page.waitForTimeout(2000); // past the delayed modules
     check(await page.locator('button[data-tab="places"][aria-current="page"]').count() === 1, 'with a site, “Connect calendar” goes to its calendar link box');
     await page.keyboard.type('https://www.airbnb.com/calendar/ical/1.ics'); await page.keyboard.press('Enter');
     await card(page).waitFor({ state: 'detached' });

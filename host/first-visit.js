@@ -1,8 +1,8 @@
 // Host Console: the first visit in 3 steps (add a place, name its spaces, connect a calendar).
 // It reads the page's own state (S) after each redraw and asks the server for nothing. Each button opens a screen the page
-// already has, through the page's own functions (render, firstPlace, addDialog, addSpaceDialog, addSiteDialog).
+// already has, through the page's own functions (render, firstPlace, addDialog, addSpaceDialog, addSiteDialog, loadMods).
 // No host text is put into the markup: every word here is fixed.
-/* global S, render, firstPlace, addDialog, addSpaceDialog, addSiteDialog */
+/* global S, render, firstPlace, addDialog, addSpaceDialog, addSiteDialog, loadMods */
 
 const HIDDEN_KEY = 'everyspace.firstVisitHidden';
 const TABS = ['today', 'places']; // the card sits at the top of these two
@@ -30,7 +30,7 @@ function steps() {
 
 function showListings() { S.tab = 'places'; render(); window.scrollTo(0, 0); }
 
-function go(id) {
+async function go(id) {
   const [place, spaces] = steps();
   if (id === 'place') { if (place.done) addDialog(); else firstPlace(); return; }
   if (!place.done) { firstPlace(); return; } // nothing to name or connect without a place
@@ -39,6 +39,8 @@ function go(id) {
   if (S.imports.length) { showListings(); return; }
   const listing = S.listings.find((l) => liveListing(l) && !hasImport(l));
   if (!listing) { addSiteDialog(S.spaces[0].id); return; } // no site yet: say where it is listed first
+  // The page redraws once when its helper modules arrive, which would empty the link box: wait for that first.
+  await loadMods();
   S.tab = 'places'; S.openSpace = listing.space_id; render();
   const card = document.getElementById(`space-${listing.space_id}`);
   card?.scrollIntoView({ block: 'start' });

@@ -584,3 +584,10 @@ details.phone-fold:not([open]) > summary::after { content: ' (tap to show)'; fon
 .bld-map g:hover path { fill: rgba(255, 212, 0, .45); }
 .bld-map text { fill: #fff; stroke: #111; stroke-width: 3; vector-effect: non-scaling-stroke; paint-order: stroke; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
 .bld-map circle { fill: #e11d48; stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+
+/* Phone: 44px tap targets (sizes only). */
+@media (max-width: 700px) {
+  .topnav a, a.console, .btn, .btn.sm, .yn-b,
+  .fact-ctl input[type=text], .fact-ctl select { min-height: 44px; }
+  input[type]:where(#address, #listing-link) { min-height: 44px; } /* light enough that the home page keeps its taller field */
+}

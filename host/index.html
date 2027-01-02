@@ -460,6 +460,14 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
   body.has-manager .tabs { grid-template-columns: repeat(7, minmax(0, 1fr)); }
   body.has-manager .btn.addbtn { left: calc(var(--bl) + (100% - var(--bl) - var(--br)) * 3 / 7); width: calc((100% - var(--bl) - var(--br)) / 7); }
 }
+/* Phone: 44px tap targets and text of at least 12px (sizes only). */
+@media (max-width: 800px) {
+  .btn, .btn.sm, .fchip, .seg button, details.more > summary, label.row, .copy input, label.f > input, label.f > select, td > input, td > select { min-height: 44px; }
+  .btn.sm { min-width: 44px; }
+  details.more > summary { padding-block: 12px; }
+  .cal .hdr, .mcal .wds div, .mbar { font-size: 12px; }
+}
+@media (min-width: 351px) and (max-width: 800px) { .tabs button, .btn.addbtn { font-size: .75rem; } }
 </style>
 <link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">

@@ -43,6 +43,7 @@
 <link rel="modulepreload" href="./core/providers/util.js">
 <link rel="modulepreload" href="./core/providers/la-assessor.js">
 <link rel="modulepreload" href="./core/providers/la-cams-address.js">
+<link rel="stylesheet" href="./home/house-parts.css">
 </head>
 <body class="home">
 <svg class="home-symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
@@ -174,6 +175,7 @@
     <p id="attribution">Property data: Los Angeles County public GIS services. Bus and train stops: Caltrans, California Transit Stops. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon). Pool permits: City of Los Angeles (LADBS, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).</p>
   </div>
 </footer>
+<script type="module" src="./home/house-parts.js"></script>
 <script type="module">
 import { attachAddressSuggest, getPickedLocation } from './estimate/address-suggest.js';
 import { placeInCoverage } from './core/property-identity.js';

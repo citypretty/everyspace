@@ -183,7 +183,7 @@ test('a property the record does not call a home gives no homes, rooms or additi
   for (const t of ['commercial', 'unknown']) {
     const r = run('house', {}, { ...kind(t), bedrooms: NONE });
     assert.deepEqual([r.spaces, r.additions, r.best.total], [[], [], 0], t);
-    assert.match(r.notice, /EverySpace covers homes/);
+    assert.match(r.notice, /Everyspace covers homes/);
   }
   assert.match(run('house', {}, kind('commercial')).notice, /commercial/);
   assert.ok(ids(run('house', { isHome: true }, kind('commercial'))).includes('rooms'), 'the owner can say it is a home');
@@ -661,7 +661,7 @@ test('homes with no recorded second dwelling and no ADU permit: every space and 
   for (const r of out) for (const s of r.spaces) { delete s.sqft; delete s.sizeNote; delete s.pricedAs; } // the size and what the price assumes, added on its own later for draft listings; everything else is as it was
   // building costs and what follows from them (payback, the order of the cards, the total with additions) are left out: they changed on purpose when permit-declared values went
   const earnings = out.map(({ withAdditions, ...r }) => ({ ...r, additions: r.additions.map(({ cost, costGap, payback, ...a }) => (a.id === 'rv_pad' ? { ...a, detail: '' } : a)).sort((a, b) => (a.id < b.id ? -1 : 1)) }));
-  assert.equal(createHash('sha256').update(JSON.stringify(earnings)).digest('hex'), '9ecb5fdff370cea5deb7a78bbb6e52f55f298a1654f9a38464401bf70b89e219', 'recorded from 194c722');
+  assert.equal(createHash('sha256').update(JSON.stringify(earnings)).digest('hex'), '13475a94356540d326e5d5b24307229097645833ef4d87ca5fbfcc5acdcf1bcf', 'recorded from 194c722; re-recorded for the spelling Everyspace in the notice, nothing else');
   const drawn = { adu_present: ownerConfirmed(true, { at: '2026-12-28T00:00:00.000Z' }), adu_area_sqft: ownerConfirmed(500, { at: '2026-12-28T00:00:00.000Z' }) };
   assert.deepEqual(lot(drawn), lot({}), 'only the county figures make one');
 });

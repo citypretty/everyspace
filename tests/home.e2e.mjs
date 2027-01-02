@@ -164,7 +164,7 @@ await scenario('homepage says where the address goes and promises nothing it doe
   assert.match(t, /Free · No sign-up · Your address is not saved/);
   assert.doesNotMatch(t, /sign in|log in|your account|save your|we will email|subscribe/i, 'no account or save promise');
   assert.doesNotMatch(t, /earlier demo/i);
-  assert.equal(await page.locator('a[href^="http"]').count(), 0, 'homepage links are local');
+  assert.deepEqual(await page.locator('a[href^="http"]').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), ['https://creativecommons.org/licenses/by/4.0/'], 'homepage links are local, except the licence link');
   assert.match(t, /surfboards/);
   assert.match(t, /weekdays could rent by the hour/);
   const earnings = page.getByRole('region', { name: 'What can earn' });

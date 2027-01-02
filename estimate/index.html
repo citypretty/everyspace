@@ -127,17 +127,18 @@
   <section class="card" aria-labelledby="h-address">
     <div class="section-title"><h1 id="h-address" tabindex="-1">Your property</h1></div>
     <p class="muted">Type your address to see what is on your property and the ways it could earn. Free, no sign-up. Everyspace does not save your address or your answers; it keeps only an anonymous count of estimates shown.</p>
+    <script src="./early-address.js"></script><!-- before the form, so an early press is caught -->
     <form id="address-form" class="stack" novalidate>
       <div>
         <label class="f" for="address">Property address</label>
         <div class="suggest-wrap">
-          <input id="address" name="address" type="text" autocomplete="street-address" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="123 Main St, Los Angeles, CA 90001" aria-describedby="address-help">
+          <input id="address" type="text" autocomplete="street-address" autocapitalize="off" spellcheck="false" maxlength="300" placeholder="123 Main St, Los Angeles, CA 90001" aria-describedby="address-help">
         </div>
         <p id="address-help" class="tiny muted">Start typing and pick your address</p>
       </div>
       <div>
         <label class="f" for="listing-link">Already renting it out? <span class="muted">(optional)</span></label>
-        <input id="listing-link" name="listing" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="600" placeholder="Paste your Airbnb, Vrbo or other listing link" aria-describedby="listing-help listing-status">
+        <input id="listing-link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="600" placeholder="Paste your Airbnb, Vrbo or other listing link" aria-describedby="listing-help listing-status">
         <p id="listing-help" class="tiny muted">Searching the web cannot tell if an address is listed, because sites hide it. A link can. It is read in your browser only: Everyspace does not open it.</p>
         <p id="listing-status" class="tiny" role="status" aria-live="polite" data-state="none" hidden></p>
       </div>
@@ -174,5 +175,6 @@
   </div>
 </footer>
 <script type="module" src="./app.js"></script>
+<script type="module" src="./waiting-address.js"></script>
 </body>
 </html>

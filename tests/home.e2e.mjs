@@ -118,37 +118,22 @@ await scenario('submit goes to the estimator: lookup runs once, profile shows, a
   assert.equal(nominatimCalls(rec), 1, 'still once');
 });
 
-await scenario('without JavaScript the form is a GET to estimate/?address=, which auto-runs', async (page, rec, ctx) => {
+await scenario('without JavaScript the form says so and the address leaves the page nowhere', async (page, rec) => {
   await page.goto(`${ORIGIN}/`);
+  assert.match(await page.locator('#home-form').innerText(), /needs JavaScript/);
   await page.fill('#address', VENICE);
   await page.press('#address', 'Enter');
-  await page.waitForURL(/\/estimate\/\?address=/);
-  assert.equal(new URL(page.url()).searchParams.get('address'), VENICE);
-  assert.equal(rec.mocked.length, 0, 'homepage made no lookup');
-  const url = page.url();
-  const js = await ctx.browser().newContext({ viewport: { width: 1280, height: 900 } });
-  const p2 = await js.newPage();
-  const r2 = { mocked: [], external: [] };
-  await js.route('**/*', (route) => {
-    const u = route.request().url();
-    if (u.startsWith(ORIGIN) || u.startsWith('data:')) return route.continue();
-    const a = answer(u);
-    if (!a) { r2.external.push(u); return route.abort('failed'); }
-    r2.mocked.push(u);
-    return route.fulfill({ status: a.status, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: JSON.stringify(a.body) });
-  });
-  await p2.goto(url);
-  await p2.waitForSelector('#facts');
-  assert.equal(r2.mocked.filter((u) => u.includes('nominatim')).length, 1, 'lookup ran once');
-  assert.deepEqual(r2.external, []);
-  assert.equal(await p2.evaluate(() => location.search + location.hash), '');
-  await js.close();
+  await page.waitForURL(/\/estimate\//);
+  assert.equal(new URL(page.url()).search + new URL(page.url()).hash, '');
+  assert.ok(!rec.local.some((u) => /address=/.test(u)), 'no request carries the address');
+  assert.equal(rec.mocked.length, 0, 'no lookup');
 }, { javaScriptEnabled: false });
 
 await scenario('form semantics: labelled, native GET fallback, required, capped, whitespace-only is refused', async (page, rec) => {
   await page.goto(`${ORIGIN}/`);
-  const f = await page.evaluate(() => { const form = document.getElementById('home-form'); const i = document.getElementById('address'); return { action: form.getAttribute('action'), method: form.method, name: i.name, maxlength: i.maxLength, type: i.type, required: i.required, labelFor: document.querySelector('label[for="address"]').textContent.trim(), buttons: [...form.querySelectorAll('button')].map((b) => [b.type, b.textContent.trim()]) }; });
-  assert.deepEqual(f, { action: 'estimate/', method: 'get', name: 'address', maxlength: 300, type: 'text', required: true, labelFor: 'Property address', buttons: [['submit', 'Find my property']] });
+  const f = await page.evaluate(() => { const form = document.getElementById('home-form'); const i = document.getElementById('address'); return { action: form.getAttribute('action'), method: form.method, name: i.name, maxlength:i.maxLength, type: i.type, required: i.required, labelFor: document.querySelector('label[for="address"]').textContent.trim(), buttons: [...form.querySelectorAll('button')].map((b) => [b.type, b.textContent.trim()]) }; });
+  // The box has no name, so a press without the script sends nothing typed.
+  assert.deepEqual(f, { action: 'estimate/', method: 'get', name: '',maxlength: 300, type: 'text', required: true, labelFor: 'Property address', buttons: [['submit', 'Find my property']] });
   await page.fill('#address', '   ');
   await page.click('button[type=submit]');
   assert.equal(new URL(page.url()).pathname, '/', 'whitespace-only address does not leave the homepage');

@@ -29,6 +29,24 @@ export function isIdentityRequest(url) {
 }
 export const IDENTITY_UNAVAILABLE = JSON.stringify({ error: { code: 503, message: 'parcel identity not mocked in this suite' } });
 
+// The pages load the sign-in library from vendor/ (docs/vendor.md). The suites stand in for it by answering its old CDN address, so a
+// request for the vendored file is handed to the suite's own handler under that address. The integrity attribute is taken out of
+// the page on its way to the browser, because a stand-in can never match it. A suite that wants the real file passes { realSignIn: true } to newContext.
+const CDN_SIGNIN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js';
+const isVendoredSignIn = (url) => /\/vendor\/supabase-js\/[^/]+\/supabase\.min\.js$/.test(new URL(url).pathname);
+const matches = (match, url) => (match instanceof RegExp ? match.test(url) : typeof match === 'function' ? match(new URL(url)) : match === '**/*');
+const asCdn = (r) => {
+  const request = new Proxy(r.request(), { get: (t, k) => (k === 'url' ? () => CDN_SIGNIN : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
+  return new Proxy(r, { get: (t, k) => (k === 'request' ? () => request : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
+};
+const isSignInPage = (r) => r.request().resourceType() === 'document' && /\/host\/(reset\/)?(index\.html)?$/.test(new URL(r.request().url()).pathname);
+const withoutIntegrity = async (r) => {
+  try { const response = await r.fetch(); await r.fulfill({ response, body: (await response.text()).replace(/ integrity="[^"]*"/g, '') }); }
+  catch { await r.abort().catch(() => {}); } // the page was closed or left meanwhile
+};
+const servedWithoutIntegrity = (r) => new Proxy(r, { get: (t, k) => (k === 'continue' || k === 'fallback' ? () => withoutIntegrity(t) : typeof t[k] === 'function' ? t[k].bind(t) : t[k]) });
+const noIdentity = (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: IDENTITY_UNAVAILABLE });
+
 // "Your spaces" is on by default and asks two public services of its own (city permits for the parcel, HUD rents by ZIP). A suite that does
 // not test it gets "nothing on file" from both; one that does passes { spaces: true } to newContext and answers them itself.
 export function isSpacesRequest(url) {
@@ -60,38 +78,40 @@ export const censusAnswer = (r, answer = { result: { addressMatches: [] } }) => 
 /** The visible text of a part of the page without the "Your spaces" card, for suites about the rest of the page (the card has its own suite). */
 export const textBesidesSpaces = async (page, sel = 'main') => (await page.locator(sel).innerText()).replace(await page.evaluate(() => document.getElementById('your-spaces')?.innerText || '\u0000'), '');
 
-/** Answer the matching requests first, whatever the suite routes on the context or its pages. */
-function wrapRoutes(ctx, match, answer) {
-  const wrap = (o) => { const route = o.route.bind(o); o.route = (m, handler, opts) => route(m, (r, req) => (match(r.request().url()) ? answer(r) : handler(r, req)), opts); return o; };
-  wrap(ctx);
-  const newPage = ctx.newPage.bind(ctx);
-  ctx.newPage = async () => wrap(await newPage());
-}
-
 export const launchBrowser = async () => {
   const browser = await loadPlaywright()[browserName].launch();
   const newContext = browser.newContext.bind(browser);
   browser.newContext = async (opts = {}) => {
-    const { identity = false, spaces = false, stops = false, census = false, ...rest } = opts ?? {};
+    const { identity = false, spaces = false, stops = false, census = false, realSignIn = false, ...rest } = opts ?? {};
     const ctx = await newContext(rest);
-    if (!stops) {
-      wrapRoutes(ctx, isStopsRequest, stopsUnavailable);
-      await ctx.route(isStopsRequest, stopsUnavailable); // a suite that installs no route at all still must not reach the service
-    }
-    if (!census) wrapRoutes(ctx, isCensusRequest, (r) => censusAnswer(r));
-    if (!spaces) wrapRoutes(ctx, isSpacesRequest, spacesNothing);
-    if (identity) return ctx;
-    const route = ctx.route.bind(ctx);
-    ctx.route = (match, handler, o) => route(match, (r, req) => (isIdentityRequest(r.request().url())
-      ? r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: IDENTITY_UNAVAILABLE })
-      : handler(r, req)), o);
+    const suites = []; // the suites' own context and page handlers, oldest first
+    const wrap = (target) => {
+      const route = target.route.bind(target);
+      target.route = (match, handler, o) => {
+        suites.push({ match, handler });
+        return route(match, (r, req) => {
+          const url = r.request().url();
+          if (!identity && isIdentityRequest(url)) return noIdentity(r);
+          if (!stops && isStopsRequest(url)) return stopsUnavailable(r);
+          if (!census && isCensusRequest(url)) return censusAnswer(r);
+          if (!spaces && isSpacesRequest(url)) return spacesNothing(r);
+          if (!realSignIn && isVendoredSignIn(url)) return handler(asCdn(r), req);
+          if (!realSignIn && isSignInPage(r)) return handler(servedWithoutIntegrity(r), req);
+          return handler(r, req);
+        }, o);
+      };
+      return route;
+    };
+    const route = wrap(ctx);
     const newPage = ctx.newPage.bind(ctx);
-    ctx.newPage = async () => { const page = await newPage(); const pr = page.route.bind(page);
-      page.route = (match, handler, o) => pr(match, (r, req) => (isIdentityRequest(r.request().url())
-        ? r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: IDENTITY_UNAVAILABLE }) : handler(r, req)), o);
-      return page; };
+    ctx.newPage = async () => { const page = await newPage(); wrap(page); return page; };
     // a suite that installs no route at all still must not reach the county layer
-    await route(isIdentityRequest, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'access-control-allow-origin': '*' }, body: IDENTITY_UNAVAILABLE }));
+    if (!identity) await route(isIdentityRequest, noIdentity);
+    if (!stops) await route(isStopsRequest, stopsUnavailable); // nor the transit-stop service
+    if (!realSignIn) {
+      await route((u) => isVendoredSignIn(u.href), (r) => { const own = suites.findLast((x) => matches(x.match, CDN_SIGNIN)); return own ? own.handler(asCdn(r), r.request()) : r.continue(); });
+      await route((u) => /\/host\//.test(u.pathname), (r) => (isSignInPage(r) ? withoutIntegrity(r) : r.fallback()));
+    }
     return ctx;
   };
   return browser;

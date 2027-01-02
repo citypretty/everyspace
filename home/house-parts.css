@@ -1,0 +1,47 @@
+/* The reacting parts of the lot drawing (home/house-parts.js). Positions are percentages of the 512 x 412 drawing. */
+.hp { min-width: 0; }
+.hp-stage { position: relative; }
+
+.hp-part {
+  position: absolute;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 2px solid transparent;
+  border-radius: .5rem;
+  background: transparent;
+  cursor: pointer;
+}
+.hp-part:hover, .hp-part[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.hp-part:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* left and top are the middle of each part, so a target widened to 44 px grows evenly */
+.hp-lot { left: 14%; top: 22.5%; width: 14%; height: 9%; }
+.hp-backyard { left: 50%; top: 22.5%; width: 52%; height: 24%; }
+.hp-pool { left: 63.2%; top: 21.5%; width: 11%; height: 11%; z-index: 1; }
+.hp-home { left: 46.3%; top: 45.9%; width: 33%; height: 28.5%; }
+.hp-front-yard { left: 43%; top: 67.5%; width: 38%; height: 13.5%; }
+.hp-driveway { left: 68.9%; top: 66.5%; width: 9.6%; height: 31%; z-index: 1; }
+
+.hp-labels { min-height: 8.5rem; margin-top: .75rem; }
+.hp-hint { color: var(--muted); font-size: .875rem; }
+.hp-label {
+  padding: .75rem .875rem;
+  border: 1px solid var(--accent-line);
+  border-radius: var(--card-radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.hp-label[hidden], .hp-hint[hidden] { display: none; }
+.hp-name { font-weight: 750; }
+.hp-figure { font-size: 1.25rem; font-weight: 750; color: var(--accent); }
+.hp-what { color: var(--ink-2); font-size: .875rem; }
+.hp-source { color: var(--muted); font-size: .8125rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .hp-part { transition: background-color .15s, border-color .15s; }
+}

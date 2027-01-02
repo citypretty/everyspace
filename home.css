@@ -38,6 +38,9 @@
   padding-block: 3.5rem 4rem;
 }
 
+/* the "Book a call" button; its height is fixed here, so the title never moves whatever happens to the button's own styles */
+#book-call-slot { display: flex; align-items: center; height: 2.75rem; margin-bottom: 1rem; }
+
 .home-hero h1 {
   max-width: 15ch;
   font-size: var(--display-hero);

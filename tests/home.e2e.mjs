@@ -86,6 +86,15 @@ await scenario('homepage renders: no console errors, no requests off localhost, 
   assert.ok(await map.evaluate((image) => image.complete && image.naturalWidth > 0), 'local lot drawing loaded');
   const formBounds = await page.locator('#home-form').boundingBox();
   assert.ok((await map.boundingBox()).x > formBounds.x + formBounds.width, 'desktop map beside the form');
+  // the address box still leads: only the booking button above the title comes before it, and the form holds the one filled button
+  const lead = await page.evaluate(() => {
+    const controls = [...document.querySelectorAll('#main a[href], #main button, #main input, #main select')];
+    const fill = (e) => getComputedStyle(e).backgroundColor;
+    const accent = fill(document.querySelector('#home-form .btn.primary'));
+    return { first: controls.filter((e) => !e.closest('#book-call-slot'))[0].id, filled: controls.filter((e) => fill(e) === accent).map((e) => e.textContent.trim()) };
+  });
+  assert.equal(lead.first, 'address', 'the address box is the first control after the booking button');
+  assert.deepEqual(lead.filled, ['Find my property'], 'one filled button on the first screen');
   assert.equal(rec.external.length + rec.mocked.length, 0, 'no external or mocked request');
   assert.ok(rec.local.every((u) => !/everyspace\.html/.test(u)));
   assert.equal(await storageEmpty(page), true, 'no storage or cookies');

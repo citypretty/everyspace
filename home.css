@@ -50,6 +50,9 @@
 .home-demo-wait .home-icon { width: 4rem; height: 4rem; }
 .home-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
+/* the "Book a call" button; its height is fixed here, so the title never moves whatever happens to the button's own styles */
+#book-call-slot { display: flex; align-items: center; height: 2.75rem; margin-bottom: 1rem; }
+
 .home-hero h1 {
   font-size: clamp(2.25rem, 4.6vw, 3.5rem);
   line-height: var(--display-leading);
@@ -197,9 +200,10 @@
   .home-steps { gap: 1.125rem; }
 }
 
-/* wide screens: a little tighter, so the whole demo player stays on a 900 px tall first screen */
+/* wide screens: a little tighter, so the whole demo player stays on a 900 px tall first screen with the button above the title */
 @media (min-width: 1000px) {
   .home-hero { row-gap: 1rem; padding-top: 1rem; }
+  #book-call-slot { margin-bottom: .5rem; }
   .home-lede { margin-top: .375rem; }
   .home-demo-mount { height: 41.5rem; }
 }

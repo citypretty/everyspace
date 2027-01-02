@@ -200,9 +200,10 @@
   .home-steps { gap: 1.125rem; }
 }
 
-/* wide screens: a little tighter, so the whole demo player stays on a 900 px tall first screen */
+/* wide screens: a little tighter, so the whole demo player stays on a 900 px tall first screen with the button above the title */
 @media (min-width: 1000px) {
   .home-hero { row-gap: 1rem; padding-top: 1rem; }
+  #book-call-slot { margin-bottom: .5rem; }
   .home-lede { margin-top: .375rem; }
   .home-demo-mount { height: 41.5rem; }
 }

@@ -464,6 +464,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
 <link rel="stylesheet" href="../estimate/lot-map.css">
 <link rel="stylesheet" href="./add-property.css">
 <link rel="stylesheet" href="./setup-guide.css">
+<link rel="stylesheet" href="./first-visit.css">
 </head>
 <body>
 <div id="app">
@@ -472,6 +473,7 @@ dialog.wide { width: min(880px, calc(100% - 32px)); }
   </div></header>
   <div class="wrap auth"><p class="card muted auth-status">Loading…</p></div>
 </div>
+<div id="first-visit" hidden></div>
 <dialog id="dlg"></dialog>
 
 <!-- Here and not in <head>, so the loading screen shows before they arrive. No defer: the script below uses both at once. -->
@@ -3299,5 +3301,6 @@ if (sb) start();
 else $('#app').innerHTML = `${authHeader}<div class="wrap auth"><div class="card"><h1>Couldn't load</h1><p class="muted small" role="alert">Part of this page could not be downloaded, so sign-in is unavailable. Check your connection and reload the page.</p></div></div>`;
 // onAuthStateChange fires INITIAL_SESSION on load, which renders the sign-in screen or loads the host's data.
 </script>
+<script type="module" src="./first-visit.js"></script>
 </body>
 </html>

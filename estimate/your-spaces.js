@@ -233,7 +233,7 @@ export function initYourSpaces({ mount, getProfile, getZip, getAddress, fetch: f
     if (F.units > MAX_HOMES) {
       mount.innerHTML = `<section class="card ys" aria-labelledby="ys-title"><h2 id="ys-title">Your spaces</h2>${taken}
         <p class="ys-total" id="ys-total" aria-live="polite">${r.perHome ? `${usd(r.perHome)} <small>a month for one home</small>` : `<small>${waiting() ? 'Looking up rents' : NO_PRICE}</small>`}</p>
-        <p class="small muted" id="ys-big">EverySpace covers homes and buildings of up to ${MAX_HOMES} homes. This one has ${F.units}${F.unitsAtLeast ? ' or more' : ''}, so only the rent of one home is shown.${rents?.failed ? ' <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p>
+        <p class="small muted" id="ys-big">Everyspace covers homes and buildings of up to ${MAX_HOMES} homes. This one has ${F.units}${F.unitsAtLeast ? ' or more' : ''}, so only the rent of one home is shown.${rents?.failed ? ' <button type="button" class="ys-chip" id="ys-retry" data-ys="retry:1">Try again</button>' : ''}</p>
         <ul class="ys-list" id="ys-list">${r.spaces.map((s) => spaceHtml(s, r)).join('')}</ul></section>`;
       mount.hidden = false;
       if (focus) document.getElementById(focus)?.focus({ preventScroll: true });

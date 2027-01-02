@@ -245,7 +245,7 @@ test('permits are asked only inside the city, and not when the use code already 
 test('every page that runs the lookup says the parcel number goes to the city, and credits it', () => {
   for (const p of ['estimate/index.html', 'index.html', 'host/add-property.js']) {
     const s = readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-    assert.match(s, /parcel number (is sent|goes) to the city['\u2019]s public building-permit records/, p); assert.match(s, p === 'index.html' ? /LADBS, CC BY 4\.0, https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/\)/ : /LADBS, .{0,30}https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/.{0,80}CC BY 4\.0/, p); // the home page links only to its own pages
+    assert.match(s, /parcel number (is sent|goes) to the city['\u2019]s public building-permit records/, p); assert.match(s, p === 'index.html' ? /LADBS, CC BY 4\.0, <a href=\"https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/\" rel=\"noopener\">https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/<\/a>\)/ : /LADBS, .{0,30}https:\/\/creativecommons\.org\/licenses\/by\/4\.0\/.{0,80}CC BY 4\.0/, p); // the home page shows the licence address as its one outside link
   }
 });
 

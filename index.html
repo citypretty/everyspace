@@ -90,10 +90,12 @@
 
 <main class="wrap" id="main">
   <section class="home-hero" aria-labelledby="home-title">
-    <div>
+    <div class="home-hero-head">
       <div id="book-call-slot"><button type="button" class="bk-open bk-home" data-booking-open aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 6h16v14H4zM4 10.5h16M8 3.5v4M16 3.5v4"/></svg>Book a 15-minute call</button></div>
       <h1 id="home-title">What could your property <span>earn?</span></h1>
       <p class="home-lede">See what’s on your property and explore the ways it could earn.</p>
+    </div>
+    <div class="home-entry">
       <script src="./home-submit.js"></script><!-- before the form, so an early press is caught -->
       <form id="home-form" action="estimate/" method="get">
         <noscript><p><strong>The estimator needs JavaScript.</strong> Turn it on to look up an address.</p></noscript>
@@ -108,6 +110,15 @@
         <p id="address-help" class="home-address-help">Start typing and pick your address</p>
       </form>
     </div>
+    <section id="how-it-works-demo" class="home-demo" aria-labelledby="demo-title">
+      <h2 id="demo-title" class="home-sr">See how it works</h2>
+      <div class="home-demo-mount" data-demo-mount>
+        <div class="home-demo-wait">
+          <svg class="home-icon" aria-hidden="true"><use href="#icon-lot"/></svg>
+          <noscript><p>The walkthrough needs JavaScript.</p></noscript>
+        </div>
+      </div>
+    </section>
     <img class="home-lot-map" src="./assets/home-lot-map.svg" width="512" height="412" alt="Example lot with a home, front yard, backyard, pool and driveway marked.">
   </section>
 
@@ -175,9 +186,10 @@
 <footer>
   <div class="wrap">
     <p id="privacy-line">Nothing you enter is saved. While you type, the text is sent to Los Angeles County's public address service to suggest matches. Your property is looked up only when you press the button: the address goes to Los Angeles County's public map services, and addresses they cannot find go to OpenStreetMap's public search. The property's map location is sent to OpenStreetMap to check for a pool and nearby transit and, for a property in California, to Caltrans' public transit-stop service. For a home in the City of Los Angeles, its parcel number is sent to the city's public building-permit records to check for a pool. For addresses outside Los Angeles County, the text you type is also sent to Photon, an OpenStreetMap address search, to suggest matches. If these searches do not find the exact address you typed, the address is also sent to the US Census Bureau's public geocoder.</p>
-    <p id="attribution">Property data: Los Angeles County public GIS services. Bus and train stops: Caltrans, California Transit Stops. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon). Pool permits: City of Los Angeles (LADBS, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/).</p>
+    <p id="attribution">Property data: Los Angeles County public GIS services. Bus and train stops: Caltrans, California Transit Stops. Map data © OpenStreetMap contributors (ODbL). Address suggestions © OpenStreetMap contributors (via Photon). Pool permits: City of Los Angeles (LADBS, CC BY 4.0, <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener">https://creativecommons.org/licenses/by/4.0/</a>).</p>
   </div>
 </footer>
+<script type="module" src="./tour/load.js"></script>
 <script type="module" src="./home/house-parts.js"></script>
 <script type="module">
 import { attachAddressSuggest, getPickedLocation } from './estimate/address-suggest.js';

@@ -212,11 +212,11 @@ function workOut(input) {
   const unitsAssumed = kind === 'multi_family' && !recUnits;
   const home = isHomeOnRecord(at, ans.isHome);
   const who = String(at.property_type?.source ?? 'The property record').replace(/ \(via.*$/, '');
-  const notice = ans.isHome === false ? 'You said this is not a home. EverySpace covers homes.'
+  const notice = ans.isHome === false ? 'You said this is not a home. Everyspace covers homes.'
     : home ? null
-    : kind === 'commercial' ? `${who} lists this as commercial property. EverySpace covers homes.`
-    : land ? `${who} lists this as vacant land, so there is no home to rent yet. EverySpace covers homes.`
-    : 'The public record does not say this is a home. EverySpace covers homes.';
+    : kind === 'commercial' ? `${who} lists this as commercial property. Everyspace covers homes.`
+    : land ? `${who} lists this as vacant land, so there is no home to rent yet. Everyspace covers homes.`
+    : 'The public record does not say this is a home. Everyspace covers homes.';
   if (notice) return { notice, undecided: ans.isHome === null && kind !== 'commercial' && !land, perHome: null, facts: { units: onLot, bedrooms: 0, bedroomsOnRecord: false, liveHere: false, bedroomsUsed: 0, aduPermit: null, garage: false, driveway: false, pool: false, condo: false, land, multi: false, kindKnown: Boolean(rec) }, spaces: [], best: pickBest([]), additions: [], withAdditions: bestAdditions([], 0), aduSite: null };
   // bedrooms: the owner's answer (per home in a building with several), else the record, else an assumption that is always tagged
   const allBeds = num(at, 'bedrooms'), lessBeds = second?.beds && allBeds && at.bedrooms.tag !== 'owner-confirmed' ? second.beds : 0;

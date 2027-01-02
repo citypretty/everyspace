@@ -183,7 +183,7 @@ await scenario('an assumption is tagged beside its number and one tap settles it
 }, undefined, { change: { bedrooms: gone } });
 await scenario('commercial property: said plainly, no homes or rooms', async (page) => {
   await open(page, FX.house.address);
-  assert.match(await text(page, '#ys-notice'), /commercial property\. EverySpace covers homes/);
+  assert.match(await text(page, '#ys-notice'), /commercial property\. Everyspace covers homes/);
   assert.equal(await page.locator('[data-space], [data-add]').count(), 0);
   await page.click('#ys-is-home');
   await page.waitForSelector('[data-space="rooms"]');

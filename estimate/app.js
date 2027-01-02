@@ -1162,7 +1162,7 @@ function identityLineHtml() {
   const rulesOf = j.unincorporated ? 'unincorporated Los Angeles County' : j.city ? `the City of ${j.city}` : 'not known';
   const pd = S.pickedDiff;
   const chosen = pd ? `<p class="identity-note" id="picked-differs" role="note"><strong>This is not the address you typed.</strong> You chose a suggested address (another ${esc(pd.differsBy.join(', '))}); you typed “${esc(pd.typed)}”. Check that this is your property.</p>` : '';
-  return `<div class="small muted" id="identity-line">${chosen}<p>One county parcel matches this address exactly (key ${esc(id.property.key)}). Local rules: ${esc(rulesOf)}${j.postalCity && j.city && j.postalCity !== j.city ? ` (the mailing city is ${esc(j.postalCity)})` : ''}, from the assessor record.</p>
+  return `<div class="small muted" id="identity-line" data-parcel-key="${esc(id.property.key)}">${chosen}<p>One county parcel matches this address exactly. Local rules: ${esc(rulesOf)}${j.postalCity && j.city && j.postalCity !== j.city ? ` (the mailing city is ${esc(j.postalCity)})` : ''}, from the assessor record.</p>
     ${id.notes.map((n) => `<p class="identity-note">${esc(n)}</p>`).join('')}</div>`;
 }
 function profileHtml() {

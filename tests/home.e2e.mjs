@@ -85,7 +85,10 @@ await scenario('homepage renders: no console errors, no requests off localhost, 
   const map = page.getByRole('img', { name: /example lot/i });
   assert.ok(await map.evaluate((image) => image.complete && image.naturalWidth > 0), 'local lot drawing loaded');
   const formBounds = await page.locator('#home-form').boundingBox();
-  assert.ok((await map.boundingBox()).x > formBounds.x + formBounds.width, 'desktop map beside the form');
+  // the first screen: the demo on the left; the address box, with the lot map under it, on the right
+  const demoBounds = await page.locator('#how-it-works-demo').boundingBox(), mapBounds = await map.boundingBox();
+  assert.ok(demoBounds.x + demoBounds.width < formBounds.x, 'desktop: the form beside the demo');
+  assert.ok(mapBounds.x > demoBounds.x + demoBounds.width && mapBounds.y >= formBounds.y + formBounds.height, 'desktop: the map under the form, in the same column');
   // the address box still leads: only the booking button above the title comes before it, and the form holds the one filled button
   const lead = await page.evaluate(() => {
     const controls = [...document.querySelectorAll('#main a[href], #main button, #main input, #main select')];
@@ -161,7 +164,7 @@ await scenario('homepage says where the address goes and promises nothing it doe
   assert.match(t, /Free · No sign-up · Your address is not saved/);
   assert.doesNotMatch(t, /sign in|log in|your account|save your|we will email|subscribe/i, 'no account or save promise');
   assert.doesNotMatch(t, /earlier demo/i);
-  assert.equal(await page.locator('a[href^="http"]').count(), 0, 'homepage links are local');
+  assert.deepEqual(await page.locator('a[href^="http"]').evaluateAll((links) => links.map((a) => a.getAttribute('href'))), ['https://creativecommons.org/licenses/by/4.0/'], 'homepage links are local, except the licence link');
   assert.match(t, /surfboards/);
   assert.match(t, /weekdays could rent by the hour/);
   const earnings = page.getByRole('region', { name: 'What can earn' });

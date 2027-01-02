@@ -180,7 +180,8 @@ await scenario('success: one parcel at exactly this address, key and rules city 
   await settled(page);
   assert.ok(rec.identity.length >= 1, 'the resolver asked the parcel layer');
   const line = await page.locator('#identity-line').innerText();
-  assert.match(line, /key lac-ain:9990001001/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001001');
+  assert.doesNotMatch(line, /lac-ain/, 'the internal key is not shown to the visitor');
   assert.match(line, /the City of Los Angeles/);
   await toEarn(page);
   const s = await summary(page);
@@ -192,7 +193,7 @@ await scenario('success: one parcel at exactly this address, key and rules city 
 await scenario('no commas typed: the same parcel opens; a value from the assessor record says so, a typed one says "Edited by you" and stays', async (page) => {
   await page.goto(at('100 Sample Ave Los Angeles'));
   await settled(page);
-  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001001');
   const beds = page.locator('.fact[data-key="bedrooms"]');
   assert.match(await beds.innerText(), /From the county assessor record/);
   assert.doesNotMatch(await page.locator('.fact[data-key="bathrooms"]').innerText(), /assessor/, 'only where the assessor is the source');
@@ -211,7 +212,7 @@ await scenario('an address the record does not have: the nearest ones are offere
   assert.deepEqual([await picks.count(), await picks.first().getAttribute('data-address')], [2, '100 Sample Avenue, Los Angeles, CA 90001']);
   await picks.nth(1).click();
   await settled(page);
-  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001002/, 'the one pressed');
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001002', 'the one pressed');
 });
 
 await scenario('the address is changed while the first one is being found: the late answer never appears under the new one', async (page, rec) => {
@@ -223,7 +224,7 @@ await scenario('the address is changed while the first one is being found: the l
   assert.equal(await page.locator('#identity-step, #facts').count(), 0, 'the dropped lookup shows nothing');
   await page.press('#address', 'Enter');
   await settled(page);
-  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001001');
 });
 
 const santaAna = (housenumber, street, lng) => ({ geometry: { coordinates: [lng, 33.75] }, properties: { housenumber, street, city: 'Santa Ana', state: 'California', postcode: '92701', countrycode: 'US', type: 'house' } });
@@ -345,7 +346,7 @@ await scenario('Census: never asked for an address the address search holds, nor
   assert.equal(await page.locator('#identity-line').count(), 0);
   await page.goto('about:blank'); await page.goto(at('100 Sample Ave, Los Angeles, CA 90001'));
   await page.waitForSelector('#facts');
-  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001001');
   assert.deepEqual(rec.census, []);
 }, world(answers(cm()), { search: () => [0, [santaAna('102', 'Main St', -117.87)]] }));
 
@@ -364,7 +365,7 @@ await scenario('contradiction: a chosen point inside another parcel asks (#5)', 
   assert.match(await page.locator('#identity-reason').innerText(), /point given is not on the parcel/);
   await page.click('#id-pick-9990001001');
   await settled(page);
-  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990001001/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001001');
 });
 
 await scenario('unit choice: a condominium address lists its units; the unit chosen is that unit\'s own parcel, in the summary', async (page) => {
@@ -373,7 +374,7 @@ await scenario('unit choice: a condominium address lists its units; the unit cho
   assert.equal(await page.locator('#unit-list [role="option"]').count(), 3);
   await page.click('#unit-list [data-unit="2"]');
   await settled(page);
-  assert.match(await page.locator('#identity-line').innerText(), /lac-ain:9990006002/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990006002');
   await toEarn(page);
   const s = await summary(page);
   assert.equal(s.propertyKey, 'lac-ain:9990006002');
@@ -432,7 +433,7 @@ await scenario('City Pretty link: parcel key, scope=whole and an assessor-style 
   await page.goto(`${ORIGIN}/estimate/?feasible=1&parcel=lac-ain%3A9990001001&scope=whole#address=${encodeURIComponent('100 SAMPLE AVE LOS ANGELES CA 90001')}`);
   await settled(page);
   assert.equal(await page.locator('#identity-step, #unit-step').count(), 0, 'no question');
-  assert.match(await page.locator('#identity-line').innerText(), /key lac-ain:9990001001/);
+  assert.equal(await page.locator('#identity-line').getAttribute('data-parcel-key'), 'lac-ain:9990001001');
   assert.ok(rec.identity.some((u) => u.includes('9990001001')), 'the parcel number was used for the lookup');
   await toEarn(page);
   const s = await summary(page);
